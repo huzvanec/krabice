@@ -67,6 +67,12 @@ At each open, `box` saves the commits of your writable Git projects to `~/.local
 - Only boxes with the template `claude` get the token. The agent in such a box can read it, and could send it anywhere its network allows. The network mode `selected` limits that.
 - The token never appears in the commands `box` shows, in settings files, or in what `podman inspect` prints.
 
+## Committing and merging
+
+Agents commit as `<box> agent`, and so does T3's **Commit** button. T3 hides that button at first: turn on **Git actions** in **Settings → Appearance → Thread details**. Without a message of yours, T3 lets the agent's model write one.
+
+T3 can only merge pull requests on a host such as GitHub. To merge a branch locally, run `git merge <branch>` in T3's terminal, which merges as the agent, or on your computer, which merges as you.
+
 ## Good to know
 
 - An agent can change or delete everything in its writable folders. Keep a copy of your work elsewhere, for example with `git push`.

@@ -7,6 +7,8 @@ import socket
 import pytest
 from conftest import run, wait_until
 
+from box import boxes
+
 
 @pytest.fixture(scope="module")
 def name(world):
@@ -125,9 +127,18 @@ def test_edited_file_is_noticed(world, name):
     assert world.agent(name, f"cat {docs}/file").returncode != 0
 
 
+def test_reopened_right_after_a_stop(world, name):
+    for _ in range(4):
+        for _ in range(10):
+            assert t3(world, name) == "200"
+        world.box(name, "stop")
+        world.box(name, "open")
+
+
 def test_used_port(world, name):
     world.box(name, "stop")
     port = int(re.search(r"port = (\d+)", world.settings(name).read_text())[1])
+    assert wait_until(lambda: boxes.port_is_free(port), 3)
     with socket.create_server(("127.0.0.1", port)):
         assert f"Port {port}" in world.box(name, "open", ok=False).text
     world.box(name, "open")

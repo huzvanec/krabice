@@ -194,7 +194,7 @@ T3 honours `DO_NOT_TRACK`, and a managed policy ranks above it. The box has both
 - A restart of the machine.
 - The questions of `box new` in a real terminal. The tests gave the name and folder and used the defaults for the rest.
 
-## Round 3: tools and agents (26 December 2026, before the sign-in)
+## Round 3: tools and agents (26 December 2026)
 
 Same machine. The base now also has `python3-venv`. Claude Code 2.1.358 comes from npm.
 
@@ -242,6 +242,31 @@ Templates tried by hand, four boxes at once: a PDF with `latex`, `latex-texlive`
 - Two boxes that prepared the same shared folder, or built the base, at the same time got in each other's way. Now the second one waits. Two setups at once built the base once.
 - A closed terminal during an installation left a container running. Now `box` tidies up.
 
+### With the real Claude Code, signed in by the owner
+
+Two boxes with an empty test project each, Claude Haiku 5.5, three short tasks, and one commit message written by a model T3 chose.
+
+| Check | Result |
+| --- | --- |
+| Token file | Only its user can read it. Not found in `podman inspect`, the logs, the settings or either box's own data |
+| One login, two boxes at once | Both agents worked at the same time and finished |
+| Identity of the agent's commits | `<box> agent`, in the project folder and in a working copy |
+| T3's Commit button | Same identity. Hidden until "Git actions" is turned on |
+| Merging | T3 has no button for a local merge, only for pull requests. `git merge` in the box uses the agent's identity |
+| Count of busy agents | 1 while working, 1 while waiting for an answer, 0 afterwards |
+| `box stop` while an agent waits | Refuses without `--yes`, and the box keeps running |
+| Deleting both boxes | The projects and the agents' commits are still there |
+
+DNS requests of one box, including its start, two tasks and the commit message: `api.anthropic.com` (21), `raw.githubusercontent.com` (1, from T3) and `registry.npmjs.org` (1). No reporting service was asked for.
+
+T3 also stores snapshots in the project's repository, under `refs/t3/`, with its own name as author. They are on no branch, but `git log --all` shows them.
+
+### Also found
+
+A stopped box could still hold its port for up to 0.07 s, in 2 of 8 tries, so opening it again at once could fail with "used by another program". `box` now waits up to 3 s.
+
 ### Not tested yet
 
-- Everything with a signed-in agent: Claude Code in two boxes at once, statuses of working and waiting agents, T3's commit and merge buttons, and what Claude Code itself contacts.
+- An agent that asks for permission. Only a question to the owner was tested. T3 gives agents full access by default.
+- Agents started by other agents, and T3's scheduled tasks. Both matter for the idle stop in round 4.
+- T3's buttons for pull requests. They need a project on a host such as GitHub.

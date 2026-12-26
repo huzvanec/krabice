@@ -226,7 +226,7 @@ def stop_box(name: str, given: Input) -> None:
     info = podman.inspect(name)
     if info and info["State"]["Running"]:
         agents = boxes.busy_agents(name)
-        if agents and not confirm(f"{agents} agent(s) are still working in {name}. Stop anyway?", given):
+        if agents and not confirm(f"{agents} agent{'s are' if agents > 1 else ' is'} working or waiting for you in {name}. Stop anyway?", given):
             return
     print(f"{name} is stopped." if boxes.stop(name) else f"{name} wasn't running.")
 

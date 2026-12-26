@@ -99,7 +99,7 @@ def overview() -> list[dict]:
             agents = busy_agents(name)
             row["status"] = "running"
             if agents:
-                row["status"] = f"{agents} agent{'s' if agents > 1 else ''} working"
+                row["status"] = f"{agents} agent{'s' if agents > 1 else ''} busy"
             row["memory"] = _memory(info)
             row["address"] = address(name, port)
     return rows
@@ -137,6 +137,16 @@ def port_is_free(port: int) -> bool:
             return True
         except OSError:
             return False
+
+
+def port_becomes_free(port: int, seconds: float = 3) -> bool:
+    """Podman's network helper can hold the port for a moment after its container has stopped."""
+    end = time.monotonic() + seconds
+    while not port_is_free(port):
+        if time.monotonic() > end:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 def ports_in_use(except_for: str = "") -> set[int]:
@@ -312,7 +322,7 @@ def prepare(name: str, values: settings.Settings) -> int:
         raise _folder_problem(name, problems.values())
     for template in tools.chosen(values):
         tools.fill(template)
-    if not port_is_free(values["t3"]["port"]):
+    if not port_becomes_free(values["t3"]["port"]):
         raise BoxError(
             f"Port {values['t3']['port']} is used by another program. Close that program, "
             f"or change “port” under [t3] with: box {name} edit"

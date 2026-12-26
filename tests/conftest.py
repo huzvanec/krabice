@@ -71,7 +71,7 @@ class World:
         self.box("new", name, folder, *options)
         if own_port:  # test files run at the same time and don't know of each other
             path = self.settings(name)
-            port = 42000 + int(self.id, 16) % 20000 + len(self.names)
+            port = 10000 + int(self.id, 16) % 20000 + len(self.names)  # below those for outgoing connections
             path.write_text(re.sub(r"port = \d+", f"port = {port}", path.read_text(), count=1))
         if opened:
             self.box(name, "open")
