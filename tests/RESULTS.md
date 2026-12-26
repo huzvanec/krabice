@@ -83,6 +83,37 @@ This replaces the results of failures 2 and 3. One shared folder is mounted at t
 - pnpm and uv projects need the shared folder. After it is cleared, they need a fresh install, so `box` must never clear it without asking.
 - Gradle's unpacked files stay per box. Android projects can have many of them, so measure this in round 3 with the Android project.
 
+### Follow-up tests: Gradle layout, Android and pnpm on both sides
+
+Reported to the owner, nothing changed yet. "Computer" is `boxtest` outside a container.
+
+**Gradle folder in the shared mount or in the box's home.** Three boxes at once, empty, 50 libraries from Google's Maven Central mirror.
+
+| Layout | Builds | Libraries seen half-written by an outside observer |
+| --- | --- | --- |
+| Shared mount | 3 of 3 passed | 0 |
+| Box's own home, linked to the shared libraries | 3 of 3 passed | 14, such as `kotlin-stdlib-2.1.0.jar` |
+
+An earlier run, with other tests running at the same time, had two builds in the second layout reach a 60-second limit. The cause wasn't established.
+
+**Android** (Android Gradle plugin 9.5.3, Gradle 9.9.4 through `gradlew`, compileSdk 36, small app with Material)
+
+- The first build in a box took 111 s, including Gradle and the SDK. It needs an accepted SDK licence file.
+- `local.properties` with the computer's SDK path: the box warns and uses `ANDROID_HOME`. The build works.
+- The computer built the same project afterwards, with no changes needed.
+- Full rebuilds on both sides at once: both passed, twice. One waited for the other.
+- The APKs have different signing keys, because box and computer have different debug keys.
+- One box's own Gradle folder is 576 MB: 386 MB of unpacked libraries and 148 MB for Gradle itself. The shared libraries are 146 MB and the SDK 315 MB.
+
+**pnpm project used by the box and the computer**
+
+| Step | Computer with pnpm 12, Node 26 | Computer with pnpm 10, Node 20 |
+| --- | --- | --- |
+| Agent runs `pnpm add` in a project installed on the computer | Fails with `ERR_PNPM_UNEXPECTED_STORE`, works after `pnpm install` | Same |
+| Then `pnpm dev` on the computer | Works, recreates `node_modules` first | Works with the box's modules |
+| Then `pnpm add` on the computer | Works | Fails with `ERR_PNPM_UNEXPECTED_STORE`. `pnpm install` wants to ask before replacing `node_modules` |
+| `pnpm dev` on the computer while the box's dev server runs | Both serve the page | Both serve the page |
+
 ### Not tested yet
 
 - Everything that needs an agent login: statuses of working and waiting agents, T3's commit and merge buttons with the agent's identity, and Codex's shared account folder.
