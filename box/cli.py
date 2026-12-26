@@ -3,6 +3,7 @@
 import difflib
 import os
 import shlex
+import signal
 import subprocess
 import sys
 import webbrowser
@@ -430,7 +431,14 @@ def dispatch(words: list[str]) -> None:
     ACTIONS[action](first, given)
 
 
+def _interrupted(*_):
+    raise KeyboardInterrupt
+
+
 def main() -> int:
+    # A closed terminal or "kill" should also tidy up half-finished work.
+    for number in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(number, _interrupted)
     try:
         dispatch(sys.argv[1:])
         return 0

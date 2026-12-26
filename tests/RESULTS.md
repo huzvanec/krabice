@@ -215,17 +215,27 @@ Same machine. The base now also has `python3-venv`. Claude Code 2.1.358 and Code
 | File | What it proves |
 | --- | --- |
 | `test_tools.py` | Packages with size and question, a new container keeps them, an impossible package doesn't stop the box, Debian's servers are open only while installing, scripts see neither projects nor logins, a login reaches only boxes with its template and never `podman inspect` or a settings file, removed tools are gone |
-| `test_agents.py` | The real Claude Code and Codex start in a box, and the agent can't change them |
+| `test_agents.py` | The real Claude Code and Codex start in a box, and the agent can't change them. Java installs. Two boxes prepare one shared folder at once. A closed terminal leaves nothing behind |
 | `test_projects.py` | No hook runs on the computer, also in a nested project. Normal Git work, `git gc` and working copies still do. Backups restore, are skipped when nothing changed, and are invisible to the box. pnpm, uv, pip and Gradle folders are shared by two boxes |
 | `test_progress.py` | The progress display, and that output from a container can't control the terminal |
 
 Templates tried by hand, four boxes at once: a PDF with `latex`, `latex-texlive` with a stand-in TeX Live folder (read-only), text to DOCX to PDF with `office`, and a screenshot with `playwright`. The boxes were ready after 70 to 77 seconds, including the installation.
 
+**Android**, the small app from round 1, in two new boxes one after the other:
+
+| | First box | Second box |
+| --- | --- | --- |
+| `./gradlew assembleDebug` | passed in 121 s | passed in 101 s |
+| Own Gradle folder | 429 MB | 429 MB |
+| Shared afterwards: Gradle, libraries, SDK | 148, 146 and 318 MB | the same, nothing added |
+
 ### Found by the tests and fixed
 
 - The sign-in container had no `/usr/sbin` in its program path, so its DNS server didn't start.
+- Java couldn't be installed, because the base had no folders for manual pages.
+- Two boxes that prepared the same shared folder, or built the base, at the same time got in each other's way. Now the second one waits. Two setups at once built the base once.
+- A closed terminal during an installation left a container running. Now `box` tidies up.
 
 ### Not tested yet
 
 - Everything with a signed-in agent: both agents in two boxes at once, statuses of working and waiting agents, T3's commit and merge buttons, Codex's shared account folder, and what the agents themselves contact.
-- The Android template. A build was running when this was written.

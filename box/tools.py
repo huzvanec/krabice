@@ -16,7 +16,7 @@ from pathlib import Path
 from struct import pack
 
 from box import folders, network, podman, templates
-from box.common import CONFIG, DATA, HOME, BoxError, expand, short, show, write_file
+from box.common import CONFIG, DATA, HOME, BoxError, expand, lock, short, show, write_file
 from box.podman import REDUCED_RIGHTS, container, execute, run
 from box.templates import SHARED, Template
 
@@ -147,8 +147,14 @@ def workshop(mounts: list[tuple[Path, Path, bool]], environment: dict):
 
 def fill(template: Template, agreed: bool = False) -> None:
     """Prepare the folder that all boxes share. This happens once per template."""
+    if template.shared and not template.shared_folder.exists():
+        with lock("shared"):  # another box may be preparing the same folder right now
+            _fill(template, agreed)
+
+
+def _fill(template: Template, agreed: bool) -> None:
     target = template.shared_folder
-    if not template.shared or target.exists():
+    if target.exists():
         return
     if template.agree and not agreed:
         raise BoxError(f"{template.agree}\n  Agree by installing it with: box <name> install template {template.key}")

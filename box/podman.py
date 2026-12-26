@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 
 from box import progress
-from box.common import DATA, BoxError, short, show, write_file
+from box.common import DATA, BoxError, lock, short, show, write_file
 
 IMAGE_FOLDER = Path(__file__).parent / "image"
 PATH = os.environ.get("PATH", "") + ":/usr/sbin:/sbin"
@@ -100,17 +100,23 @@ def recipe() -> str:
     return digest.hexdigest()[:16]
 
 
-def base_image(build: bool = True) -> str | None:
+def base_image() -> str:
     """The base for new containers. Builds it when this version of box doesn't have one yet."""
+    if tag := _find_base():
+        return tag
+    with lock("base"):  # another box command may be building it right now
+        return _find_base() or _build_base()
+
+
+def _find_base() -> str:
     result = run("podman", "images", "--filter", f"label=box.recipe={recipe()}", "--format", "json",
                  check="Podman can't list its images.")
     tags = [tag for image in json.loads(result.stdout or "[]") for tag in image.get("Names") or []
             if tag.startswith("localhost/box:")]
-    if tags:
-        return sorted(tags)[-1]
-    if not build:
-        return None
+    return max(tags, default="")
 
+
+def _build_base() -> str:
     if shutil.disk_usage(DATA if DATA.exists() else Path.home()).free < 4 * 10**9:
         raise BoxError("Building the base needs about 4 GB of free disk space. Free some space and try again.")
     today = f"localhost/box:{date.today():%Y%m%d}"

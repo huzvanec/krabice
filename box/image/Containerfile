@@ -7,7 +7,8 @@ RUN set -e; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
       ca-certificates curl wget git ripgrep tree gawk patch jq less file zip unzip xz-utils \
       procps python3 dnsmasq-base nftables libatomic1 python3-venv; \
-    rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/*.log /var/log/apt /usr/share/doc/* /usr/share/man/*
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/*.log /var/log/apt /usr/share/doc/* /usr/share/man/*; \
+    mkdir -p /usr/share/man/man1 /usr/share/man/man7  # Java's package needs these folders
 
 # T3 Code 0.1.18, Node.js 26.15.1, npm 12.2.3, pnpm 12.31.0 and uv 0.14.0
 RUN set -e; mkdir /build; cd /build; \
