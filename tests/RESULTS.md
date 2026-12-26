@@ -65,20 +65,23 @@ Run as `boxtest`, an ordinary user without `sudo`, in its own login session. All
 - **Git hooks:** block accidents. `.git` is mounted on itself and `.git/hooks` is read-only. The README names the two ways that remain.
 - **Site entries:** `github.com` covers the site and all its subdomains. The star and leading-dot syntax is dropped.
 - **Scheduled tasks:** a box with an active scheduled task doesn't stop by itself, and the overview says why.
-- **Gradle:** libraries must be shared between boxes. See the next test.
+- **Usability comes first.** Agents are not treated as attackers, only kept apart from the computer. Dependencies are not duplicated per project, and `box` doesn't copy Gradle libraries itself.
 
-### Sharing Gradle's libraries without hanging
+### Sharing dependencies without duplicates
 
-Each box has its own writable Gradle folder for new downloads and reads a common copy first, through `GRADLE_RO_DEP_CACHE`. `box` copies new library files (`modules-2/files-2.1`) from the boxes into the common copy.
+This replaces the results of failures 2 and 3. One shared folder is mounted at the same path as on the computer, and the tools' own settings do the sharing.
 
-| Test | Result |
-| --- | --- |
-| Two boxes download different libraries at the same time | Both finished, 7 and 8 libraries |
-| A third box needs all 15, with only the library files in the common copy | 0 libraries and 0 descriptions downloaded, 43 files reused |
+| Tool | Setting | Three boxes at once | Size per project |
+| --- | --- | --- | --- |
+| pnpm | `PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE=true` | Install, Vite build and dev server, TypeScript and Express all worked | 5 MB instead of 105 MB |
+| uv | `UV_LINK_MODE=symlink` | Install worked, pandas ran | 29 MB instead of 118 MB |
+| Gradle | One writable library folder for all boxes, see below | Three builds finished with an empty and with a filled folder, none hung | 5 MB per box, 12 MB of libraries stored once |
 
-- Gradle's metadata folder doesn't need to be copied, so merging is only adding files. Gradle still asks the server for small checksums.
-- The folder name of each file is its SHA-1 checksum. `box` should check it and copy only regular files, so one box can't put a wrong file or a link into the common copy.
-- Gradle calls this feature incubating, so test it again when Gradle changes. Each box also keeps its own copy of what it downloaded.
+**Gradle.** Each box has a small Gradle folder of its own for locks and metadata, inside the shared mount. In it, `caches/modules-2/files-2.1` is a link to one library folder that all boxes write to. A fourth box downloaded none of its 18 libraries. After the simultaneous builds, every library file still matched its checksum. `org.gradle.cache.cleanup=false` is set so that one box doesn't clean up what another uses.
+
+- npm has no such feature. An npm project keeps its own full `node_modules`, as it does without `box`. Only the downloads are shared.
+- pnpm and uv projects need the shared folder. After it is cleared, they need a fresh install, so `box` must never clear it without asking.
+- Gradle's unpacked files stay per box. Android projects can have many of them, so measure this in round 3 with the Android project.
 
 ### Not tested yet
 
