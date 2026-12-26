@@ -1,0 +1,24 @@
+#!/usr/bin/python3 -I
+"""Merge {"a.b.c": value} from the input into T3's settings file, while T3 is stopped."""
+import json
+import os
+import sys
+
+path = os.path.join(os.environ["T3CODE_HOME"], "userdata", "settings.json")
+try:
+    with open(path) as file:
+        settings = json.load(file)
+except FileNotFoundError:
+    settings = {}
+before = json.dumps(settings)
+for dotted, value in json.load(sys.stdin).items():
+    *parents, last = dotted.split(".")
+    section = settings
+    for parent in parents:
+        section = section.setdefault(parent, {})
+    section[last] = value
+if json.dumps(settings) != before:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".new", "w") as file:
+        json.dump(settings, file, indent=2)
+    os.replace(path + ".new", path)

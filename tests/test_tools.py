@@ -1,0 +1,173 @@
+"""Debian packages, templates, logins and shared folders."""
+
+import os
+import pty
+import re
+import select
+import subprocess
+import sys
+
+import pytest
+from conftest import SOURCE, run
+
+TOKEN = "fake-login-" + "x" * 70
+
+
+def template(world, name, text, **files):
+    folder = world.root / "config/box/templates" / name
+    folder.mkdir(parents=True)
+    (folder / "template.toml").write_text(text)
+    for file, content in files.items():
+        (folder / file.replace("_", ".")).write_text(content)
+
+
+@pytest.fixture(scope="module")
+def name(world):
+    template(world, "agent", '''
+        name = "Fake agent"
+        script = "install.sh"
+        shared = "read"
+        path = ["{shared}/bin"]
+        sites = ["example.com"]
+        env = { AGENT_HOME = "{shared}/x", QUIET = "it's \\"quiet\\"" }
+        home = { ".agent/skills" = "skills", ".agent/ABOUT.md" = "about", ".agent/config" = "config" }
+        t3 = { "defaultThreadEnvMode" = "worktree" }
+        login = { command = ["fakeagent", "login"], variable = "FAKE_TOKEN", pattern = "fake-login-x{70}" }
+        ''', config="from the template", install_sh='''
+        set -e
+        ls -A ~ /home/*/* 2>/dev/null | grep -c marker && exit 1
+        curl -s -m 3 http://169.254.1.2:22 && exit 1
+        mkdir -p "$SHARED/bin"
+        printf '#!/bin/sh\\nprintf "Your token:\\\\r\\\\n\\\\033[1m%%s\\\\033[0m\\\\r\\\\n" ''' + TOKEN + '''\\n' > "$SHARED/bin/fakeagent"
+        chmod +x "$SHARED/bin/fakeagent"
+        ''')
+    template(world, "inside", '''
+        packages = ["hello"]
+        script = "in.sh"
+        env = { INSIDE = "yes" }
+        ''', in_sh=f'''
+        id -u; echo "INSIDE=$INSIDE" > /etc/inside
+        ls {world.work}/alpha/file && touch /etc/saw-project
+        ls {world.root}/data/box/logins/* && touch /etc/saw-logins
+        mount -t tmpfs none /mnt && touch /etc/could-mount
+        true''')
+    skills = world.root / "config/box/skills/greet"
+    skills.mkdir(parents=True)
+    (skills / "SKILL.md").write_text("a skill")
+    return world.new("tools", world.folder("alpha", file="alpha"))
+
+
+def test_package(world, name):
+    assert world.agent(name, "sl --version; figlet x").returncode != 0
+    refused = world.box(name, "install", "apt", "figlet", ok=False)  # nobody there to agree
+    assert re.search(r"figlet needs [\d.]+ [kM]B", refused.text)
+    world.box(name, "install", "apt", "figlet", "--yes")
+    assert world.agent(name, "figlet x").returncode == 0
+    assert "figlet" in world.settings(name).read_text()
+    assert "Unable to locate" in world.box(name, "install", "apt", "no-such-package-x", "--yes", ok=False).text
+    world.box(name, "install", "apt", "figlet;id", "--yes", ok=False)
+    assert "no-such" not in world.settings(name).read_text()
+
+
+def test_package_survives_a_new_container(world, name):
+    world.box(name, "stop")
+    run("podman", "rm", f"box-{name}")
+    world.box(name, "open")
+    assert world.agent(name, "figlet x").returncode == 0
+
+
+def test_impossible_package_in_the_file(world, name):
+    path = world.settings(name)
+    good = path.read_text()
+    path.write_text(good.replace('apt = ["figlet"]', 'apt = ["figlet", "no-such-package-x"]'))
+    assert "no-such-package-x" in path.read_text()
+    world.box(name, "stop")
+    assert "Unable to locate" in world.box(name, "open").text
+    assert world.agent(name, "figlet x").returncode == 0
+    path.write_text(good)
+
+
+def test_selected_mode_allows_debian_only_while_installing(world, name):
+    world.box(name, "net", "mode", "selected")
+    probe = "curl -s -m 5 -o /dev/null http://deb.debian.org/"
+    assert world.agent(name, probe).returncode != 0
+    world.box(name, "install", "template", "inside", "--yes")
+    assert world.agent(name, "hello").returncode == 0
+    assert world.agent(name, probe).returncode != 0
+    world.box(name, "net", "mode", "internet")
+
+
+def test_script_in_a_new_container_sees_nothing(world, name):
+    result = world.agent(name, "cat /etc/inside; ls /etc/could-mount /etc/saw-logins")
+    assert result.stdout == "INSIDE=yes\n"
+    world.box(name, "stop")
+    run("podman", "rm", f"box-{name}")
+    world.box(name, "open")
+    assert world.agent(name, "cat /etc/inside; ls /etc/saw-project /etc/saw-logins").stdout == "INSIDE=yes\n"
+
+
+def test_agent_template_and_login(world, name):
+    result = world.box(name, "install", "template", "agent")
+    assert "restart" in result.text
+    # Sign in, in a real terminal: decline every other agent
+    outer, inner = pty.openpty()
+    child = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/box", "setup"], stdin=inner, stdout=inner, stderr=inner,
+                             env=world.env, start_new_session=True)
+    os.close(inner)
+    seen = ""
+    while select.select([outer], [], [], 60)[0]:
+        try:
+            chunk = os.read(outer, 4096).decode(errors="replace")
+        except OSError:
+            break
+        seen += chunk
+        if chunk.rstrip().endswith("[y/N]"):
+            os.write(outer, b"y\n" if "Fake agent" in seen.splitlines()[-1] else b"n\n")
+    assert child.wait(30) == 0, seen.replace(TOKEN, "…")
+    secret = world.root / "data/box/logins/agent/token"
+    assert secret.read_text() == TOKEN and secret.stat().st_mode & 0o77 == 0
+    world.box(name, "stop")
+    result = world.box(name, "open")
+    assert "signed in" not in result.text
+    info = run("podman", "container", "inspect", f"box-{name}").stdout
+    assert TOKEN not in result.text + info
+    assert TOKEN not in world.settings(name).read_text()
+    result = world.agent(name, """
+        . /run/box/env; echo "$FAKE_TOKEN"; echo "$QUIET"; fakeagent >/dev/null && echo runs
+        echo x > $(dirname $AGENT_HOME)/bin/fakeagent; cat ~/.agent/skills/greet/SKILL.md; echo; cat ~/.agent/config; echo
+        echo x > ~/.agent/skills/greet/SKILL.md; grep -c box ~/.agent/ABOUT.md
+        grep -o '"defaultThreadEnvMode": "worktree"' $T3CODE_HOME/userdata/settings.json""")
+    lines = result.stdout.splitlines()
+    assert lines[:3] == [TOKEN, "it's \"quiet\"", "runs"], len(lines)
+    assert lines[3:5] == ["a skill", "from the template"] and lines[-1].endswith('"worktree"'), lines[3:]
+    assert "Read-only" in result.stderr
+    # a login terminal has the same programs
+    assert world.agent(name, "bash -lc 'command -v fakeagent'").returncode == 0
+
+
+def test_login_only_for_boxes_with_the_template(world, name):
+    other = world.new("other", world.folder("beta"), opened=False)
+    text = world.settings(other).read_text()
+    world.settings(other).write_text(re.sub(r"templates = .*", "templates = []", text))
+    world.box(other, "open")
+    result = world.agent(other, f"cat /run/box/env; ls {world.root}/data/box/logins {world.root}/data/box/shared")
+    assert "fake" not in result.stdout and result.stdout.split()[-1] == "cache"
+    world.box(other, "delete", "--yes")
+
+
+def test_removed_tools_are_gone(world, name):
+    world.box(name, "remove", "apt", "figlet")
+    world.box(name, "remove", "template", "inside")
+    assert world.agent(name, "figlet x").returncode == 0
+    world.box(name, "stop")
+    world.box(name, "open")
+    assert world.agent(name, "figlet x; hello; cat /etc/inside").stdout == ""
+
+
+def test_failing_template_keeps_the_old_container(world, name):
+    before = run("podman", "container", "inspect", "-f", "{{.Id}}", f"box-{name}").stdout
+    template(world, "broken", 'script = "b.sh"', b_sh="echo it is broken; exit 3")
+    assert "it is broken" in world.box(name, "install", "template", "broken", "--yes", ok=False).text
+    assert "broken" not in world.settings(name).read_text()
+    assert run("podman", "container", "inspect", "-f", "{{.Id}}", f"box-{name}").stdout == before
+    assert world.agent(name, "true").returncode == 0

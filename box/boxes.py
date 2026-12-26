@@ -17,9 +17,9 @@ import sys
 import time
 from pathlib import Path
 
-from box import folders, network, podman, settings
+from box import folders, network, podman, settings, templates, tools
 from box.common import (
-    DATA, HOME, RUNTIME, BoxError, box_data, check_name, lock, settings_file, short, show, write_file,
+    DATA, HOME, RUNTIME, BoxError, box_data, check_name, expand, lock, settings_file, short, show, write_file,
 )
 from box.podman import container, execute, run
 
@@ -152,7 +152,8 @@ def ports_in_use(except_for: str = "") -> set[int]:
     return taken
 
 
-def create(name: str, folder: Path | None, mode: str, idle: str, git_name: str, git_email: str) -> None:
+def create(name: str, folder: Path | None, mode: str, idle: str, git_name: str, git_email: str,
+           chosen: list[str] = (), places: dict | None = None) -> None:
     check_name(name)
     with lock("all"):
         if name in settings.names():
@@ -166,6 +167,7 @@ def create(name: str, folder: Path | None, mode: str, idle: str, git_name: str, 
         values["idle"] = idle
         values["network"]["mode"] = mode
         values["git"] = {"name": git_name, "email": git_email}
+        values["tools"].update(templates=list(chosen), folders=places or {})
         values["t3"].update(name=name, port=free_port(FIRST_PORT, ports_in_use()))
         values["ports"] = []
         values["folders"] = []
@@ -183,9 +185,14 @@ def create(name: str, folder: Path | None, mode: str, idle: str, git_name: str, 
 
 # ---------------------------------------------------------------- starting
 
+def connections(values: settings.Settings) -> list[dict]:
+    """Every folder this box may see: the owner's, and those of box itself."""
+    return [*values.folders, *tools.connections(values)]
+
+
 def outside(values: settings.Settings) -> list[dict]:
     """Folders outside the home. They are part of the container and can't change while it runs."""
-    return [folder for folder in values.folders if not Path(folder["path"]).is_relative_to(HOME)]
+    return [folder for folder in connections(values) if not Path(folder["path"]).is_relative_to(HOME)]
 
 
 def own_folders(name: str) -> list[str]:
@@ -195,7 +202,7 @@ def own_folders(name: str) -> list[str]:
 def container_options(name: str, values: settings.Settings) -> list[str]:
     """Everything Podman can't change later. A difference here means a new container."""
     options = [
-        "--name", container(name), "--hostname", name, "--label", f"box.name={name}",
+        "--hostname", name, "--label", f"box.name={name}",
         "--userns=keep-id", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
         "--passwd-entry", f"$USERNAME:*:$UID:$GID::{HOME}:/bin/bash",
         # Podman passes proxy variables on, and T3 prints a sign-in link that logs would keep.
@@ -217,20 +224,42 @@ def fingerprint(options: list[str]) -> str:
     return hashlib.sha256("\0".join(options).encode()).hexdigest()[:16]
 
 
-def ensure_container(name: str, values: settings.Settings) -> None:
-    """Create the container, or replace a stopped one whose settings changed."""
+def ensure_container(name: str, values: settings.Settings) -> dict:
+    """Create the container, or replace a stopped one if something changed or was removed.
+
+    Returns what still has to be installed. The old container stays until the new one is complete.
+    """
     options = container_options(name, values)
     for option in (str(HOME), *(folder["path"] for folder in outside(values))):
         if "," in option or ":" in option:
             raise BoxError(f"Podman can't use “{option}”, because its name contains a comma or a colon. Rename it.")
-    info = podman.inspect(name)
-    if info and info["Config"]["Labels"].get("box.options") == fingerprint(options):
-        return
-    image = podman.base_image()
+    info, wanted, have = podman.inspect(name), tools.wanted(values), state(name).get("installed", {})
+    if (info and info["Config"]["Labels"].get("box.options") == fingerprint(options) and have.get("id") == info["Id"]
+            and all(set(have[kind]) <= set(wanted[kind]) for kind in wanted)):
+        return {kind: [item for item in wanted[kind] if item not in have[kind]] for kind in wanted}
+
+    image, fresh = podman.base_image(), f"{name}.new"
+    if run("podman", "container", "exists", container(fresh)).returncode == 0:
+        run("podman", "rm", "--force", "--time", "0", container(fresh), check="A half-made container couldn't be removed.")
+    run("podman", "create", "--name", container(fresh), "--label", f"box.options={fingerprint(options)}", *options, image,
+        check="The container couldn't be created.")
+    try:
+        if any(wanted.values()):
+            mount(name, [])
+            run("podman", "start", container(fresh), check="The container couldn't be started.")
+            tools.set_network(fresh, values["network"], [*tools.DEBIAN, *tools.sites(values)])
+            tools.install(fresh, wanted, values)
+            run("podman", "stop", "--time", "2", container(fresh), check="The container couldn't be stopped.")
+    except BaseException as error:
+        run("podman", "rm", "--force", "--time", "0", container(fresh))
+        if isinstance(error, BoxError) and info:
+            raise BoxError(f"{error}\n  The old container is unchanged. Undo the last change to use it again.") from None
+        raise
     if info:
         run("podman", "rm", container(name), check="The old container couldn't be removed.")
-    run("podman", "create", "--label", f"box.options={fingerprint(options)}", *options, image,
-        check="The container couldn't be created.")
+    run("podman", "rename", container(fresh), container(name), check="The new container couldn't be renamed.")
+    note(name, installed={"id": podman.inspect(name)["Id"], **wanted})
+    return {kind: [] for kind in wanted}
 
 
 def check_folders(values: settings.Settings) -> dict[str, str]:
@@ -247,48 +276,69 @@ def check_folders(values: settings.Settings) -> dict[str, str]:
     return problems
 
 
+def mount(name: str, wanted: list[dict]) -> list[str]:
+    """Make these the only folders connected below the box's home."""
+    return podman.in_podman(HERE / "mounts.py", {
+        "action": "apply", "hub": str(home(name)), "home": str(HOME), "own": own_folders(name),
+        "folders": [folder for folder in wanted if Path(folder["path"]).is_relative_to(HOME)],
+    })
+
+
 def connect_folders(name: str, values: settings.Settings) -> list[str]:
     """Connect the folders in the home, disconnect all others. Folders with a problem are left out."""
     bad = check_folders(values)
-    good = [folder for folder in values.folders
-            if folder["path"] not in bad and Path(folder["path"]).is_relative_to(HOME)]
-    return [*bad.values(), *podman.in_podman(HERE / "mounts.py", {
-        "action": "apply", "hub": str(home(name)), "home": str(HOME), "folders": good, "own": own_folders(name),
-    })]
-
-
-def set_network(name: str, values: settings.Settings, process: int) -> None:
-    """Load the firewall and restart the box's DNS server. The agent can change neither."""
-    rules = network.firewall(values["network"], network.computer_addresses())
-    run("podman", "unshare", "nsenter", "-t", process, "-n", "nft", "-f", "-", stdin=rules, note="with the network rules",
-        check="The network rules couldn't be set.")
-    execute(name, "box-dns", stdin=network.resolver(values["network"]), note="with the allowed and blocked sites", network=True,
-            check="The box's DNS server couldn't be started.")
+    wanted = []
+    for folder in connections(values):
+        if folder["path"] not in bad:
+            wanted.append(folder)
+            if folder in values.folders and not folder["readonly"]:
+                wanted += folders.git_folders(Path(folder["path"]))
+    unique = {folder["path"]: folder for folder in reversed(wanted)}  # what the owner chose comes first
+    return [*bad.values(), *mount(name, list(unique.values()))]
 
 
 def prepare(name: str, values: settings.Settings) -> int:
-    """Start the container with its protections, but don't let T3 start yet."""
-    problems = connect_folders(name, values)
-    if problems:
-        raise BoxError(
-            "The box didn't start, because a folder can't be connected:\n  " + "\n  ".join(problems)
-            + f"\n  Fix it, or remove the folder with: box {name} folder remove <folder>"
-        )
-    ensure_container(name, values)
+    """Start the container with its protections and tools, but don't let T3 start yet."""
+    if problems := check_folders(values):
+        raise _folder_problem(name, problems.values())
+    for template in tools.chosen(values):
+        tools.fill(template)
     if not port_is_free(values["t3"]["port"]):
         raise BoxError(
             f"Port {values['t3']['port']} is used by another program. Close that program, "
             f"or change “port” under [t3] with: box {name} edit"
         )
+    mount(name, [])
+    missing = ensure_container(name, values)
     run("podman", "start", container(name), check="The container couldn't be started.")
-    process = podman.inspect(name)["State"]["Pid"]
-    set_network(name, values, process)
-    return process
+    if any(missing.values()):  # before the box can see folders and logins
+        tools.set_network(name, values["network"], [*tools.DEBIAN, *tools.sites(values)])
+        try:
+            tools.install(name, missing, values)
+            _installed(name, missing)
+        except BoxError as error:  # the box is still useful without it
+            values.warnings.append(str(error))
+    tools.set_network(name, values["network"], tools.sites(values))
+    if problems := connect_folders(name, values):
+        raise _folder_problem(name, problems)
+    return podman.inspect(name)["State"]["Pid"]
+
+
+def _folder_problem(name: str, problems) -> BoxError:
+    return BoxError(
+        "The box didn't start, because a folder can't be connected:\n  " + "\n  ".join(problems)
+        + f"\n  Fix it, or remove the folder with: box {name} folder remove <folder>"
+    )
+
+
+def _installed(name: str, more: dict) -> None:
+    have = state(name)["installed"]
+    note(name, installed={**have, **{kind: sorted({*have[kind], *more[kind]}) for kind in more}})
 
 
 def environment(name: str, values: settings.Settings) -> str:
     """Variables for T3 and its agents. They travel through a pipe, so no process list shows them."""
-    variables = {}
+    variables, _ = tools.variables(name, values)
     for role in ("AUTHOR", "COMMITTER"):
         variables[f"GIT_{role}_NAME"] = values["git"]["name"] or f"{name} agent"
         variables[f"GIT_{role}_EMAIL"] = values["git"]["email"] or f"agent@{name}.invalid"
@@ -298,6 +348,8 @@ def environment(name: str, values: settings.Settings) -> str:
 def prepare_t3(name: str, values: settings.Settings) -> list[str]:
     """Give T3 its name, theme and projects. Works while T3 runs and before it starts."""
     done, problems = state(name), []
+    execute(name, "box-home", stdin=json.dumps(tools.home_files(values)), note="with links to skills and instructions",
+            check="The agents' instructions couldn't be put into the box.")
     wanted = {"t3_name": values["t3"]["name"], "t3_theme": values["t3"]["theme"]}
     if done.get("t3_name") != wanted["t3_name"]:
         if execute(name, "t3", "environment", "name", "--", wanted["t3_name"]).returncode:
@@ -327,21 +379,28 @@ def open_box(name: str, sign_in: bool = False) -> tuple[str, list[str]]:
     must_exist(name)
     with lock(name):
         values = settings.load_working(name)
-        warnings = list(values.warnings)
+        warnings = values.warnings
         info = podman.inspect(name)
         if not is_open(name, info):
             if info and info["State"]["Running"]:
                 _stop(name)
             try:
                 process = prepare(name, values)
+                backups, problems = tools.back_up(name, values, state(name).get("backups", {}))
+                note(name, backups=backups)
+                warnings += problems + tools.variables(name, values)[1]
+                if wanted := tools.t3_settings(values):
+                    execute(name, "box-t3-settings", stdin=json.dumps(wanted), note="with settings from templates",
+                            check="T3's settings couldn't be changed.")
                 warnings += prepare_t3(name, values)
-                execute(name, "box-start", stdin=environment(name, values), note="with the agent's Git name and email", root=True, check="T3 couldn't be started.")
+                execute(name, "box-start", stdin=environment(name, values), note="with the agent's Git name, logins and other variables", root=True, check="T3 couldn't be started.")
                 _wait_for_t3(name, values["t3"]["port"], process)
                 warnings += _sync_ports(name, values, process)
             except BaseException:
                 _stop(name)
                 raise
             _applied(name, values, process)
+            write_file(RUNTIME / name / "started", needs_restart(name, values))
         else:
             warnings += _sync(name, values, info)
         link = address(name, values["t3"]["port"])
@@ -380,6 +439,11 @@ def _pairing(name: str) -> str:
 
 # ---------------------------------------------------------------- changing a running box
 
+def needs_restart(name: str, values: settings.Settings) -> str:
+    """Changes when something changed that a running box can't take over."""
+    return fingerprint([*container_options(name, values), environment(name, values), json.dumps(tools.t3_settings(values))])
+
+
 def _applied(name: str, values: settings.Settings, process: int) -> None:
     text = json.dumps([process, values.values])
     write_file(RUNTIME / name / "applied", hashlib.sha256(text.encode()).hexdigest())
@@ -398,14 +462,17 @@ def _sync(name: str, values: settings.Settings, info: dict) -> list[str]:
     if _is_applied(name, values, process):
         return []
     # Network first: a stricter rule shouldn't wait for anything else.
-    set_network(name, values, process)
+    tools.set_network(name, values["network"], tools.sites(values))
     problems = connect_folders(name, values)
     problems += _sync_ports(name, values, process)
     problems += prepare_t3(name, values)
     if not problems:
         _applied(name, values, process)
         settings.remember(name)
-    if info["Config"]["Labels"].get("box.options") != fingerprint(container_options(name, values)):
+    installed = state(name).get("installed", {})
+    gone = any(set(installed.get(kind, [])) - set(items) for kind, items in tools.wanted(values).items())
+    started = RUNTIME / name / "started"
+    if gone or not started.exists() or started.read_text() != needs_restart(name, values):
         problems.append(f"Some changes need a restart. They apply after: box {name} stop, then box {name} open")
     return problems
 
@@ -489,7 +556,7 @@ def add_folder(name: str, path: Path, readonly: bool) -> str:
 
     def edit(document):
         for entry in document.get("folders", []):
-            if settings.expand(entry["path"]) == real:
+            if expand(entry["path"]) == real:
                 if entry.get("access", "write") == access:
                     raise BoxError(f"{short(real)} is already in the box.")
                 entry["access"] = access
@@ -505,7 +572,7 @@ def remove_folder(name: str, path: Path) -> str:
     wanted = {Path(os.path.abspath(path.expanduser())), path.expanduser().resolve()}
 
     def matches(entry):
-        return settings.expand(entry["path"]) in wanted
+        return expand(entry["path"]) in wanted
 
     if not any(matches(entry) for entry in settings.load(name)["folders"]):
         raise BoxError(f"{short(Path(os.path.abspath(path.expanduser())))} isn't in this box. See its folders with: box {name}")
@@ -528,6 +595,70 @@ def remove_port(name: str, port: int) -> None:
     if not any(entry["box"] == port for entry in settings.load(name)["ports"]):
         raise BoxError(f"Port {port} isn't open in this box.")
     settings.change(name, lambda document: settings.remove_entry(document, "ports", lambda e: e["box"] == port))
+
+
+# ---------------------------------------------------------------- tools
+
+def install_tool(name: str, packages: list[str], scripts: list[str], confirm, save) -> bool:
+    """Install into the container, running or not. `confirm` gets the size, `save` changes the settings."""
+    with lock(name):
+        values = settings.load(name)
+        started = not is_open(name, podman.inspect(name))
+        extra = tools.sites(values)
+        try:
+            if started:
+                _stop(name)
+                prepare(name, values)
+            more = [site for key in scripts for site in templates.load(key).sites]
+            tools.set_network(name, values["network"], [*tools.DEBIAN, *extra, *more])
+            if packages and not confirm(tools.package_size(name, packages)):
+                return False
+            what = {"packages": packages, "scripts": scripts}
+            tools.install(name, what, values)
+            save()
+            _installed(name, what)
+        finally:
+            if started:
+                _stop(name)
+            else:
+                tools.set_network(name, values["network"], extra)
+    return True
+
+
+def add_package(name: str, package: str, confirm) -> bool:
+    if not templates.PACKAGE.fullmatch(package):
+        raise BoxError(f"“{package}” isn't a Debian package name. For example: gnuplot")
+    if package in settings.load(name)["tools"]["apt"]:
+        raise BoxError(f"{package} is already installed in {name}.")
+    return install_tool(name, [package], [], confirm, lambda: _change_tools(name, "apt", add=package))
+
+
+def add_template(name: str, key: str, confirm, place: str = "") -> bool:
+    template = templates.load(key)
+    if key in settings.load(name)["tools"]["templates"]:
+        raise BoxError(f"{template.name} is already in {name}.")
+
+    def save():
+        if place:
+            settings.change(name, lambda document: settings.set_option(document, f"tools.folders.{key}", place))
+        _change_tools(name, "templates", add=key)
+
+    scripts = [key] if template.script and not template.shared else []
+    if not template.packages and not scripts:
+        save()
+        return True
+    return install_tool(name, template.packages, scripts, confirm, save)
+
+
+def remove_tool(name: str, kind: str, item: str) -> None:
+    if item not in settings.load(name)["tools"][kind]:
+        raise BoxError(f"{item} isn't installed in {name}. See its tools with: box {name}")
+    _change_tools(name, kind, remove=item)
+
+
+def _change_tools(name: str, kind: str, add: str = "", remove: str = "") -> None:
+    items = [item for item in settings.load(name)["tools"][kind] if item != remove] + ([add] if add else [])
+    settings.change(name, lambda document: settings.set_option(document, f"tools.{kind}", items))
 
 
 # ---------------------------------------------------------------- stopping and deleting
@@ -597,5 +728,6 @@ def delete(name: str) -> None:
             run("unshare", "--user", "--map-auto", "--map-root-user", "--mount",
                 "rm", "-rf", "--one-file-system", "--", data, timeout=600,
                 check="The box's data couldn't be removed completely. Delete the box again.")
+        tools.remove_gradle_folder(name)
         settings_file(name).unlink()
         show(f"# delete {short(settings_file(name))}")

@@ -8,7 +8,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from box import boxes, folders, podman, setup, settings
+from box import boxes, folders, podman, setup, settings, templates, tools
 from box.common import RESERVED, BoxError, check_name, settings_file, short
 from box.sites import covers, parse_site
 
@@ -30,6 +30,8 @@ For a box that exists, its name comes first:
   box touchpad delete
   box touchpad folder add ~/code/docs [--read-only]
   box touchpad folder remove ~/code/docs
+  box touchpad install|remove template latex
+  box touchpad install|remove apt gnuplot
   box touchpad port add|remove 5173     open a web server of the box at localhost
   box touchpad net mode selected|internet|everything
   box touchpad net whitelist|blacklist add|remove github.com
@@ -37,7 +39,7 @@ For a box that exists, its name comes first:
 Add --yes to answer every question with yes. Dim lines starting with $ are the commands
 box runs on this computer. Dim lines starting with # are files and folders it changes."""
 
-LATER = {"update", "install", "remove", "clean", "idle"}
+LATER = {"update", "clean", "idle"}
 
 
 class Input:
@@ -112,6 +114,15 @@ def command_setup(given: Input) -> None:
     given.done("setup")
     ready()
     podman.base_image()
+    for key in templates.keys():
+        template = templates.load(key)
+        if not template.login:
+            continue
+        signed_in = template.secret.exists()
+        question = f"{template.name} is signed in. Sign in again?" if signed_in else f"Do you want to use {template.name}?"
+        if sys.stdin.isatty() and "--yes" not in given.options and confirm(question, given):
+            tools.sign_in(template)
+            print(f"{template.name} is signed in for all boxes that use it.")
     print("Everything is ready. Create a box with: box new")
 
 
@@ -122,6 +133,20 @@ def allow_folder(path: Path, given: Input) -> None:
         "the box. Add it anyway?", given
     ):
         raise BoxError("Nothing was changed.")
+
+
+def allow_template(template: templates.Template, given: Input) -> str:
+    """Ask what a template needs from the owner. Returns the folder it uses, if any."""
+    if template.agree and not template.shared_folder.exists():
+        if not confirm(f"{template.agree}\nDo you accept it?", given):
+            raise BoxError("Nothing was changed.")
+        tools.fill(template, agreed=True)
+    if not template.folder:
+        return ""
+    place = ask(f"Folder for {template.name}", templates.find_folder(template) or "none", given)
+    if place == "none":
+        raise BoxError(template.folder.get("help", "This template needs a folder."))
+    return short(folders.check_folder(Path(place), system_too=True))
 
 
 def command_new(given: Input) -> None:
@@ -148,11 +173,17 @@ def command_new(given: Input) -> None:
     if path:
         allow_folder(path, given)
     usual = settings.defaults()
+    signed_in = [key for key in templates.keys() if (t := templates.load(key)).login and t.secret.exists()]
+    print("Templates: " + ", ".join(templates.keys())) if sys.stdin.isatty() else None
+    typed = ask("Templates, separated by spaces, or none",
+                " ".join(usual["tools"]["templates"] or signed_in) or "none", given)
+    chosen = [] if typed == "none" else list(dict.fromkeys(typed.replace(",", " ").split()))
+    places = {key: place for key in chosen if (place := allow_template(templates.load(key), given))}
     mode = ask("Network: selected, internet or everything", usual["network"]["mode"], given)
     idle = ask(f"Stop when idle for ({', '.join(settings.IDLE)})", usual["idle"], given)
     git_name = ask("The agent's name in Git", usual["git"]["name"] or f"{name} agent", given)
     git_email = ask("The agent's email in Git", usual["git"]["email"] or f"agent@{name}.invalid", given)
-    boxes.create(name, path, mode, idle, git_name, git_email)
+    boxes.create(name, path, mode, idle, git_name, git_email, chosen, places)
     print(f"The box “{name}” is ready. Open it with: box {name} open")
 
 
@@ -169,6 +200,9 @@ def show_box(name: str, given: Input) -> None:
             print(f"  {label}  {', '.join(values['network'][option])}")
     for folder in values.folders:
         print(f"  Folder   {short(folder['path'])}  {'read-only' if folder['readonly'] else 'writable'}")
+    for kind, label in (("templates", "Tools"), ("apt", "Debian")):
+        if values["tools"][kind]:
+            print(f"  {label:8} {', '.join(values['tools'][kind])}")
     for port in values["ports"]:
         print(f"  Port     {port['box']} in the box is http://localhost:{port['computer']}")
     print(f"  Settings {short(settings_file(name))}")
@@ -313,7 +347,44 @@ def net(name: str, given: Input) -> None:
             print("The blacklist blocks it, and the blacklist always wins.")
 
 
+def install(name: str, given: Input) -> None:
+    usage = f"{name} install template|apt <name>"
+    kind, what = given.take(usage), given.take(usage)
+    given.done(usage)
+    if kind == "apt":
+        done = boxes.add_package(name, what, lambda size: confirm(f"{what} needs {size}. Install it?", given))
+    elif kind == "template":
+        template = templates.load(what)
+        place = allow_template(template, given)
+        if template.script and not template.shared:
+            print(template.script_text)
+            if not confirm("This script runs as administrator inside the box, which can see its folders and logins. "
+                           "Run it?", given):
+                raise BoxError("Nothing was changed.")
+        done = boxes.add_template(name, what, lambda size: confirm(f"{template.name} needs {size}. Install it?", given), place)
+        what = template.name
+    else:
+        raise BoxError(f"Use it like this: box {usage}")
+    if not done:
+        print("Nothing was installed.")
+        return
+    warn(boxes.sync(name))
+    print(f"{what} is installed in {name}.")
+
+
+def remove(name: str, given: Input) -> None:
+    usage = f"{name} remove template|apt <name>"
+    kind, what = given.take(usage), given.take(usage)
+    given.done(usage)
+    if kind not in ("template", "apt"):
+        raise BoxError(f"Use it like this: box {usage}")
+    boxes.remove_tool(name, "templates" if kind == "template" else "apt", what)
+    warn(boxes.sync(name))
+    print(f"{what} is removed from the settings of {name}. The next open makes a new container without it.")
+
+
 ACTIONS = {
+    "install": install, "remove": remove,
     "open": open_box, "stop": stop_box, "shell": shell, "edit": edit, "delete": delete,
     "folder": folder, "port": port, "net": net,
 }

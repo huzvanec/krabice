@@ -1,0 +1,2 @@
+name = "PDF and Office"
+packages = ["poppler-utils", "qpdf", "libreoffice-writer-nogui", "libreoffice-calc-nogui", "libreoffice-impress-nogui", "fonts-liberation"]

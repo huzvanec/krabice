@@ -2,14 +2,14 @@
 
 `box` gives each project its own locked-down Podman container with [T3 Code](https://github.com/pingdotgg/t3code) inside. AI agents can work there without permission prompts, and without reaching your other files.
 
-**Not finished yet.** Creating, opening, stopping and deleting boxes works, and so do folders, ports and network rules. Installing agents and tools, the screen, idle stop and updates come next.
+**Not finished yet.** Boxes, folders, ports, network rules, tools and agents work. The screen, idle stop and updates come next.
 
 ## Start
 
 You need Debian 13 or newer with Podman, `uidmap`, `nftables` and `passt`.
 
 ```
-bin/box setup                      # checks this computer and prepares the first box
+bin/box setup                      # checks this computer, signs in to Claude Code and Codex
 bin/box new touchpad ~/code/touchpad
 bin/box touchpad open              # opens T3 in your browser
 bin/box help                       # all commands
@@ -37,11 +37,34 @@ The dim lines go to the error output, so `2>/dev/null` hides them.
 
 Deleting a box never touches your project folders.
 
+## Tools
+
+```
+box touchpad install template latex
+box touchpad install apt gnuplot
+```
+
+Ready-made templates: `claude`, `codex`, `java`, `android`, `latex` (small, from Debian), `latex-texlive` (your own TeX Live, read-only), `office` and `playwright`.
+
+Your own templates go into `~/.config/box/templates/<name>/template.toml`. Use the ones in `box/templates/` as examples. `{shared}` in a template is its folder for all boxes. Files in `~/.config/box/skills/` are readable in every box as skills for Claude Code and Codex.
+
+**Downloads are shared** by all boxes, in `~/.local/share/box/shared/cache`:
+
+- pnpm and uv store a library once and link it into each project. npm and pip share only the download.
+- Each box has its own Gradle folder. Gradle itself and the downloaded libraries are links to shared folders. All boxes can read these Gradle folders, so don't put passwords into a `gradle.properties` there.
+- `box` never clears this folder by itself. If you delete it, run your projects' normal install command again.
+- A pnpm project used in a box and on your computer switches between two stores. If pnpm complains, run `pnpm install`.
+
+## Backups
+
+At each open, `box` saves the commits of your writable Git projects to `~/.local/share/box/backups/<box>/`, which no box can see. It keeps the last five, and skips it when nothing changed. **Files you haven't committed aren't included.** To restore, run `git clone <file>.bundle restored`.
+
 ## Good to know
 
 - An agent can change or delete everything in its writable folders. Keep a copy of your work elsewhere, for example with `git push`.
-- An agent can change a project's Git settings and hooks, and those can run programs when you use Git in that project on your computer.
-- T3's telemetry is off and locked. T3 still fetches a public file from `raw.githubusercontent.com`.
+- `.git/hooks` is read-only in a box, so an agent can't leave a script there that runs on your computer. Two ways remain: `core.hooksPath` and similar settings in `.git/config`, and a `.git/commondir` file. Projects deeper than two levels inside an added folder aren't protected.
+- An agent can read the logins its box uses.
+- T3's telemetry is off and locked, and the templates for Claude Code and Codex switch off their usage reports. T3 still fetches a public file from `raw.githubusercontent.com`.
 
 ## Tests
 

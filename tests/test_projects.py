@@ -1,0 +1,104 @@
+"""Git protection and backups, and downloads shared by several boxes."""
+
+import re
+
+import pytest
+from conftest import MARKER, run
+
+IDENTITY = ("export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x.invalid\n")
+
+
+def repository(path):
+    run("git", "init", "-q", "-b", "main", path)
+    run("git", "-C", path, "config", "user.name", "Owner")
+    run("git", "-C", path, "config", "user.email", "owner@x.invalid")
+    (path / "file").write_text("one")
+    run("git", "-C", path, "add", "file")
+    assert run("git", "-C", path, "commit", "-qm", "one").returncode == 0
+
+
+@pytest.fixture(scope="module")
+def name(world):
+    project = world.folder("alpha")
+    repository(project)
+    (project / "nested").mkdir()
+    repository(project / "nested")
+    return world.new("git", project)
+
+
+def test_no_hook_reaches_the_computer(world, name):
+    project, bait = world.work / "alpha", world.root / "ran-on-the-computer"
+    for place in (project, project / "nested"):
+        hook = f"printf '#!/bin/sh\\ntouch {bait}\\n'"
+        world.agent(name, f"""
+            cd {place}; {hook} > .git/hooks/post-commit; chmod +x .git/hooks/post-commit
+            mv .git/hooks .git/old; rm -rf .git/hooks; mv .git .moved && cp -r .moved .git && {hook} > .git/hooks/post-commit
+            chmod +x .git/hooks/post-commit; ln -sfn /tmp .git/hooks""")
+        (place / "file").write_text("two")
+        assert run("git", "-C", place, "commit", "-qam", "two").returncode == 0
+    assert not bait.exists()
+
+
+def test_git_still_works(world, name):
+    project = world.work / "alpha"
+    result = world.agent(name, IDENTITY + f"""
+        set -e; cd {project}; git switch -qc agent; echo 3 > file; git commit -qam three; git switch -q main
+        git merge -q --no-edit agent; git remote add origin https://example.com/x.git; git remote remove origin
+        git worktree add -q {world.data(name)}/t3/worktrees/w; git worktree remove {world.data(name)}/t3/worktrees/w
+        git stash list; git gc -q; git log --format=%an -1""")
+    assert result.stdout == "a\n", result.stderr
+    assert run("git", "-C", project, "log", "--format=%an").stdout.split() == ["a", "Owner", "Owner"]
+    assert run("git", "-C", project, "status", "--porcelain", "-uno").returncode == 0
+
+
+def test_backup(world, name):
+    backups = world.root / "data/box/backups" / name
+    before = set(backups.glob("*.bundle"))
+    assert len(before) == 2  # made at the first open: the project and the one inside
+    world.box(name, "stop")
+    world.box(name, "open")
+    after = set(backups.glob("*.bundle"))
+    assert len(after - before) == 2
+    world.box(name, "stop")
+    world.box(name, "open")
+    assert set(backups.glob("*.bundle")) == after  # nothing changed, nothing saved
+    newest = max(p for p in after if p.name.startswith("alpha-"))
+    restored = world.root / "restored"
+    assert run("git", "clone", "-q", newest, restored).returncode == 0
+    assert run("git", "-C", restored, "log", "--format=%s").stdout.split() == ["three", "two", "one"]
+    assert run("git", "-C", restored, "branch", "-r").stdout.count("agent") == 1
+    assert world.agent(name, f"ls {backups}; ls {backups.parent}").stdout == ""
+    assert not list(backups.glob("*.part"))
+
+
+def test_shared_downloads(world, name):
+    other = world.new("second", world.folder("beta"))
+    cache = world.root / "data/box/shared/cache"
+    for box, folder in ((name, "alpha"), (other, "beta")):
+        result = world.agent(box, f"""
+            set -e; . /run/box/env; cd {world.work}/{folder}; mkdir js py; cd js
+            echo '{{"name":"x","dependencies":{{"is-odd":"3.0.1"}}}}' > package.json; pnpm install --silent
+            node -e 'console.log(require("is-odd")(3))'
+            cd ../py; uv venv -q; uv pip install -q six; .venv/bin/python -c 'import six; print(six.__file__)'
+            python3 -m venv pipenv; pipenv/bin/pip install -q --disable-pip-version-check six; echo pip
+            npm config get cache; readlink $GRADLE_USER_HOME/wrapper/dists $GRADLE_USER_HOME/caches/modules-2/files-2.1""", 90)
+        assert result.returncode == 0 and result.stdout.startswith("true\n") and "pip\n" in result.stdout, result.stderr
+        assert str(cache / "npm") in result.stdout and "../../../dists" in result.stdout
+    link = (world.work / "beta/py/.venv").glob("lib/*/site-packages/six.py")
+    assert next(link).resolve().is_relative_to(cache)  # stored once, only linked
+    # Deleting a box removes its Gradle folder, but never follows a planted link
+    private = world.folder("private")
+    (private / other).mkdir()
+    (private / other / "secret").write_text(MARKER)
+    world.agent(other, f"cd {cache}/gradle && mv boxes old && ln -s {private} boxes")
+    world.box(other, "delete", "--yes")
+    assert (private / other / "secret").read_text() == MARKER
+    world.agent(name, f"cd {cache}/gradle && rm boxes && mv old boxes")
+
+
+def test_delete_removes_the_gradle_folder_and_keeps_backups(world, name):
+    gradle = world.root / "data/box/shared/cache/gradle"
+    assert (gradle / "boxes" / name).is_dir() and (gradle / "files-2.1").is_dir()
+    world.box(name, "delete", "--yes")
+    assert not (gradle / "boxes" / name).exists() and (gradle / "files-2.1").is_dir()
+    assert re.search("alpha-", " ".join(p.name for p in (world.root / "data/box/backups" / name).iterdir()))

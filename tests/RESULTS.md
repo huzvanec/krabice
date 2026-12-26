@@ -193,3 +193,39 @@ T3 honours `DO_NOT_TRACK`, and a managed policy ranks above it. The box has both
 - IPv6 to the computer beyond its own `::1`, because this machine has no public IPv6 address.
 - A restart of the machine.
 - The questions of `box new` in a real terminal. The tests gave the name and folder and used the defaults for the rest.
+
+## Round 3: tools and agents (26 December 2026, before the sign-in)
+
+Same machine. The base now also has `python3-venv`. Claude Code 2.1.358 and Codex come from npm.
+
+### Asked for by the owner
+
+- A slow command shows a spinner, the time and its last five lines, and folds into one line at the end. Checked in a real terminal.
+- Creating a box should work with arrow keys and lists instead of typed text. This is planned for round 4 with the screen.
+
+### Changed from the assignment
+
+- **Shared folders of templates** have the same path in the box as on the computer, not a path such as `/opt/android`. A template writes `{shared}` instead. This way they can be connected to a running box like project folders, and nothing in `box` depends on fixed paths.
+- **A template's script** fills the shared folder once, in a separate container without projects and logins. Only a template without a shared folder runs its script inside the box.
+- **Playwright** needs no script. Each project's own Playwright downloads its browser into one shared folder.
+- **Android** asks the owner to accept Google's licence, because Gradle needs the accepted licence to install the SDK.
+
+### Passed
+
+| File | What it proves |
+| --- | --- |
+| `test_tools.py` | Packages with size and question, a new container keeps them, an impossible package doesn't stop the box, Debian's servers are open only while installing, scripts see neither projects nor logins, a login reaches only boxes with its template and never `podman inspect` or a settings file, removed tools are gone |
+| `test_agents.py` | The real Claude Code and Codex start in a box, and the agent can't change them |
+| `test_projects.py` | No hook runs on the computer, also in a nested project. Normal Git work, `git gc` and working copies still do. Backups restore, are skipped when nothing changed, and are invisible to the box. pnpm, uv, pip and Gradle folders are shared by two boxes |
+| `test_progress.py` | The progress display, and that output from a container can't control the terminal |
+
+Templates tried by hand, four boxes at once: a PDF with `latex`, `latex-texlive` with a stand-in TeX Live folder (read-only), text to DOCX to PDF with `office`, and a screenshot with `playwright`. The boxes were ready after 70 to 77 seconds, including the installation.
+
+### Found by the tests and fixed
+
+- The sign-in container had no `/usr/sbin` in its program path, so its DNS server didn't start.
+
+### Not tested yet
+
+- Everything with a signed-in agent: both agents in two boxes at once, statuses of working and waiting agents, T3's commit and merge buttons, Codex's shared account folder, and what the agents themselves contact.
+- The Android template. A build was running when this was written.

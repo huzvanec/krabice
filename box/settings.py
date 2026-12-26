@@ -1,13 +1,14 @@
 """The settings file of a box: reading, checking and changing it."""
 
 import copy
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
 
-from box.common import CONFIG, HOME, BoxError, box_data, settings_file, short, write_file
+from box.common import CONFIG, BoxError, box_data, expand, settings_file, short, write_file
 from box.sites import parse_site
 
 VERSION = 1
@@ -20,7 +21,7 @@ DEFAULTS = {
     "t3": {"name": "", "theme": "", "port": 0},
     "git": {"name": "", "email": ""},
     "network": {"mode": "internet", "whitelist": [], "blacklist": []},
-    "tools": {"templates": [], "apt": []},
+    "tools": {"templates": [], "apt": [], "folders": {}},
     "folders": [],
     "ports": [],
 }
@@ -49,12 +50,6 @@ class Settings:
             for entry in self.values["folders"]
         ]
         return sorted(found, key=lambda entry: Path(entry["path"]).parts)
-
-
-def expand(path: str) -> Path:
-    if path == "~" or path.startswith("~/"):
-        return HOME / path[2:]
-    return Path(path)
 
 
 def check(document, where: str) -> tuple[dict, list[str]]:
@@ -88,6 +83,10 @@ def check(document, where: str) -> tuple[dict, list[str]]:
                 if not isinstance(given_value, list) or not all(isinstance(e, dict) for e in given_value):
                     fail(option, f"write each entry as its own [[{option}]] section.")
                 result[key] = [section(f"{option}.", entry, ENTRIES[option]) for entry in given_value]
+            elif option == "tools.folders":  # any template may have an entry here
+                if not isinstance(given_value, dict):
+                    fail(option, "this must be a section.")
+                result[key] = {name: value(option, path, "") for name, path in given_value.items()}
             elif isinstance(defaults[key], dict):
                 if not isinstance(given_value, dict):
                     fail(option, "this must be a section.")
@@ -110,6 +109,10 @@ def check(document, where: str) -> tuple[dict, list[str]]:
             if parsed not in entries:
                 entries.append(parsed)
         result["network"][option] = entries
+
+    for package in result["tools"]["apt"]:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", package):
+            fail("tools.apt", f"“{package}” isn't a Debian package name.")
 
     paths = set()
     for entry in result["folders"]:
@@ -208,8 +211,8 @@ def change(name: str, edit) -> Settings:
 
 
 def set_option(document, dotted: str, new_value) -> None:
-    section, _, key = dotted.rpartition(".")
-    if section:
+    *sections, key = dotted.split(".")
+    for section in sections:
         if section not in document:
             document[section] = tomlkit.table()
         document = document[section]
@@ -245,7 +248,7 @@ def new_document(values: dict) -> str:
     document["idle"].comment(" ".join(IDLE))
     for section in ("t3", "git", "network", "tools"):
         table = tomlkit.table()
-        table.update(values[section])
+        table.update({key: value for key, value in values[section].items() if value != {}})
         document[section] = table
     document["network"]["mode"].comment("selected, internet or everything")
     for kind in ("folders", "ports"):

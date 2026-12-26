@@ -2,6 +2,7 @@
 # Take new settings for the box's DNS server from the input and (re)start it. Run by `box` only:
 # the agent has no rights to change the settings or to stop the server.
 umask 022
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
 cat > /run/box/dns.conf
 dnsmasq --test --conf-file=/run/box/dns.conf 2>/dev/null || { echo "its settings are wrong" >&2; exit 1; }
 if [ -f /run/box/dns.pid ]; then

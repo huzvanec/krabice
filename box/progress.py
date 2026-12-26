@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -26,10 +27,13 @@ def clock(seconds: float) -> str:
     return f"{int(seconds) // 60}:{int(seconds) % 60:02}"
 
 
-def follow(title: str, command: list, environment: dict, timeout: int) -> tuple[int, str]:
+def follow(title: str, command: list, environment: dict, timeout: int, stdin: str = "") -> tuple[int, str]:
     """Run a command and show its progress. Returns its exit code and everything it printed."""
-    process = subprocess.Popen([str(part) for part in command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, env=environment)
+    with tempfile.TemporaryFile() as sent:
+        sent.write(stdin.encode())
+        sent.seek(0)
+        process = subprocess.Popen([str(part) for part in command], stdin=sent, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, env=environment)
     live = sys.stderr.isatty()
     printed: list[str] = []
     recent: deque[str] = deque(maxlen=LINES)

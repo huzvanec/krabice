@@ -1,0 +1,22 @@
+#!/usr/bin/python3 -I
+"""Put links and files of templates into the home, from {path: {"link": target} or {"text": text}}.
+Runs as the agent. Files that somebody wrote by hand stay."""
+import json
+import os
+import sys
+
+for name, entry in json.load(sys.stdin).items():
+    path = os.path.join(os.environ["HOME"], name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if "link" in entry:
+        if os.path.islink(path):
+            if os.readlink(path) == entry["link"]:
+                continue
+            os.unlink(path)
+        elif os.path.isdir(path) and not os.listdir(path):
+            os.rmdir(path)
+        if not os.path.lexists(path):
+            os.symlink(entry["link"], path)
+    elif not os.path.lexists(path):
+        with open(path, "w") as file:
+            file.write(entry["text"])

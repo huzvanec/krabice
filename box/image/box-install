@@ -1,0 +1,16 @@
+#!/bin/sh
+# Install Debian packages. Run by `box` as the administrator: box-install [--size] package…
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+if [ "$1" = --size ]; then
+  shift
+  apt-get update -qq || exit 1
+  # “--assume-no” makes apt stop after it has printed the size.
+  apt-get install --no-install-recommends --assume-no -- "$@" 2>&1 | grep -E '^E:|disk space|newest version'
+  exit 0
+fi
+[ -n "$(ls /var/lib/apt/lists 2>/dev/null)" ] || apt-get update -q || exit 1
+apt-get install -y -q --no-install-recommends -- "$@"
+code=$?
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+exit $code

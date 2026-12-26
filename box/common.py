@@ -54,6 +54,12 @@ def box_data(name: str) -> Path:
     return DATA / "boxes" / check_name(name)
 
 
+def expand(path: str) -> Path:
+    if path == "~" or path.startswith("~/"):
+        return HOME / path[2:]
+    return Path(path)
+
+
 def short(path) -> str:
     """Show a path the way people write it: ~/code/touchpad."""
     path = Path(path)

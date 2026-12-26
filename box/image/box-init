@@ -3,5 +3,19 @@
 # network rules. After a plain `podman start` the marker is missing, so T3 never runs.
 until [ -f /run/box/start ]; do sleep 0.2; done
 . /run/box/env
+
+# Gradle's locks don't work between boxes, so each box has its own Gradle folder. Only Gradle
+# itself and the downloaded libraries are links to folders that all boxes share.
+if [ -n "$GRADLE_USER_HOME" ]; then
+  mkdir -p "$GRADLE_USER_HOME/wrapper" "$GRADLE_USER_HOME/caches/modules-2" \
+    "$GRADLE_USER_HOME/../../dists" "$GRADLE_USER_HOME/../../files-2.1"
+  [ -e "$GRADLE_USER_HOME/wrapper/dists" ] || ln -s ../../../dists "$GRADLE_USER_HOME/wrapper/dists"
+  [ -e "$GRADLE_USER_HOME/caches/modules-2/files-2.1" ] ||
+    ln -s ../../../../files-2.1 "$GRADLE_USER_HOME/caches/modules-2/files-2.1"
+  # One box must not clean up what another one uses.
+  [ -e "$GRADLE_USER_HOME/gradle.properties" ] ||
+    echo "org.gradle.cache.cleanup=false" > "$GRADLE_USER_HOME/gradle.properties"
+fi
+
 # T3 prints a sign-in link when it starts. Throw it away, `box` asks for a fresh one.
 exec t3 serve --host 0.0.0.0 --port 3773 >/dev/null 2>/tmp/t3-errors.log

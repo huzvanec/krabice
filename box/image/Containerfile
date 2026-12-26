@@ -33,7 +33,9 @@ RUN set -e; mkdir /build; cd /build; \
     t3 --version; node --version; npm --version; pnpm --version; uv --version
 
 COPY policy.json /etc/t3code/policy.json
-COPY --chmod=755 box-init box-dns box-start /usr/local/bin/
+COPY about.md /etc/box/about.md
+COPY profile.sh /etc/profile.d/box.sh
+COPY --chmod=755 box-init box-dns box-start box-install box-home box-t3-settings /usr/local/bin/
 
 ENV LANG=C.UTF-8 NPM_CONFIG_UPDATE_NOTIFIER=false \
     DO_NOT_TRACK=1 T3CODE_TELEMETRY_ENABLED=false T3CODE_TELEMETRY_TIER=off \

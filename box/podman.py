@@ -43,10 +43,10 @@ def run(*command, stdin: str | None = None, note: str = "", check: str | None = 
     return result
 
 
-def watch(title: str, command: list, timeout: int = 1800) -> tuple[int, str]:
+def watch(title: str, command: list, stdin: str = "", note: str = "", timeout: int = 1800) -> tuple[int, str]:
     """Show a slow command and what it prints while it runs."""
-    show_command(command)
-    return progress.follow(title, command, {**os.environ, "PATH": PATH}, timeout)
+    show_command(command, note)
+    return progress.follow(title, command, {**os.environ, "PATH": PATH}, timeout, stdin)
 
 
 def container(name: str) -> str:
@@ -67,6 +67,10 @@ def inspect(name: str) -> dict | None:
             "Rename or remove it, or choose another name for the box."
         )
     return found
+
+
+def inspect_any(name: str) -> dict:
+    return json.loads(run("podman", "container", "inspect", container(name), check="The container is gone.").stdout)[0]
 
 
 def execute(name: str, *command, stdin: str | None = None, note: str = "", root: bool = False, network: bool = False,

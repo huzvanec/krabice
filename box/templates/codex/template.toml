@@ -1,0 +1,20 @@
+name = "Codex"
+script = "install.sh"
+shared = "read"
+path = ["{shared}/bin"]
+sites = ["chatgpt.com", "auth.openai.com", "api.openai.com"]
+
+[home]
+".codex/config.toml" = "config.toml"
+".codex/AGENTS.md" = "about"
+".agents/skills" = "skills"
+
+# Conversations stay in the box, in ~/.codex. Only the login is shared.
+[t3]
+"providerInstances.codex.driver" = "codex"
+"providerInstances.codex.config.shadowHomePath" = "{login}"
+
+[login]
+command = ["codex", "login", "--device-auth"]
+folder = "CODEX_HOME"
+file = "auth.json"

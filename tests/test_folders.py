@@ -101,11 +101,12 @@ def test_marker_is_nowhere(world, name):
         cat {alpha}/../private/secret /proc/1/root{world.work}/private/secret /proc/self/cwd/../private/secret
         grep -rsl {MARKER} ~ /mnt /media /srv /opt/box* /tmp /run 2>/dev/null
         cat /proc/*/environ 2>/dev/null | tr '\\0' '\\n' | grep {MARKER}
-        ls {world.data(name).parent}; ls {world.root}/config
+        ls {world.data(name).parent}; ls {world.root}/config/box
     """
     result = world.agent(name, script)
     assert MARKER not in result.stdout and "private" not in result.stdout
-    assert result.stdout.split() == [name]  # it finds itself, no other box and no settings
+    # it finds itself and the skills, but no other box and no settings
+    assert result.stdout.split() == [name, "skills"]
     (alpha / "link").unlink()
 
 
