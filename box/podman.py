@@ -95,7 +95,7 @@ def in_podman(program: Path, request: dict):
 
 def recipe() -> str:
     digest = hashlib.sha256()
-    for path in sorted(IMAGE_FOLDER.iterdir()):
+    for path in sorted(path for path in IMAGE_FOLDER.iterdir() if path.is_file()):
         digest.update(path.name.encode() + b"\0" + path.read_bytes())
     return digest.hexdigest()[:16]
 
@@ -113,10 +113,28 @@ def _find_base() -> str:
                  check="Podman can't list its images.")
     tags = [tag for image in json.loads(result.stdout or "[]") for tag in image.get("Names") or []
             if tag.startswith("localhost/box:")]
-    return max(tags, default="")
+    return max(tags, key=_age, default="")
 
 
-def _build_base() -> str:
+def _age(tag: str) -> list[int]:
+    return [int(part) for part in tag.partition(":")[2].split("-")]
+
+
+def new_base() -> str:
+    """Build the base again, with Debian's newest packages."""
+    with lock("base"):
+        return _build_base("--pull=newer")
+
+
+def remove_old_bases() -> list[str]:
+    """Delete the bases that no container uses any more, except the newest. Returns those still in use."""
+    result = run("podman", "images", "--filter", "label=box.recipe", "--format", "json", check="Podman can't list its images.")
+    tags = sorted((tag for image in json.loads(result.stdout or "[]") for tag in image.get("Names") or []
+                   if tag.startswith("localhost/box:")), key=_age)
+    return [tag for tag in tags[:-1] if run("podman", "rmi", tag).returncode]  # refused while in use
+
+
+def _build_base(*options: str) -> str:
     if shutil.disk_usage(DATA if DATA.exists() else Path.home()).free < 4 * 10**9:
         raise BoxError("Building the base needs about 4 GB of free disk space. Free some space and try again.")
     today = f"localhost/box:{date.today():%Y%m%d}"
@@ -124,8 +142,8 @@ def _build_base() -> str:
     while run("podman", "image", "exists", tag).returncode == 0:
         number += 1
         tag = f"{today}-{number}"
-    code, output = watch("Building the base for all boxes, once", [
-        "podman", "build", "--layers=false", "--http-proxy=false", "--label", f"box.recipe={recipe()}",
+    code, output = watch("Building the base for all boxes", [
+        "podman", "build", "--layers=false", "--http-proxy=false", *options, "--label", f"box.recipe={recipe()}",
         "--tag", tag, IMAGE_FOLDER])
     if code:
         log = DATA / "build.log"

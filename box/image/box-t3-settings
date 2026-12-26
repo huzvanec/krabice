@@ -1,0 +1,22 @@
+#!/usr/bin/python3 -I
+"""Add settings to T3's own file, before T3 runs. Settings that are there already stay.
+Scripts are added to the list of scripts."""
+import json
+import os
+import sys
+
+path = os.path.join(os.environ["T3CODE_HOME"], "userdata/settings.json")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+try:
+    with open(path) as file:
+        settings = json.load(file)
+except FileNotFoundError:
+    settings = {}
+new = json.load(sys.stdin)
+scripts = settings.get("defaultProjectScripts", [])
+known = {script["id"] for script in scripts}
+scripts = scripts + [script for script in new.pop("defaultProjectScripts", []) if script["id"] not in known]
+settings = {**new, **settings, "defaultProjectScripts": scripts}
+with open(path + ".new", "w") as file:
+    json.dump(settings, file, indent=2)
+os.replace(path + ".new", path)

@@ -1,0 +1,624 @@
+"""The screen. It shows the boxes, and runs the same commands as the terminal."""
+
+import time
+from collections import deque
+from concurrent.futures import CancelledError, Future
+
+from rich.table import Table
+from rich.text import Text
+from textual import work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Vertical
+from textual.screen import Screen
+from textual.widgets import OptionList, RichLog, Static, Tab, Tabs
+from textual.widgets.option_list import Option
+
+from box import boxes, cli, common, podman, progress, settings, templates
+from box.common import HOME, BoxError, short
+from box.questions import (
+    ACCESS, BACK, IDLE, NETWORK, Choose, Dialog, Folder, Message, Write, new_box, template_label, yes_or_no,
+)
+
+DOTS = {"busy": ("●", "green"), "running": ("●", "cyan"), "idle": ("○", "yellow"), "stopped": (" ", "dim"), "problem": ("!", "red")}
+THEMES = [("", "T3's own"), ("t3-chat", "T3 Chat"), ("grove", "Grove"), ("ocean", "Ocean"), ("ember", "Ember"), ("iris", "Iris")]
+
+STYLE = """
+Screen { background: $background; }
+#frame { border: round $primary-darken-1; border-title-color: $primary-darken-1; border-title-background: $background; height: 1fr; padding: 0 1; }
+#head { height: 1; color: $text-muted; }
+#keys { height: 1; color: $text-muted; padding: 0 1; }
+#activity { height: auto; max-height: 7; color: $text-muted; padding: 0 1; border-top: solid $surface-lighten-2; }
+Tabs { height: 2; margin-bottom: 1; }
+OptionList { height: 1fr; border: none; background: transparent; padding: 0; scrollbar-size-vertical: 1; }
+OptionList:focus { border: none; }
+OptionList > .option-list--option-disabled { color: $text-muted; }
+SelectionList > .selection-list--button, SelectionList > .selection-list--button-highlighted { color: $panel; background: $panel; }
+SelectionList > .selection-list--button-selected, SelectionList > .selection-list--button-selected-highlighted { color: $success; background: $panel; }
+Dialog { align: center middle; background: $background 60%; }
+#dialog { width: 76; max-width: 100%; height: auto; max-height: 100%; border: round $primary; padding: 1 2; background: $surface; }
+#dialog OptionList { height: auto; max-height: 13; }
+#dialog Input { margin: 0; }
+#help { margin-bottom: 1; }
+#wrong { color: $error; height: auto; }
+#dialog #keys { margin-top: 1; padding: 0; }
+RichLog { background: transparent; }
+"""
+
+
+class Questions(cli.Input):
+    """Lets a command ask and answer on the screen instead of in the terminal. Runs in a thread."""
+
+    app: "BoxApp"
+
+    interactive = property(lambda self: True)
+
+    def tell(self, text: str) -> None:
+        self.app.said.append(text)
+
+    def ask(self, question: str, default: str) -> str:
+        answer = self.app.wait_for(Write(question, default))
+        if answer is BACK:
+            raise BoxError("Nothing was changed.")
+        return answer or default
+
+    def confirm(self, question: str) -> bool:
+        return self.app.wait_for(yes_or_no(question)) is True
+
+    def sign_in(self, template) -> None:
+        self.app.call_from_thread(self.app.leave_for, lambda: super(Questions, self).sign_in(template))
+
+    def visit(self, name: str, link: str) -> None:
+        if cli.browse(link):
+            self.tell("T3 is open in your browser.")
+        else:
+            self.app.wait_for(Message(f"{name} is running", f"Open this address in your browser:\n\n{link}"))
+
+
+class Activity(Static):
+    """What box is doing: its last commands while it works, and the result afterwards."""
+
+    def on_mount(self) -> None:
+        self.set_interval(0.15, self.draw)
+        self.shown = None
+
+    def draw(self) -> None:
+        app, lines = self.app, []
+        if app.job:
+            spin = progress.SPINNER[int(time.monotonic() * 7) % len(progress.SPINNER)]
+            lines.append(Text(f"{spin} {app.job}  {progress.clock(time.monotonic() - app.since)}", "bold"))
+            lines += [Text(line, "dim") for line in list(app.log_lines)[-4:]]
+        elif app.result:
+            lines += [Text(line, app.result_style) for line in app.result.splitlines()[-5:]]
+        else:
+            lines.append(Text("box shows every command it runs here. L lists them all.", "dim"))
+        if (new := [line.plain for line in lines]) != self.shown:
+            self.shown = new
+            for line in lines:
+                line.no_wrap, line.overflow = True, "ellipsis"
+            self.update(Text("\n", no_wrap=True, overflow="ellipsis").join(lines))
+
+
+class Page(Screen):
+    """A list in a frame, with the keys and the activity below it."""
+
+    KEYS = ""
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="frame"):
+            yield from self.top()
+            yield OptionList()
+        yield Static(Text(self.KEYS), id="keys")
+        yield Activity(id="activity")
+
+    def top(self) -> ComposeResult:
+        yield from ()
+
+    def on_mount(self) -> None:
+        self.rows: list = []
+        self.query_one(OptionList).focus()
+        self.draw()
+
+    def on_screen_resume(self) -> None:
+        self.app.refresh_now()
+
+    def on_resize(self) -> None:
+        self.draw()
+
+    def fill(self, rows: list[tuple], start: int = 0) -> None:
+        """Rows of (text, action). Rows without an action can't be chosen."""
+        menu = self.query_one(OptionList)
+        at = menu.highlighted if menu.highlighted is not None else start
+        self.rows = rows
+        menu.clear_options()
+        menu.add_options([Option(text, disabled=action is None) for text, action in rows])
+        usable = [number for number, (_, action) in enumerate(rows) if action]
+        if usable:
+            menu.highlighted = min(usable, key=lambda number: abs(number - at))
+
+    def on_option_list_option_selected(self, event) -> None:
+        if action := self.rows[event.option_index][1]:
+            action()
+
+    def draw(self) -> None: ...
+
+
+def columns(*cells: tuple, widths: list[int | None]) -> Table:
+    """One line with columns. The column without a width takes what is left."""
+    table = Table.grid(expand=True, padding=(0, 1, 0, 0))
+    for (_, justify), width in zip(cells, widths):
+        table.add_column(justify=justify, width=width, ratio=None if width else 1, no_wrap=True, overflow="ellipsis")
+    table.add_row(*(text for text, _ in cells))
+    return table
+
+
+class Home(Page):
+    BINDINGS = [Binding("n", "new", "New"), Binding("o", "open", "Open"), Binding("s", "stop", "Stop"),
+                Binding("i", "stop_idle", "Stop idle"), Binding("q,escape", "quit", "Quit")]
+    KEYS = "Enter settings   N new   O open   S stop   I stop all idle boxes   Q quit"
+    WIDTHS = [18, None, 8, 8]
+
+    def top(self) -> ComposeResult:
+        yield Static(id="head")
+
+    def draw(self) -> None:
+        self.query_one("#frame").border_title = Text("box", "bold white")
+        head = columns(("Box", "left"), ("Status", "left"), ("Memory", "right"), ("Disk", "right"), widths=self.WIDTHS)
+        self.query_one("#head", Static).update(head if self.app.boxes else "")
+        if self.app.boxes is None:
+            self.fill([(Text("Looking at your boxes…", "dim"), None)])
+        elif not self.app.boxes:
+            self.fill([(Text("Create your first box"), self.action_new)])
+        else:
+            self.fill([(self.line(row), lambda row=row: self.app.push_screen(One(row["name"]))) for row in self.app.boxes])
+
+    def line(self, row: dict) -> Table:
+        dot, color = DOTS[row["kind"]]
+        status = Text.assemble((dot, color), " ", (row["status"], "dim" if row["kind"] == "stopped" else ""))
+        return columns((Text(row["name"]), "left"), (status, "left"), (cli.size(row["memory"]), "right"),
+                       (cli.size(row["disk"]), "right"), widths=self.WIDTHS)
+
+    def current(self) -> str:
+        at = self.query_one(OptionList).highlighted
+        return self.app.boxes[at]["name"] if self.app.boxes and at is not None else ""
+
+    def action_new(self) -> None:
+        self.app.create_box()
+
+    def action_open(self) -> None:
+        if name := self.current():
+            self.app.command(f"Opening {name}", name, "open")
+
+    def action_stop(self) -> None:
+        if name := self.current():
+            self.app.command(f"Stopping {name}", name, "stop")
+
+    def action_stop_idle(self) -> None:
+        idle = [row["name"] for row in self.app.boxes or [] if row["kind"] == "idle"]
+        if not idle:
+            self.app.say("No box is idle.")
+            return
+
+        def stop(given):
+            for name in idle:
+                if name in {row["name"] for row in boxes.overview(disk=False) if row["kind"] == "idle"}:  # still
+                    boxes.stop(name)
+                    given.tell(f"{name} is stopped.")
+
+        self.app.do("Stopping all idle boxes", stop)
+
+    def action_quit(self) -> None:
+        self.app.leave()
+
+
+TABS = ["Overview", "Folders", "Tools", "Network", "Ports", "T3", "Git"]
+
+
+class One(Page):
+    BINDINGS = [Binding("left", "tab(-1)", "Left", priority=True), Binding("right", "tab(1)", "Right", priority=True),
+                Binding("escape", "back", "Back"), Binding("o", "run('open')", "Open"), Binding("s", "run('stop')", "Stop")]
+    KEYS = "←→ tabs   ↑↓ settings   Enter change   O open   S stop   Esc back"
+
+    def __init__(self, name: str):
+        super().__init__()
+        self.box, self.branches, self.values, self.trouble = name, None, None, ""
+
+    def top(self) -> ComposeResult:
+        yield Tabs(*(Tab(label, id=label.lower()) for label in TABS))
+
+    def on_mount(self) -> None:
+        self.query_one(Tabs).can_focus = False
+
+    def on_tabs_tab_activated(self) -> None:
+        self.query_one(OptionList).highlighted = None
+        self.draw()
+
+    def action_tab(self, step: int) -> None:
+        tabs = self.query_one(Tabs)
+        tabs.action_next_tab() if step > 0 else tabs.action_previous_tab()
+
+    def action_back(self) -> None:
+        self.app.pop_screen() if len(self.app.screen_stack) > 2 else self.app.leave()
+
+    def action_run(self, action: str) -> None:
+        self.run_command(action)
+
+    def run_command(self, *words: str) -> None:
+        titles = {"open": "Opening", "stop": "Stopping", "delete": "Deleting", "clean": "Cleaning up", "install": "Installing in"}
+        self.app.command(f"{titles.get(words[0], 'Changing')} {self.box}", self.box, *words)
+
+    def change(self, option: str, value) -> None:
+        def change(given):
+            boxes.set_option(self.box, option, value)
+            given.warn(boxes.sync(self.box))
+            given.tell("Saved.")
+
+        self.app.do(f"Changing {self.box}", change)
+
+    def ask(self, dialog: Dialog, use) -> None:
+        self.app.push_screen(dialog, lambda answer: None if answer is BACK else use(answer))
+
+    # -------------------------------------------------------- what the tabs show
+
+    def draw(self) -> None:
+        row = next((row for row in self.app.boxes or [] if row["name"] == self.box), None)
+        if self.app.boxes is not None and row is None:  # deleted
+            if self.is_current:
+                self.action_back()
+            return
+        frame = self.query_one("#frame")
+        dot, color = DOTS[row["kind"] if row else "stopped"]
+        status = f" {dot} {row['status']} " if row else ""
+        room = self.size.width - len(self.box) - len(status) - 8
+        frame.border_title = Text.assemble((self.box, "bold white"), " " + "─" * max(room, 1), (status, color))
+        try:
+            self.values = settings.load_working(self.box)
+        except (BoxError, OSError) as error:
+            self.fill([(Text(str(error), "red"), None)])
+            return
+        tab = self.query_one(Tabs).active or "overview"
+        rows = [(Text(f"{warning}\n", "yellow"), None) for warning in self.values.warnings]
+        self.fill(rows + getattr(self, f"tab_{tab}")(row or {"kind": "stopped", "status": "…", "memory": None, "disk": None, "address": ""}))
+
+    @staticmethod
+    def pair(left, right="", action=None, style="") -> tuple:
+        return (columns((Text(str(left), style), "left"), (str(right), "right"), widths=[None, 34]), action)
+
+    @staticmethod
+    def heading(text: str) -> tuple:
+        return Text(text, "bold"), None
+
+    def tab_overview(self, row: dict) -> list:
+        running = row["kind"] not in ("stopped", "problem")
+        label = dict(IDLE)[self.values["idle"]]
+        rows = [
+            self.pair("Status", row["status"]),
+            self.pair("Memory", cli.size(row["memory"])),
+            self.pair("Disk", cli.size(row["disk"])),
+            self.pair("Stop when idle", "never" if self.values["idle"] == "never" else f"after {label}", lambda: self.ask(
+                Choose("When should it stop by itself?", IDLE, self.values["idle"]), lambda time: self.run_command("idle", time))),
+            self.heading(""),
+            self.pair("Open T3" if running else "Open", "O", lambda: self.run_command("open")),
+        ]
+        if running:
+            rows.append(self.pair("Stop", "S", lambda: self.run_command("stop")))
+        rows += [
+            self.pair("Clean up", "remove merged working copies", lambda: self.run_command("clean")),
+            self.pair("Delete", "", lambda: self.run_command("delete")),
+            self.heading("\nBranches that aren't merged"),
+        ]
+        if not running:
+            rows.append(self.pair("Open the box to see them"))
+        elif self.branches is None:
+            rows.append(self.pair("Looking…"))
+        elif not (open_work := [copy for copy in self.branches if copy["branch"] and not copy["merged"] or copy["unsaved"]]):
+            rows.append(self.pair("None"))
+        else:
+            for copy in open_work:
+                numbers = [f"{copy[key]} {word if copy[key] != 1 else word[:-1]}" for key, word in (("commits", "commits"), ("files", "files")) if copy[key]]
+                notes = ", ".join(numbers + ["uncommitted changes"] * copy["unsaved"])
+                rows.append(self.pair(copy["branch"] or "no branch", notes, lambda copy=copy: self.show_merge(copy)))
+        return rows
+
+    def show_merge(self, copy: dict) -> None:
+        command = f"git -C {short(copy['project'])} merge {copy['branch']}"
+        text = f"Look at the changes in T3 first. To merge them as yourself, run this on your computer:\n\n{command}"
+        if copy["unsaved"]:
+            text += "\n\nThis working copy also has changes that aren't committed. Ask the agent to commit them first."
+        if copy["merged"]:
+            self.app.push_screen(Message(copy["branch"] or "Working copy", "It has changes that aren't committed yet."))
+            return
+
+        def use(answer):
+            if answer == "copy":
+                self.app.copy_to_clipboard(command)
+                self.app.say(f"Copied, if your terminal allows it: {command}")
+
+        self.ask(Choose(copy["branch"], [("copy", "Copy the command"), ("close", "Close")], help=text), use)
+
+    def tab_folders(self, row: dict) -> list:
+        rows = [self.pair(short(folder["path"]), "read-only" if folder["readonly"] else "writable", lambda folder=folder: self.edit_folder(folder))
+                for folder in self.values.folders]
+        return rows + [self.pair("+ Add a folder", "", self.add_folder, "cyan")]
+
+    def edit_folder(self, folder: dict) -> None:
+        path = folder["path"]
+        other = ("write", "Make it writable") if folder["readonly"] else ("read", "Make it read-only")
+
+        def use(answer):
+            if answer == "remove":
+                self.run_command("folder", "remove", path)
+            else:
+                self.run_command("folder", "add", path, *(["--read-only"] if answer == "read" else []))
+
+        self.ask(Choose(short(path), [other, ("remove", "Remove it from this box", "Nothing in the folder is deleted")]), use)
+
+    def add_folder(self) -> None:
+        def access(path):
+            self.ask(Choose(f"May the agents change {path}?", ACCESS, "write"), lambda answer: self.run_command(
+                "folder", "add", str(common.expand(path)), *(["--read-only"] if answer == "read" else [])))
+
+        known = [folder["path"] for folder in self.values.folders]
+        self.ask(Folder("Add a folder", common.expand(known[0]).parent if known else HOME), access)
+
+    def tab_tools(self, row: dict) -> list:
+        inside, shared, chosen = [], [], self.values["tools"]["templates"]
+        for key in chosen:
+            try:
+                template = templates.load(key)
+            except BoxError:
+                shared.append(self.pair(key, "this template is missing", lambda key=key: self.remove_tool("template", key)))
+                continue
+            line = self.pair(template.name, "template", lambda key=key: self.remove_tool("template", key))
+            (shared if template.shared or template.folder else inside).append(line)
+        inside += [self.pair(package, "Debian package", lambda package=package: self.remove_tool("apt", package))
+                   for package in self.values["tools"]["apt"]]
+        rows = [self.heading("Installed in this box"), *(inside or [self.pair("Nothing yet")])]
+        rows += [self.heading("\nFrom a shared folder"), *(shared or [self.pair("Nothing yet")]), self.heading("")]
+        return rows + [self.pair("+ Add a template", "", self.add_template, "cyan"), self.pair("+ Add a Debian package", "", lambda: self.ask(
+            Write("Which Debian package?", example="gnuplot", help="box shows its size and asks before installing."),
+            lambda name: self.run_command("install", "apt", name)), "cyan")]
+
+    def add_template(self) -> None:
+        found = [(key, template_label(templates.load(key))) for key in templates.keys() if key not in self.values["tools"]["templates"]]
+        self.ask(Choose("Add a template", found), lambda key: self.run_command("install", "template", key)) if found else \
+            self.app.say("All templates are in this box already.")
+
+    def remove_tool(self, kind: str, name: str) -> None:
+        self.ask(yes_or_no(f"Remove {name} from this box?"), lambda yes: self.run_command("remove", kind, name) if yes else None)
+
+    def tab_network(self, row: dict) -> list:
+        mode = self.values["network"]["mode"]
+        rows = [self.pair("The box can reach", {value: label for value, label, _ in NETWORK}[mode], lambda: self.ask(
+            Choose("What may it reach in the network?", NETWORK, mode), lambda new: self.run_command("net", "mode", new)))]
+        for kind, title, add in (("whitelist", "Whitelist" + ("" if mode == "selected" else ", only used with “Selected sites”"), "+ Allow a site"),
+                                 ("blacklist", "Blacklist, always wins", "+ Block a site")):
+            rows.append(self.heading(f"\n{title}"))
+            rows += [self.pair(site, "", lambda kind=kind, site=site: self.ask(yes_or_no(f"Remove {site} from the {kind}?"), lambda yes: (
+                self.run_command("net", kind, "remove", site) if yes else None))) for site in self.values["network"][kind]]
+            rows.append(self.pair(add, "", lambda kind=kind, add=add: self.ask(
+                Write(add[2:], example="github.com", help="A site covers its subdomains. IPv4 addresses and ranges work too."),
+                lambda site: self.run_command("net", kind, "add", site)), "cyan"))
+        return rows
+
+    def tab_ports(self, row: dict) -> list:
+        def edit(entry):
+            link = f"http://localhost:{entry['computer']}"
+            options = [("open", f"Open {link}"), ("remove", "Close this port")] if row["kind"] not in ("stopped", "problem") else [("remove", "Close this port")]
+            self.ask(Choose(f"Port {entry['box']}", options), lambda answer: (
+                self.run_command("port", "remove", str(entry["box"])) if answer == "remove"
+                else None if cli.browse(link) else self.app.say(f"Open this address in your browser: {link}")))
+
+        rows = [self.pair(f"{entry['box']} in the box", f"http://localhost:{entry['computer']}", lambda entry=entry: edit(entry))
+                for entry in self.values["ports"]]
+        return rows + [self.pair("+ Open a port", "", lambda: self.ask(
+            Write("Which port in the box?", example="5173", help="A web server in the box, such as a development server. Only this computer can open it."),
+            lambda port: self.run_command("port", "add", port)), "cyan")]
+
+    def tab_t3(self, row: dict) -> list:
+        t3 = self.values["t3"]
+        return [
+            self.pair("Name", t3["name"], lambda: self.ask(Write("The box's name in T3", t3["name"]), lambda name: self.change("t3.name", name))),
+            self.pair("Theme", dict(THEMES).get(t3["theme"], t3["theme"]), lambda: self.ask(
+                Choose("T3's theme", THEMES, t3["theme"]), lambda theme: self.change("t3.theme", theme))),
+            self.pair("Address", boxes.address(self.box, t3["port"])),
+            self.heading(""),
+            self.pair("Sign in this browser again", "opens T3 with a new link", lambda: self.run_command("open", "--sign-in")),
+            self.pair("Save as default for new boxes", "T3's settings, without logins", lambda: self.app.do("Saving T3's settings", self.save_t3)),
+        ]
+
+    def save_t3(self, given) -> None:
+        boxes.save_t3_settings(self.box)
+        given.tell("New boxes start with these T3 settings. The name, the theme, logins and paths aren't included.")
+
+    def tab_git(self, row: dict) -> list:
+        name, email = boxes.agent(self.box, self.values)
+        return [
+            self.pair("The agent's name", name, lambda: self.ask(Write("The agent's name in Git", name), lambda new: self.change("git.name", new))),
+            self.pair("The agent's email", email, lambda: self.ask(Write("The agent's email in Git", email), lambda new: self.change("git.email", new))),
+        ]
+
+
+class Log(Screen):
+    """Every command box ran since the screen opened."""
+
+    BINDINGS = [Binding("escape,l,q", "app.pop_screen", "Back")]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="frame") as frame:
+            frame.border_title = "What box did on this computer"
+            yield RichLog(wrap=True)
+        yield Static(Text("↑↓ scroll   Esc back   # is a note or a file that box changed. Looking at the status isn't listed."), id="keys")
+
+    def on_mount(self) -> None:
+        log = self.query_one(RichLog)
+        for line in self.app.log_lines or ["Nothing yet."]:
+            log.write(Text(line))
+        log.focus()
+
+
+class BoxApp(App):
+    CSS = STYLE
+    ENABLE_COMMAND_PALETTE = False
+    BINDINGS = [Binding("l", "log", "Log"), Binding("ctrl+c", "cancel", "Cancel", priority=True), Binding("ctrl+q", "cancel", "Quit", priority=True)]
+    TITLE = "box"
+
+    def __init__(self, first: str = "", only_ask: dict | None = None):
+        super().__init__()
+        self.first, self.only_ask = first, only_ask
+        self.boxes: list[dict] | None = None
+        self.disk: dict[str, int] = {}
+        self.disk_time = 0.0
+        self.log_lines: deque[str] = deque(maxlen=2000)
+        self.said: list[str] = []
+        self.job, self.since, self.result, self.result_style = "", 0.0, "", ""
+        self.open_questions: set[Future] = set()
+
+    def on_mount(self) -> None:
+        self.theme = "textual-dark"
+        if self.only_ask:
+            self.ask_only()
+            return
+        common.listener = self.log_lines.append
+        self.push_screen(Home())
+        if self.first:
+            self.push_screen(One(self.first))
+        self.set_interval(4, self.refresh_now)
+        self.do("Checking the settings files", lambda given: given.warn(boxes.sync_all()))
+
+    def on_unmount(self) -> None:
+        common.listener = None
+        for question in self.open_questions:
+            question.cancel()
+
+    # -------------------------------------------------------- looking
+
+    @work(thread=True, exclusive=True, group="look")
+    def refresh_now(self) -> None:
+        """Look at all boxes, without listing the commands for it."""
+        if self.only_ask:
+            return
+        try:
+            with common.quiet():
+                full = time.monotonic() - self.disk_time > 60 or set(self.disk) != set(settings.names())
+                found = boxes.overview(disk=full)
+                if full:
+                    self.disk, self.disk_time = {row["name"]: row["disk"] for row in found}, time.monotonic()
+                for row in found:
+                    row["disk"] = self.disk.get(row["name"])
+                page, branches = self.screen, None
+                running = {row["name"] for row in found if row["kind"] not in ("stopped", "problem")}
+                if isinstance(page, One) and page.box in running and not self.job:
+                    if boxes.is_open(page.box, podman.inspect(page.box)):
+                        branches = boxes.branches(page.box)["left"]
+        except (BoxError, OSError) as error:
+            self.call_from_thread(self.say, str(error), "red")
+            return
+        self.call_from_thread(self.looked, found, page, branches)
+
+    def looked(self, found: list[dict], page: Screen, branches: list | None) -> None:
+        same = found == self.boxes and (branches is None or branches == getattr(page, "branches", None))
+        self.boxes = found
+        if branches is not None:
+            page.branches = branches
+        if not same:
+            for screen in self.screen_stack:
+                if isinstance(screen, Page) and screen.is_mounted:
+                    screen.draw()
+
+    # -------------------------------------------------------- working
+
+    def command(self, title: str, *words: str) -> None:
+        """Run a command as if it was typed after `box`."""
+        self.do(title, lambda given: cli.dispatch(list(words), lambda _: given.with_words(list(words))))
+
+    def do(self, title: str, work) -> None:
+        if self.job:
+            self.say(f"Wait until this is finished: {self.job}")
+            return
+        self.job, self.since, self.said = title, time.monotonic(), []
+        progress.cancelled.clear()
+        self.run_worker(lambda: self._do(work), thread=True, group="job", exit_on_error=False)
+
+    def _do(self, work) -> None:
+        error = ""
+        given = Questions([])
+        given.app = self
+        try:
+            work(given)
+        except BoxError as problem:
+            error = str(problem)
+        except CancelledError:
+            return  # the screen was closed
+        except Exception as problem:
+            error = f"Something unexpected went wrong: {type(problem).__name__}: {problem}"
+        self.call_from_thread(self.finished, error)
+
+    def finished(self, error: str) -> None:
+        self.job, self.result, self.result_style = "", "\n".join(self.said), ""
+        if error:
+            self.result = ""
+            self.push_screen(Message("That didn't work", "\n".join([*self.said, error])))
+        elif len(self.said) > 1 or len(self.result) > self.size.width:
+            self.push_screen(Message("Done", self.result))
+        self.refresh_now()
+
+    def say(self, text: str, style: str = "") -> None:
+        self.result, self.result_style = text, style
+
+    def wait_for(self, dialog: Dialog):
+        """Show a dialog from a working thread, and wait for the answer."""
+        answer: Future = Future()
+        self.open_questions.add(answer)
+        self.call_from_thread(self.push_screen, dialog, answer.set_result)
+        try:
+            return answer.result()
+        finally:
+            self.open_questions.discard(answer)
+
+    def leave_for(self, program) -> None:
+        """Give the terminal to a program that needs it, such as an agent's sign-in."""
+        with self.suspend():
+            common.listener = None
+            try:
+                program()
+            finally:
+                common.listener = self.log_lines.append
+
+    @work
+    async def create_box(self) -> None:
+        if self.job:
+            self.say(f"Wait until this is finished: {self.job}")
+        elif answers := await new_box(self, cli.proposal()):
+            self.do(f"Creating {answers['name']}", lambda given: cli.create(answers, given))
+
+    @work
+    async def ask_only(self) -> None:
+        self.exit(await new_box(self, self.only_ask))
+
+    # -------------------------------------------------------- keys
+
+    def action_log(self) -> None:
+        if not isinstance(self.screen, Dialog | Log):
+            self.push_screen(Log())
+
+    def action_cancel(self) -> None:
+        if self.job:
+            progress.cancelled.set()
+            self.say("Cancelling…")
+        else:
+            self.exit()
+
+    def leave(self) -> None:
+        if self.job:
+            self.say(f"Wait until this is finished, or press Ctrl+C to cancel: {self.job}")
+        else:
+            self.exit()
+
+
+def run(first: str = "") -> None:
+    BoxApp(first).run()
+
+
+def ask_for_box(answers: dict) -> dict | None:
+    return BoxApp(only_ask=answers).run()

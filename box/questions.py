@@ -1,0 +1,238 @@
+"""The dialogs of the screen, and the questions for a new box."""
+
+from pathlib import Path
+
+from rich.text import Text
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import Vertical
+from textual.screen import ModalScreen
+from textual.widgets import Input, OptionList, SelectionList, Static
+from textual.widgets.option_list import Option
+from textual.widgets.selection_list import Selection
+
+from box import cli, folders, settings, templates
+from box.common import HOME, BoxError, short
+
+BACK = object()  # what a dialog returns after Esc
+NETWORK = [
+    ("internet", "Internet", "Public sites, but not this computer or other devices at home"),
+    ("selected", "Selected sites", "Only your whitelist and what the tools need"),
+    ("everything", "Everything", "No limits, also this computer and your home network"),
+]
+IDLE = [("10m", "10 minutes"), ("30m", "30 minutes"), ("1h", "1 hour"), ("2h", "2 hours"), ("3h", "3 hours"),
+        ("12h", "12 hours"), ("never", "Never")]
+
+
+class Dialog(ModalScreen):
+    BINDINGS = [Binding("escape", "back", "Back")]
+    KEYS = "Enter choose   Esc back"
+
+    def __init__(self, title: str, help: str = "", keys: str = ""):
+        super().__init__()
+        self.heading, self.help, self.keys = title, help, keys or self.KEYS
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="dialog") as frame:
+            frame.border_title = Text(self.heading)
+            if self.help:
+                yield Static(Text(self.help), id="help")
+            yield from self.content()
+            yield Static("", id="wrong")
+            yield Static(Text(self.keys), id="keys")
+
+    def content(self) -> ComposeResult:
+        yield from ()
+
+    def wrong(self, text) -> None:
+        self.query_one("#wrong", Static).update(Text(str(text)))
+
+    def action_back(self) -> None:
+        self.dismiss(BACK)
+
+
+class Message(Dialog):
+    BINDINGS = [Binding("enter", "back", "Close")]
+    KEYS = "Enter close"
+
+
+class Choose(Dialog):
+    """One of a few options, each with a value, a label and maybe a description."""
+
+    def __init__(self, title: str, options: list[tuple], start=None, help: str = "", keys: str = ""):
+        super().__init__(title, help, keys or "↑↓ choose   Enter confirm   Esc back")
+        self.options, self.start = options, start
+
+    def content(self) -> ComposeResult:
+        rows = []
+        for _, label, *more in self.options:
+            text = Text(label)
+            if more and more[0]:
+                text.append(f"\n  {more[0]}", "dim")
+            rows.append(Option(text))
+        yield OptionList(*rows)
+
+    def on_mount(self) -> None:
+        values = [option[0] for option in self.options]
+        self.query_one(OptionList).highlighted = values.index(self.start) if self.start in values else 0
+
+    def on_option_list_option_selected(self, event) -> None:
+        self.dismiss(self.options[event.option_index][0])
+
+
+def yes_or_no(question: str) -> Choose:
+    title, _, rest = question.partition("\n") if len(question.partition("\n")[0]) < 60 else ("Please confirm", "", question)
+    return Choose(title, [(False, "No"), (True, "Yes")], help=rest)
+
+
+class Write(Dialog):
+    """A line of text. `check` returns what to keep, or raises BoxError."""
+
+    def __init__(self, title: str, value: str = "", help: str = "", check=None, example: str = ""):
+        super().__init__(title, help, "Enter confirm   Esc back")
+        self.value, self.check, self.example = value, check or (lambda text: text), example
+
+    def content(self) -> ComposeResult:
+        yield Input(self.value, placeholder=self.example)
+
+    def on_input_changed(self) -> None:
+        self.wrong("")
+
+    def on_input_submitted(self, event) -> None:
+        try:
+            self.dismiss(self.check(event.value.strip()))
+        except BoxError as error:
+            self.wrong(error)
+
+
+class Several(Dialog):
+    BINDINGS = [Binding("enter", "done", "Continue", priority=True)]
+
+    def __init__(self, title: str, options: list[tuple[str, str]], chosen: list[str], help: str = ""):
+        super().__init__(title, help, "↑↓ move   Space select   Enter continue   Esc back")
+        self.options, self.chosen = options, chosen
+
+    def content(self) -> ComposeResult:
+        yield SelectionList(*(Selection(Text(label), value, value in self.chosen) for value, label in self.options))
+
+    def action_done(self) -> None:
+        picked = self.query_one(SelectionList).selected
+        self.dismiss([value for value, _ in self.options if value in picked])
+
+
+class Folder(Dialog):
+    """Walk through folders with the arrow keys."""
+
+    BINDINGS = [Binding("left,backspace", "up", "Up"), Binding("slash", "type", "Type")]
+
+    def __init__(self, title: str, start: Path, help: str = "", none: bool = False):
+        super().__init__(title, help, "↑↓ move   Enter choose or open   ← up   / type a path   Esc back")
+        self.place, self.none = start, none
+
+    def content(self) -> ComposeResult:
+        yield OptionList()
+
+    def on_mount(self) -> None:
+        self.fill()
+
+    def fill(self, came_from: str = "") -> None:
+        self.wrong("")
+        try:
+            inside = sorted((path for path in self.place.iterdir() if path.is_dir() and not path.name.startswith(".")),
+                            key=lambda path: path.name.lower())
+        except OSError as error:
+            inside = []
+            self.wrong(f"{short(self.place)} can't be opened: {error.strerror}.")
+        self.rows: list[tuple[str, Path | None]] = []
+        try:
+            folders.check_folder(self.place)
+            self.rows.append(("use", self.place))
+        except BoxError:
+            pass  # such as the home folder itself, which no box may see
+        if self.none:
+            self.rows.append(("none", None))
+        if self.place.parent != self.place:
+            self.rows.append(("up", self.place.parent))
+        self.rows += [("open", path) for path in inside]
+        texts = {"use": lambda path: Text.assemble("Use ", (short(path), "bold")), "none": lambda _: Text("No project folder"),
+                 "up": lambda path: Text(f"↑ {short(path)}", "dim"), "open": lambda path: Text(f"  {path.name}/")}
+        menu = self.query_one(OptionList)
+        menu.clear_options()
+        menu.add_options([Option(texts[kind](path)) for kind, path in self.rows])
+        names = [path.name if kind == "open" else "" for kind, path in self.rows]
+        menu.highlighted = names.index(came_from) if came_from in names and came_from else 0
+
+    def on_option_list_option_selected(self, event) -> None:
+        kind, path = self.rows[event.option_index]
+        if kind == "use":
+            self.dismiss(short(path))
+        elif kind == "none":
+            self.dismiss("none")
+        elif kind == "up":
+            self.action_up()
+        else:
+            self.place = path
+            self.fill()
+
+    def action_up(self) -> None:
+        before, self.place = self.place, self.place.parent
+        self.fill(before.name)
+
+    def action_type(self) -> None:
+        def check(typed):
+            return short(folders.check_folder(Path(typed).expanduser()))
+
+        self.app.push_screen(Write("Type a path", f"{short(self.place)}/", check=check),
+                             lambda found: None if found is BACK else self.dismiss(found))
+
+
+def template_label(template: templates.Template) -> str:
+    where = "shared by all boxes" if template.shared == "read" else "your own folder" if template.folder else (
+        "in the box, and a shared folder" if template.shared else "installed in the box")
+    return f"{template.name}  ({where})"
+
+
+async def new_box(app, answers: dict) -> dict | None:
+    """Ask everything about a new box. Every question has an answer, so Enter through all of them works."""
+    answers, named = dict(answers), answers["name"] != cli.suggest_name(answers["folder"])
+
+    def folder():
+        known = Path(answers["folder"]).expanduser()
+        start = Path.cwd() if answers["folder"] == "none" else known if known.is_dir() else known.parent
+        return Folder("Which folder should the agents work in?", start if start.is_dir() else HOME, none=True,
+                      help="The box sees only this folder. You can add more later.")
+
+    questions = [
+        ("folder", folder),
+        ("name", lambda: Write("What is the box called?", answers["name"], check=cli.new_name,
+                               help="Lowercase letters, digits and hyphens. T3's address contains the name.")),
+        ("templates", lambda: Several("Which tools does it need?", [(key, template_label(templates.load(key))) for key in templates.keys()],
+                                      answers["templates"], help="You can add and remove tools at any time.")),
+        ("mode", lambda: Choose("What may it reach in the network?", NETWORK, answers["mode"])),
+        ("idle", lambda: Choose("When should it stop by itself?", IDLE, answers["idle"],
+                                help="Only when no agent works or waits, T3 is closed, and nobody uses an opened port.")),
+        ("git_name", lambda: Write("The agent's name in Git", answers["git_name"] or f"{answers['name']} agent",
+                                   help="Its commits carry this name, so you can tell them from yours.")),
+        ("git_email", lambda: Write("The agent's email in Git", answers["git_email"] or f"agent@{answers['name']}.invalid",
+                                    help="An address that doesn't exist is fine.")),
+    ]
+    step = 0
+    while step < len(questions):
+        key, make = questions[step]
+        dialog = make()
+        dialog.heading = f"New box, {step + 1} of {len(questions)}: {dialog.heading}"
+        answer = await app.push_screen_wait(dialog)
+        if answer is BACK:
+            if step == 0:
+                return None
+            step -= 1
+            continue
+        if key == "folder" and not named:
+            answers["name"] = cli.suggest_name(answer)
+        answers[key] = answer
+        step += 1
+    return answers
+
+
+ACCESS = [("read", "Read-only", "The agents can look at it"), ("write", "Writable", "The agents can change everything in it")]
+assert set(settings.IDLE) == {value for value, _ in IDLE}

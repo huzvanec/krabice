@@ -11,9 +11,11 @@ import threading
 import time
 from collections import deque
 
+from box import common
 from box.common import BoxError
 
 LINES = 5
+cancelled = threading.Event()  # set by the screen
 SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 ESCAPES = re.compile(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)?|.)")
 
@@ -34,7 +36,7 @@ def follow(title: str, command: list, environment: dict, timeout: int, stdin: st
         sent.seek(0)
         process = subprocess.Popen([str(part) for part in command], stdin=sent, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, env=environment)
-    live = sys.stderr.isatty()
+    listener, live = common.listener, sys.stderr.isatty() and not common.listener
     printed: list[str] = []
     recent: deque[str] = deque(maxlen=LINES)
 
@@ -50,17 +52,23 @@ def follow(title: str, command: list, environment: dict, timeout: int, stdin: st
         for line in filter(None, map(clean, lines)):
             printed.append(line)
             recent.append(line)
-            if not live:
+            if listener:
+                listener(f"  {line}")
+            elif not live:
                 print(f"  {line}", file=sys.stderr, flush=True)
 
     reader = threading.Thread(target=read, daemon=True)
     started, drawn, turn = time.monotonic(), 0, 0
-    if not live:
+    if listener:
+        listener(f"{title}…")
+    elif not live:
         print(f"{title}…", file=sys.stderr, flush=True)
     reader.start()
     try:
         while reader.is_alive():
             reader.join(0.1)
+            if cancelled.is_set():
+                raise BoxError(f"{title}: cancelled.")
             if time.monotonic() - started > timeout:
                 raise BoxError(f"{title}: it took longer than {timeout // 60} minutes, so box stopped it.")
             if live:
@@ -80,7 +88,8 @@ def follow(title: str, command: list, environment: dict, timeout: int, stdin: st
         if live:
             _draw([], drawn)
     sign = "✓" if code == 0 else "✗"
-    print(f"{sign} {title}  {clock(time.monotonic() - started)}", file=sys.stderr, flush=True)
+    done = f"{sign} {title}  {clock(time.monotonic() - started)}"
+    listener(done) if listener else print(done, file=sys.stderr, flush=True)
     return code, "\n".join(printed)
 
 

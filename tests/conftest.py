@@ -36,7 +36,7 @@ def wait_until(check, seconds=10):
 
 class World:
     def __init__(self):
-        self.id = secrets.token_hex(3)
+        self.id, self.source = secrets.token_hex(3), SOURCE
         self.root = Path.home().resolve() / f"box-test-{self.id}"
         self.work = self.root / "work"
         self.work.mkdir(parents=True)

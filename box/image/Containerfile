@@ -36,7 +36,8 @@ RUN set -e; mkdir /build; cd /build; \
 COPY policy.json /etc/t3code/policy.json
 COPY about.md /etc/box/about.md
 COPY profile.sh /etc/profile.d/box.sh
-COPY --chmod=755 box-init box-dns box-start box-install box-home /usr/local/bin/
+COPY --chmod=755 box-init box-dns box-start box-install box-home box-stop box-t3-settings /usr/local/bin/
+COPY --chmod=755 box_idle.py /usr/local/bin/box-idle
 
 ENV LANG=C.UTF-8 NPM_CONFIG_UPDATE_NOTIFIER=false \
     DO_NOT_TRACK=1 T3CODE_TELEMETRY_ENABLED=false T3CODE_TELEMETRY_TIER=off \

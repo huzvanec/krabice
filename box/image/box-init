@@ -17,5 +17,8 @@ if [ -n "$GRADLE_USER_HOME" ]; then
     echo "org.gradle.cache.cleanup=false" > "$GRADLE_USER_HOME/gradle.properties"
 fi
 
+# Stops the box when nobody uses it.
+box-idle >/dev/null 2>/tmp/idle-errors.log &
+
 # T3 prints a sign-in link when it starts. Throw it away, `box` asks for a fresh one.
 exec t3 serve --host 0.0.0.0 --port 3773 >/dev/null 2>/tmp/t3-errors.log

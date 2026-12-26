@@ -1,0 +1,38 @@
+"""A question in the terminal that is answered with the arrow keys."""
+
+import os
+import sys
+import termios
+import tty
+
+UP, DOWN = ("\x1b[A", "\x1bOA", "k"), ("\x1b[B", "\x1bOB", "j")
+
+
+def pick(question: str, options: list[str], start: int = 0) -> int:
+    """Returns the number of the chosen option. Its first letter chooses it directly."""
+    keyboard, chosen = sys.stdin.fileno(), start
+    before = termios.tcgetattr(keyboard)
+    print(question)
+    try:
+        tty.setcbreak(keyboard)
+        while True:
+            sys.stdout.write("".join(
+                f"\033[36m❯ {option}\033[0m\n" if number == chosen else f"  {option}\n" for number, option in enumerate(options)))
+            sys.stdout.flush()
+            key = os.read(keyboard, 8).decode(errors="replace")
+            letters = [option[0].lower() for option in options]
+            done = key in ("\r", "\n")
+            if key in UP:
+                chosen = (chosen - 1) % len(options)
+            elif key in DOWN:
+                chosen = (chosen + 1) % len(options)
+            elif letters.count(key.lower()) == 1:
+                chosen, done = letters.index(key.lower()), True
+            elif key in ("\x1b", "\x04", ""):
+                raise KeyboardInterrupt
+            sys.stdout.write(f"\033[{len(options)}A\r\033[J")
+            if done:
+                print(f"\033[36m❯ {options[chosen]}\033[0m")
+                return chosen
+    finally:
+        termios.tcsetattr(keyboard, termios.TCSADRAIN, before)

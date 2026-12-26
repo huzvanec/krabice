@@ -19,13 +19,13 @@ from pathlib import Path
 
 from box import folders, network, podman, settings, templates, tools
 from box.common import (
-    DATA, HOME, RUNTIME, BoxError, box_data, check_name, expand, lock, settings_file, short, show, write_file,
+    CONFIG, DATA, HOME, RUNTIME, BoxError, box_data, check_name, expand, lock, settings_file, short, show, write_file,
 )
+from box.image import box_idle
 from box.podman import container, execute, run
 
 HERE = Path(__file__).parent
 FIRST_PORT = 4101
-BUSY = ("preparing", "queued", "starting", "running", "waiting")
 
 
 # ---------------------------------------------------------------- what is known about a box
@@ -70,36 +70,64 @@ def busy_agents(name: str) -> int | None:
     try:
         if not stat.S_ISREG(os.lstat(database).st_mode):
             return None
+        return box_idle.busy_agents(database)
     except FileNotFoundError:
         return 0
-    try:
-        connection = sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True, timeout=2)
-        try:
-            marks = ", ".join("?" * len(BUSY))
-            query = f"SELECT count(*) FROM orchestration_v2_projection_runs WHERE status IN ({marks})"
-            return connection.execute(query, BUSY).fetchone()[0]
-        finally:
-            connection.close()
     except sqlite3.Error:
         return None
 
 
-def overview() -> list[dict]:
+def idle_note(name: str) -> dict:
+    """What the script in the box noted last: until when it runs, or why it stopped. The agent can
+    write there too, so nothing in it is trusted."""
+    try:
+        file = os.open(t3_data(name) / "box-status.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with open(file, "rb") as opened:
+            found = json.loads(opened.read(4096))
+        times = {key: found[key] for key in ("idle_since", "stops_at", "stopped") if 0 <= int(found.get(key, -1)) < 2**33}
+        return {**times, "why": str(found.get("why", "")), "busy": str(found.get("busy", ""))}
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+
+
+def duration(seconds: float) -> str:
+    minutes = max(1, round(seconds / 60))
+    return f"{minutes} min" if minutes < 120 else f"{round(minutes / 60)} h"
+
+
+def _status(name: str) -> tuple[str, str]:
+    """A word for the kind of status, and the text to show."""
+    if agents := busy_agents(name):
+        return "busy", f"{agents} agent{'s' if agents > 1 else ''} busy"
+    found, now = idle_note(name), time.time()
+    if found.get("busy") == "page":
+        return "running", "T3 is open"
+    if found.get("busy") == "port":
+        return "running", "an opened port is in use"
+    if found.get("busy") == "task":
+        return "running", "waits for a scheduled task"
+    if found.get("busy") == "" and "idle_since" in found:
+        text = f"idle for {duration(now - found['idle_since'])}"
+        if found.get("stops_at"):
+            text += f", stops in {duration(found['stops_at'] - now)}"
+        return "idle", text
+    return "running", "running"
+
+
+def overview(disk: bool = True) -> list[dict]:
     rows = []
     for name in settings.names():
-        row = {"name": name, "status": "stopped", "memory": None, "disk": _disk(name), "address": ""}
+        row = {"name": name, "kind": "stopped", "status": "stopped", "memory": None, "address": "",
+               "disk": _disk(name) if disk else None}
         rows.append(row)
         try:
             info = podman.inspect(name)
             port = settings.load_working(name)["t3"]["port"]
         except BoxError as error:
-            row["status"] = "problem: " + str(error).splitlines()[0]
+            row["kind"], row["status"] = "problem", "problem: " + str(error).splitlines()[0]
             continue
         if info and info["State"]["Running"]:
-            agents = busy_agents(name)
-            row["status"] = "running"
-            if agents:
-                row["status"] = f"{agents} agent{'s' if agents > 1 else ''} busy"
+            row["kind"], row["status"] = _status(name)
             row["memory"] = _memory(info)
             row["address"] = address(name, port)
     return rows
@@ -241,21 +269,25 @@ def fingerprint(options: list[str]) -> str:
     return hashlib.sha256("\0".join(options).encode()).hexdigest()[:16]
 
 
-def ensure_container(name: str, values: settings.Settings) -> dict:
+def ensure_container(name: str, values: settings.Settings, image: str = "") -> dict:
     """Create the container, or replace a stopped one if something changed or was removed.
 
     Returns what still has to be installed. The old container stays until the new one is complete.
+    With `image` there is always a new one, and the old one is kept as `<name>.old`.
     """
     options = container_options(name, values)
     for option in (str(HOME), *(folder["path"] for folder in outside(values))):
         if "," in option or ":" in option:
             raise BoxError(f"Podman can't use “{option}”, because its name contains a comma or a colon. Rename it.")
     info, wanted, have = podman.inspect(name), tools.wanted(values), state(name).get("installed", {})
-    if (info and info["Config"]["Labels"].get("box.options") == fingerprint(options) and have.get("id") == info["Id"]
+    current = bool(info) and info["Config"]["Labels"].get("box.recipe") == podman.recipe()
+    if (current and not image and info["Config"]["Labels"].get("box.options") == fingerprint(options) and have.get("id") == info["Id"]
             and all(set(have[kind]) <= set(wanted[kind]) for kind in wanted)):
         return {kind: [item for item in wanted[kind] if item not in have[kind]] for kind in wanted}
 
-    image, fresh = podman.base_image(), f"{name}.new"
+    if info and not current and not image:  # box itself is newer, and so may be T3
+        tools.back_up_t3(name, t3_data(name))
+    keep_old, image, fresh = bool(image), image or podman.base_image(), f"{name}.new"
     if run("podman", "container", "exists", container(fresh)).returncode == 0:
         run("podman", "rm", "--force", "--time", "0", container(fresh), check="A half-made container couldn't be removed.")
     run("podman", "create", "--name", container(fresh), "--label", f"box.options={fingerprint(options)}", *options, image,
@@ -272,7 +304,9 @@ def ensure_container(name: str, values: settings.Settings) -> dict:
         if isinstance(error, BoxError) and info:
             raise BoxError(f"{error}\n  The old container is unchanged. Undo the last change to use it again.") from None
         raise
-    if info:
+    if info and keep_old:
+        run("podman", "rename", container(name), container(f"{name}.old"), check="The old container couldn't be renamed.")
+    elif info:
         run("podman", "rm", container(name), check="The old container couldn't be removed.")
     run("podman", "rename", container(fresh), container(name), check="The new container couldn't be renamed.")
     note(name, installed={"id": podman.inspect(name)["Id"], **wanted})
@@ -355,13 +389,64 @@ def _installed(name: str, more: dict) -> None:
     note(name, installed={**have, **{kind: sorted({*have[kind], *more[kind]}) for kind in more}})
 
 
+def agent(name: str, values: settings.Settings) -> tuple[str, str]:
+    """The agent's name and email in Git."""
+    return values["git"]["name"] or f"{name} agent", values["git"]["email"] or f"agent@{name}.invalid"
+
+
 def environment(name: str, values: settings.Settings) -> str:
     """Variables for T3 and its agents. They travel through a pipe, so no process list shows them."""
     variables, _ = tools.variables(name, values)
     for role in ("AUTHOR", "COMMITTER"):
-        variables[f"GIT_{role}_NAME"] = values["git"]["name"] or f"{name} agent"
-        variables[f"GIT_{role}_EMAIL"] = values["git"]["email"] or f"agent@{name}.invalid"
+        variables[f"GIT_{role}_NAME"], variables[f"GIT_{role}_EMAIL"] = agent(name, values)
     return "".join(f"export {key}={shlex.quote(value)}\n" for key, value in variables.items())
+
+
+STOP_BUTTON = {"id": "box-stop", "name": "Stop box", "command": "box-stop", "icon": "configure", "runOnWorktreeCreate": False}
+T3_DEFAULTS = CONFIG / "t3-settings.json"
+# What belongs to one box, or could hold a login or a path.
+NOT_SAVED = re.compile(r"environmentName|defaultTheme.*|.*(project(?!Scripts$)|secret|token|password|credential|api_?key|header|"
+                       r"env$|environment$|host|migrated|folded|dismissed|director).*", re.I)
+
+
+def _first_t3_settings(name: str) -> None:
+    """Once per box, while T3 is off: the button that stops the box, and the owner's saved T3 settings."""
+    if state(name).get("t3_settings"):
+        return
+    wanted = {}
+    if T3_DEFAULTS.exists() and not state(name).get("signed_in"):  # only for a new box
+        try:
+            wanted = json.loads(T3_DEFAULTS.read_text())
+        except ValueError:
+            raise BoxError(f"{short(T3_DEFAULTS)} isn't valid. Delete it, and save the T3 settings of a box again.") from None
+    scripts = [script for script in wanted.get("defaultProjectScripts", []) if script.get("id") != STOP_BUTTON["id"]]
+    execute(name, "box-t3-settings", stdin=json.dumps({**wanted, "defaultProjectScripts": [*scripts, STOP_BUTTON]}),
+            note="with the button “Stop box”" + (" and your saved T3 settings" if wanted else ""),
+            check="T3's settings couldn't be prepared.")
+    note(name, t3_settings=True)
+
+
+def without_private(value):
+    """T3 settings without anything that belongs to one box, or that could be a login or a path."""
+    if isinstance(value, dict):
+        kept = {key: without_private(item) for key, item in value.items() if not NOT_SAVED.fullmatch(key)}
+        return {key: item for key, item in kept.items() if item is not None and (item != {} or value[key] == {})}
+    if isinstance(value, list):
+        return [item for item in map(without_private, value) if item is not None]
+    if isinstance(value, str) and (value.startswith(("/", "~")) or str(HOME) in value):
+        return None
+    return value
+
+
+def save_t3_settings(name: str) -> None:
+    """Use this box's T3 settings for new boxes."""
+    try:
+        file = os.open(t3_data(name) / "userdata/settings.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with open(file) as opened:
+            found = json.load(opened)
+    except (OSError, ValueError):
+        raise BoxError(f"{name} has no T3 settings yet. Open it once with: box {name} open") from None
+    write_file(T3_DEFAULTS, json.dumps(without_private(found), indent=2) + "\n")
 
 
 def prepare_t3(name: str, values: settings.Settings) -> list[str]:
@@ -403,20 +488,9 @@ def open_box(name: str, sign_in: bool = False) -> tuple[str, list[str]]:
         if not is_open(name, info):
             if info and info["State"]["Running"]:
                 _stop(name)
-            try:
-                process = prepare(name, values)
-                backups, problems = tools.back_up(name, values, state(name).get("backups", {}))
-                note(name, backups=backups)
-                warnings += problems + tools.variables(name, values)[1]
-                warnings += prepare_t3(name, values)
-                execute(name, "box-start", stdin=environment(name, values), note="with the agent's Git name, logins and other variables", root=True, check="T3 couldn't be started.")
-                _wait_for_t3(name, values["t3"]["port"], process)
-                warnings += _sync_ports(name, values, process)
-            except BaseException:
-                _stop(name)
-                raise
-            _applied(name, values, process)
-            write_file(RUNTIME / name / "started", needs_restart(name, values))
+            elif reason := why_stopped(name):
+                warnings.append(reason)
+            start(name, values)
         else:
             warnings += _sync(name, values, info)
         link = address(name, values["t3"]["port"])
@@ -424,6 +498,44 @@ def open_box(name: str, sign_in: bool = False) -> tuple[str, list[str]]:
             link += _pairing(name)
             note(name, signed_in=True)
         return link, warnings
+
+
+def why_stopped(name: str) -> str:
+    """Why the box stopped without the owner using `box`, if it did."""
+    found = idle_note(name)
+    if "stopped" not in found:
+        return ""
+    when = time.strftime("%d %B at %H:%M", time.localtime(found["stopped"])).lstrip("0")
+    if found["why"] == "button":
+        return f"The box was stopped with the button in T3 on {when}."
+    return f"The box stopped by itself on {when}, because nobody used it. Change that with: box {name} idle <time>"
+
+
+def start(name: str, values: settings.Settings) -> None:
+    """Start a stopped box completely. Adds warnings to the settings."""
+    try:
+        process = prepare(name, values)
+        backups, problems = tools.back_up(name, values, state(name).get("backups", {}))
+        note(name, backups=backups)
+        values.warnings += problems + tools.variables(name, values)[1]
+        _first_t3_settings(name)
+        values.warnings += prepare_t3(name, values)
+        _set_idle(name, values)
+        execute(name, "box-start", stdin=environment(name, values), root=True, check="T3 couldn't be started.",
+                note="with the agent's Git name, logins and other variables")
+        _wait_for_t3(name, values["t3"]["port"], process)
+        values.warnings += _sync_ports(name, values, process)
+    except BaseException:
+        _stop(name)
+        raise
+    _applied(name, values, process)
+    write_file(RUNTIME / name / "started", needs_restart(name, values))
+
+
+def _set_idle(name: str, values: settings.Settings) -> None:
+    rules = {"seconds": settings.IDLE[values["idle"]], "ports": [entry["box"] for entry in values["ports"]]}
+    execute(name, "sh", "-c", "cat > /run/box/idle.new && mv /run/box/idle.new /run/box/idle", stdin=json.dumps(rules),
+            note="with the time after which an idle box stops", root=True, check="The idle time couldn't be set.")
 
 
 def _wait_for_t3(name: str, port: int, process: int) -> None:
@@ -480,6 +592,7 @@ def _sync(name: str, values: settings.Settings, info: dict) -> list[str]:
     # Network first: a stricter rule shouldn't wait for anything else.
     tools.set_network(name, values["network"], tools.sites(values))
     problems = connect_folders(name, values)
+    _set_idle(name, values)
     problems += _sync_ports(name, values, process)
     problems += prepare_t3(name, values)
     if not problems:
@@ -613,6 +726,10 @@ def remove_port(name: str, port: int) -> None:
     settings.change(name, lambda document: settings.remove_entry(document, "ports", lambda e: e["box"] == port))
 
 
+def set_option(name: str, option: str, value) -> None:
+    settings.change(name, lambda document: settings.set_option(document, option, value))
+
+
 # ---------------------------------------------------------------- tools
 
 def install_tool(name: str, packages: list[str], scripts: list[str], confirm, save) -> bool:
@@ -697,22 +814,50 @@ def stop(name: str) -> bool:
         return bool(info and info["State"]["Running"])
 
 
+def branches(name: str, remove: list[str] = (), merged: bool = False) -> dict:
+    """The agents' branches and working copies, in a running box. Removes the working copies that are
+    named, or with `merged` all merged ones, unless something in them would be lost."""
+    values = settings.load_working(name)
+    request = {
+        "copies": str(t3_data(name) / "worktrees"), "database": str(t3_data(name) / "userdata/statev2.sqlite"),
+        "projects": [folder["path"] for folder in values.folders if not folder["readonly"]],
+        "email": agent(name, values)[1], "remove": list(remove), "merged": merged,
+    }
+    result = execute(name, "python3", "-I", "-", json.dumps(request), stdin=(HERE / "worktrees.py").read_text(),
+                     note="with box's worktrees.py", check="Git didn't answer.", timeout=300)
+    try:
+        return json.loads(result.stdout)
+    except ValueError:
+        raise BoxError("The agents' branches couldn't be checked.") from None
+
+
+def clean(name: str, remove: list[str] = ()) -> dict:
+    """Remove merged working copies, or the ones that are named. Starts the box for it if needed, without T3."""
+    must_exist(name)
+    with lock(name):
+        started = not is_open(name, podman.inspect(name))
+        try:
+            if started:
+                _stop(name)
+                prepare(name, settings.load_working(name))
+            return branches(name, remove, merged=not remove)
+        finally:
+            if started:
+                _stop(name)
+
+
 def unfinished_work(name: str) -> list[dict] | None:
     """T3's working copies with work that isn't merged or committed. None if it couldn't be checked."""
     with lock(name):
         info, started = podman.inspect(name), False
         try:
-            values = settings.load_working(name)
             if not (t3_data(name) / "worktrees").is_dir():
                 return []
             if not (info and info["State"]["Running"]):
                 started = True
-                prepare(name, values)
-            projects = [folder["path"] for folder in values.folders]
-            result = execute(name, "python3", "-I", "-", t3_data(name) / "worktrees", *projects,
-                             stdin=(HERE / "worktrees.py").read_text(), note="with box's worktrees.py", check="Git didn't answer.", timeout=300)
-            return json.loads(result.stdout)
-        except (BoxError, ValueError):
+                prepare(name, settings.load_working(name))
+            return [copy for copy in branches(name)["left"] if copy["path"] and (copy["unsaved"] or not copy["merged"])]
+        except BoxError:
             return None
         finally:
             if started:
@@ -727,6 +872,9 @@ def delete(name: str) -> None:
         _stop(name)
         if podman.inspect(name):
             run("podman", "rm", container(name), check="The container couldn't be removed.")
+        for half in (f"{name}.old", f"{name}.new"):  # left by an interrupted update
+            if run("podman", "container", "exists", container(half)).returncode == 0:
+                run("podman", "rm", "--force", "--time", "0", container(half), check="An old container couldn't be removed.")
         # The real project folders are mounted below this folder. Nothing is deleted while one is left.
         left = podman.in_podman(HERE / "mounts.py", {"clear": str(data)})
         points = [line.split()[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()]

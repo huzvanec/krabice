@@ -12,7 +12,8 @@ from box.common import CONFIG, BoxError, box_data, expand, settings_file, short,
 from box.sites import parse_site
 
 VERSION = 1
-IDLE = ("never", "10m", "30m", "1h", "2h", "3h", "12h")
+# How long a box may be idle, in seconds. 0 means it never stops by itself.
+IDLE = {"never": 0, "10m": 600, "30m": 1800, "1h": 3600, "2h": 7200, "3h": 10800, "12h": 43200}
 MODES = ("selected", "internet", "everything")
 
 DEFAULTS = {

@@ -146,9 +146,15 @@ def fill(template: Template, agreed: bool = False) -> None:
             _fill(template, agreed)
 
 
-def _fill(template: Template, agreed: bool) -> None:
+def renew(template: Template) -> None:
+    """Install the newest version for all boxes. The old one stays in use if that fails."""
+    with lock("shared"):
+        _fill(template, True, renew=True)
+
+
+def _fill(template: Template, agreed: bool, renew: bool = False) -> None:
     target = template.shared_folder
-    if target.exists():
+    if target.exists() and not renew:
         return
     if template.agree and not agreed:
         raise BoxError(f"{template.agree}\n  Agree by installing it with: box <name> install template {template.key}")
@@ -166,8 +172,15 @@ def _fill(template: Template, agreed: bool) -> None:
     if code:
         shutil.rmtree(staging)
         raise BoxError(f"{template.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
+    old = SHARED / f".{template.key}.old"
+    if old.exists():
+        shutil.rmtree(old)
+    if target.exists():
+        target.rename(old)
     staging.rename(target)
-    show(f"# create {short(target)}")
+    show(f"# {'replace' if old.exists() else 'create'} {short(target)}")
+    if old.exists():
+        shutil.rmtree(old)
 
 
 def admin(name: str) -> list[str]:
@@ -276,6 +289,35 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
                 show(f"# delete {short(old)}")
                 old.unlink()
     return done, warnings
+
+
+# T3's data without what is large and can be made again. Working copies are in the projects' Git data,
+# except uncommitted changes.
+NOT_IN_BACKUP = ("worktrees", "caches", "userdata/logs", "userdata/provider-processes")
+KEEP_T3_BACKUPS = 2
+
+
+def back_up_t3(name: str, folder: Path) -> Path:
+    """Save T3's conversations and settings of a stopped box."""
+    target = make(BACKUPS / name)
+    file = target / f"t3-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
+    run("tar", "--create", "--gzip", "--file", file, "--directory", folder, *(f"--exclude=./{path}" for path in NOT_IN_BACKUP), ".",
+        timeout=900, check="T3's data couldn't be backed up.")
+    file.chmod(0o600)
+    for old in sorted(target.glob("t3-*.tar.gz"))[:-KEEP_T3_BACKUPS]:
+        show(f"# delete {short(old)}")
+        old.unlink()
+    return file
+
+
+def restore_t3(file: Path, folder: Path) -> None:
+    """Put T3's data back as it was. The failed version's data is moved aside until that worked."""
+    aside = folder / "userdata.failed"
+    show(f"# move {short(folder / 'userdata')} to {short(aside)}")
+    (folder / "userdata").rename(aside)
+    run("tar", "--extract", "--gzip", "--file", file, "--directory", folder, timeout=900, check="T3's data couldn't be restored.")
+    show(f"# delete {short(aside)}")
+    shutil.rmtree(aside)
 
 
 def remove_gradle_folder(name: str) -> None:

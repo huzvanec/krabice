@@ -6,6 +6,7 @@ import re
 import sys
 import tempfile
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 
@@ -13,8 +14,27 @@ class BoxError(Exception):
     """A problem to show to the owner: plain words, and a next step."""
 
 
+listener = None  # the screen takes the lines here instead of the terminal
+_quiet = ContextVar("quiet", default=False)
+
+
+@contextmanager
+def quiet():
+    """For the screen, which looks at the boxes every few seconds. Such commands only read."""
+    before = _quiet.set(True)
+    try:
+        yield
+    finally:
+        _quiet.reset(before)
+
+
 def show(line: str) -> None:
     """Tell the owner what box does on the computer, as a dim line."""
+    if _quiet.get():
+        return
+    if listener:
+        listener(line)
+        return
     dim = sys.stderr.isatty() and "NO_COLOR" not in os.environ
     print(f"\033[2m{line}\033[0m" if dim else line, file=sys.stderr, flush=True)
 
@@ -92,6 +112,6 @@ def lock(name: str):
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print("Waiting for another box command to finish…")
+            show("# wait for another box command to finish")
             fcntl.flock(file, fcntl.LOCK_EX)
         yield
