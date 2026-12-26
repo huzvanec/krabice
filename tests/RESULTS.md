@@ -135,3 +135,61 @@ The owner wants separate pnpm stores for box and computer, and as much of Gradle
 - Everything that needs an agent login: statuses of working and waiting agents, T3's commit and merge buttons with the agent's identity, and Codex's shared account folder.
 - A restart of the machine.
 - A folder outside the home added to a running box. As expected, the folder isn't visible, so it needs a new container.
+
+### Gradle, final decision
+
+The owner chose to share only `wrapper/dists` and `caches/modules-2/files-2.1`. Everything else in `.gradle` stays per box, including the unpacked libraries. This costs about 430 MB per Android box with the small test app, and `box` doesn't have to know Gradle versions. It gets built in round 3.
+
+## Round 2: a safe working box (26 December 2026)
+
+Same machine and versions as in round 1. The base has T3 Code 0.1.18, Node 26.15.1, npm 12.2.3, pnpm 12.31.0 and uv 0.14.0, all checked against the published checksums. It is 957 MB and is built in 55 seconds.
+
+### Asked for by the owner during this round
+
+- `box` shows every command it runs as a dim `$` line, and files, folders and mounts it changes as dim `#` lines.
+- All telemetry off, and checked.
+
+### Passed
+
+90 fast tests and 37 tests with real boxes, run as `boxtest` without `sudo`. The four slow files ran at the same time.
+
+| File | What it proves |
+| --- | --- |
+| `test_logic.py` | Names, sites, settings files, refused folders, firewall text |
+| `test_folders.py` | Live folders, read-only against agent and administrator, planted and swapped links, `rm -rf ~ /` in the box, deleting with folders mounted or moved |
+| `test_network.py` | All three modes and both lists, computer and other box out of reach, agent and administrator can't change the rules, failing rules stop the box |
+| `test_life.py` | Start marker, rights, nothing of the owner's environment, broken and edited settings files, replaced containers, unfinished work listed before deleting |
+| `test_ports.py` | IPv4 and IPv6 servers, `127.0.0.1` only, taken ports, 12 large downloads at once, helpers end with the box |
+
+Blocked targets on this computer were first reached from outside the box. Podman's address for the computer was reached from a container without rules.
+
+**Telemetry**, watched for about 40 seconds with an open page, including the settings page:
+
+| | Normal box | Control: telemetry switched on, DNS refusing everything |
+| --- | --- | --- |
+| T3's settings page | Off, "Locked by box" (Chromium and Firefox) | Minimal |
+| T3 asked for | `raw.githubusercontent.com` | also `ingest.t3.codes` and `us-east-1.aws.edge.axiom.co`, 8 times each |
+| The page contacted | only the box | only the box |
+
+T3 honours `DO_NOT_TRACK`, and a managed policy ranks above it. The box has both. The agent can't change the policy file.
+
+### Found by the tests and fixed
+
+- `box delete` failed, because `podman rm --time` needs `--force`.
+- With a proxy in the owner's environment, `box` asked the proxy for T3's page and reported that T3 didn't start.
+- One broken folder kept other folder changes from reaching a running box. Found while reading the code. No test covers this combination yet.
+
+### Learned
+
+- Read-only folders use `open_tree`, `mount_setattr` and `move_mount`. The folder is read-only before the box sees it, and no private staging folder is needed.
+- `t3 serve` prints a sign-in link and QR code. The container keeps no log, and T3's normal output is thrown away.
+- Podman reports the base as 2 GB while a box exists. On disk it is stored once.
+- `XDG_DATA_HOME` moves Podman's storage too.
+
+### Not tested yet
+
+- Whether `box stop` asks first when an agent is working. The code reads T3's database, but no agent has run yet. This needs the login in round 3.
+- A stand-in for another device at home, over IPv4 and IPv6. It comes in round 5. The home router's address was tested as blocked on three ports, without proof that these ports answer from outside.
+- IPv6 to the computer beyond its own `::1`, because this machine has no public IPv6 address.
+- A restart of the machine.
+- The questions of `box new` in a real terminal. The tests gave the name and folder and used the defaults for the rest.

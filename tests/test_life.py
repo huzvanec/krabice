@@ -1,0 +1,159 @@
+"""Opening, stopping, settings files, and what the agent can find or change in its own box."""
+
+import json
+import re
+import socket
+
+import pytest
+from conftest import run, wait_until
+
+
+@pytest.fixture(scope="module")
+def name(world):
+    project = world.folder("alpha", file="alpha")
+    run("git", "init", "-q", "-b", "main", project)
+    return world.new("life", project, opened=False)
+
+
+def t3(world, name):
+    port = re.search(r"port = (\d+)", world.settings(name).read_text())[1]
+    return run("curl", "-s", "-m", "3", "-o", "/dev/null", "-w", "%{http_code}", f"http://127.0.0.1:{port}/").stdout
+
+
+def test_first_open_and_the_next(world, name):
+    first = world.box(name, "open")
+    assert "/pair#token=" in first.stdout and f"http://{name}.localhost:" in first.stdout
+    assert t3(world, name) == "200"
+    assert "token" not in world.box(name, "open").text
+    projects = world.agent(name, "t3 thread list --project " + str(world.work / "alpha"))
+    assert projects.returncode == 0, projects.stderr
+    world.agent(name, "echo keep > ~/kept")
+    world.box(name, "stop")
+    assert t3(world, name) == "000"
+    assert "wasn't running" in world.box(name, "stop").text
+    world.box(name, "open")
+    assert t3(world, name) == "200" and world.agent(name, "cat ~/kept").stdout == "keep\n"
+
+
+def test_commands_are_shown(world, name):
+    text = world.box(name, "stop").stderr
+    assert "$ podman stop --time 10 box-" + name in text
+    result = world.box(name, "open")
+    assert "$ podman start box-" + name in result.stderr and "$ podman unshare" in result.stderr
+    assert "mount" in result.stderr and "\033" not in result.stderr
+    assert "$ podman" not in result.stdout
+
+
+def test_plain_podman_start(world, name):
+    world.box(name, "stop")
+    run("podman", "start", f"box-{name}")
+    assert world.running(name)
+    attack = "touch /run/box/start; mkdir -p /run/box; echo x > /run/box/env; ls -A /run/box | wc -l"
+    assert world.agent(name, attack).stdout.strip() == "0"
+    assert not wait_until(lambda: t3(world, name) == "200", 4)
+    world.box(name, "open")  # notices that the protections are missing
+    assert t3(world, name) == "200"
+    assert world.agent(name, "curl -s -m 4 http://169.254.1.2:22").returncode != 0
+
+
+def test_removed_container(world, name):
+    run("podman", "rm", "-f", "-t", "5", f"box-{name}")
+    world.box(name, "open")
+    assert world.agent(name, "cat ~/kept").stdout == "keep\n"
+
+
+def test_rights(world, name):
+    result = world.agent(name, """
+        id -u; grep -E 'Cap(Eff|Prm|Bnd|Inh|Amb)|NoNewPrivs' /proc/self/status
+        su -c id root </dev/null; sudo id; apt-get install -y hello
+        for path in /usr/local/bin/t3 /opt/t3/t3 /etc/t3code/policy.json /usr/local/bin/box-init /etc/passwd; do
+          echo x >> $path && echo CHANGED $path; done 2>/dev/null
+        npm install -g cowsay >/dev/null 2>&1 && echo CHANGED npm
+        true""")
+    assert result.stdout.count("0000000000000000") == 5 and "NoNewPrivs:\t1" in result.stdout, result.stdout
+    assert "CHANGED" not in result.stdout and "uid=0" not in result.stdout
+
+
+def test_admin_shell(world, name):
+    result = world.admin(name, "id -u; apt-get update -qq && apt-get install -y -qq hello >/dev/null 2>&1; hello; "
+                               "mount -t tmpfs x /mnt && echo MOUNTED; grep CapEff /proc/self/status")
+    assert result.stdout.splitlines()[1] == "0" and "Hello, world!" in result.stdout
+    assert "MOUNTED" not in result.stdout
+
+
+def test_nothing_of_the_owner(world, name):
+    secret = {"SSH_AUTH_SOCK": "/tmp/owner-agent", "OWNER_SECRET": "owner-secret-value", "http_proxy": "http://owner:pw@localhost:1",
+              "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1/bus"}
+    world.box(name, "stop")
+    run("podman", "rm", f"box-{name}")
+    world.box(name, "open", env=secret)
+    result = world.agent(name, """
+        cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n'; env
+        find / -xdev -type s 2>/dev/null; ls /run/user /run/podman /tmp/.X11-unix 2>/dev/null""")
+    for word in ("owner", "SSH_AUTH", "DBUS", "podman.sock", "DISPLAY"):
+        assert word not in result.stdout, word
+    info = run("podman", "container", "inspect", f"box-{name}").stdout
+    assert "token=" not in info and "owner-secret" not in info
+    assert json.loads(info)[0]["HostConfig"]["LogConfig"]["Type"] == "none"
+
+
+def test_git_identity(world, name):
+    text = world.settings(name).read_text()
+    world.settings(name).write_text(re.sub(r"(\[git\]\nname = ).*", r'''\1"Al's \\"agent\\" $(id)"''', text))
+    world.box(name, "stop")
+    world.box(name, "open")
+    result = world.agent(name, "tr '\\0' '\\n' < /proc/$(pgrep -f 't3 serve' | sort -n | tail -1)/environ | grep ^GIT_")
+    assert "GIT_AUTHOR_NAME=Al's \"agent\" $(id)" in result.stdout, result.stdout
+    assert f"GIT_COMMITTER_EMAIL=agent@{name}.invalid" in result.stdout
+
+
+def test_edited_file_is_noticed(world, name):
+    path, docs = world.settings(name), world.folder("docs", file="docs")
+    good = path.read_text()
+    path.write_text(good + f'\n[[folders]]\npath = "{docs}"\naccess = "read"\n')
+    world.box("list")
+    assert world.agent(name, f"cat {docs}/file").stdout == "docs"
+    path.write_text(good.replace('mode = "internet"', 'mode = "intrenet"'))
+    result = world.box("list")
+    assert "network.mode" in result.text and "intrenet" in result.text
+    assert world.agent(name, f"cat {docs}/file").stdout == "docs"  # nothing changed
+    world.box(name, "port", "add", "5000", ok=False)
+    world.box(name, "stop")
+    assert "last working settings" in world.box(name, "open").text
+    path.write_text(good)
+    world.box("list")
+    assert world.agent(name, f"cat {docs}/file").returncode != 0
+
+
+def test_used_port(world, name):
+    world.box(name, "stop")
+    port = int(re.search(r"port = (\d+)", world.settings(name).read_text())[1])
+    with socket.create_server(("127.0.0.1", port)):
+        assert f"Port {port}" in world.box(name, "open", ok=False).text
+    world.box(name, "open")
+
+
+def test_unfinished_work_is_listed(world, name):
+    project, copies = world.work / "alpha", world.data(name) / "t3/worktrees/alpha"
+    done = world.agent(name, f"""
+        export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x.invalid
+        cd {project}; git add file; git commit -qm one; mkdir -p {copies}
+        for b in merged unmerged unsaved; do git worktree add -q -b $b {copies}/$b; done
+        cd {copies}/unmerged; echo 1 > new; git add new; git commit -qm new; echo 2 > {copies}/unsaved/loose""")
+    assert done.returncode == 0, done.stderr
+    # Git settings in the project must not start programs on the computer
+    bait = world.root / "ran-on-the-computer"
+    run("git", "-C", project, "config", "core.fsmonitor", f"touch {bait}; false")
+    result = world.box(name, "delete", ok=False)
+    assert "unmerged: not merged" in result.text and "unsaved: changes" in result.text
+    assert ", merged:" not in result.text and not bait.exists()
+
+
+def test_foreign_container_is_left_alone(world, name):
+    foreign = f"t{world.id}-foreign"
+    image = run("podman", "container", "inspect", "-f", "{{.Image}}", f"box-{name}").stdout.strip()
+    run("podman", "create", "--name", f"box-{foreign}", "--label", "box.test=1", image)
+    try:
+        assert "didn't create it" in world.box("new", foreign, world.work / "alpha", ok=False).text
+    finally:
+        run("podman", "rm", f"box-{foreign}")

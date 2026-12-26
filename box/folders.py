@@ -1,0 +1,57 @@
+"""Which folders of the computer a box may see."""
+
+from pathlib import Path
+
+from box.common import CONFIG, DATA, HOME, BoxError, short
+
+# Logins, keys and box's own data. Folders inside or around them are refused too.
+PRIVATE = [CONFIG, DATA] + [
+    HOME / part
+    for part in (
+        ".ssh", ".gnupg", ".password-store", ".aws", ".kube", ".docker", ".android",
+        ".mozilla", ".thunderbird", ".pki", ".config/chromium", ".config/google-chrome",
+        ".config/BraveSoftware", ".config/gh", ".config/containers",
+        ".local/share/keyrings", ".local/share/containers",
+    )
+]
+# Programs of the computer, or places where a folder would hide the box's own system.
+SYSTEM = [Path(part) for part in (
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/opt/t3", "/proc", "/root",
+    "/run", "/sbin", "/sys", "/tmp", "/usr", "/var",
+)]
+# Files in here can start programs on the computer.
+STARTS_PROGRAMS = [HOME / part for part in (".config", ".local/bin", "bin", ".local/share/applications", ".vscode")]
+
+
+def overlaps(one: Path, other: Path) -> bool:
+    return one.is_relative_to(other) or other.is_relative_to(one)
+
+
+def check_folder(path: Path) -> Path:
+    """Follow links, then refuse anything that would show private files. Returns the real path."""
+    try:
+        real = path.expanduser().resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise BoxError(f"The folder {short(path)} doesn't exist. Check the spelling or create it first.") from None
+    shown = short(real) if real == path else f"{short(path)}, which leads to {short(real)},"
+    if not real.is_dir():
+        raise BoxError(f"{shown} isn't a folder. Add the folder that contains it.")
+    if HOME.is_relative_to(real):
+        raise BoxError(
+            f"{'Your home folder' if real == HOME else shown} would show the box all your files. "
+            "Add only the project folder."
+        )
+    for private in PRIVATE:
+        if overlaps(real, private.resolve()):
+            raise BoxError(
+                f"{shown} can't be added, because {short(private)} holds logins or private data. "
+                "Add a more specific folder."
+            )
+    for system in SYSTEM:
+        if overlaps(real, system):
+            raise BoxError(f"{shown} can't be added, because {system} belongs to the system.")
+    return real
+
+
+def starts_programs(path: Path) -> bool:
+    return any(overlaps(path, risky) for risky in STARTS_PROGRAMS)

@@ -1,0 +1,7 @@
+#!/bin/sh
+# The first program in a box. It waits until `box` has connected the folders and set the
+# network rules. After a plain `podman start` the marker is missing, so T3 never runs.
+until [ -f /run/box/start ]; do sleep 0.2; done
+. /run/box/env
+# T3 prints a sign-in link when it starts. Throw it away, `box` asks for a fresh one.
+exec t3 serve --host 0.0.0.0 --port 3773 >/dev/null 2>/tmp/t3-errors.log

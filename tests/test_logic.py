@@ -1,0 +1,225 @@
+"""Fast tests of the logic. They start nothing."""
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from box import cli, common, folders, network, settings
+from box.common import BoxError
+from box.sites import covers, parse_site
+
+
+@pytest.fixture(autouse=True)
+def own_home(tmp_path, monkeypatch):
+    home = tmp_path / "anna"
+    for path in ("code/touchpad", ".ssh", ".config/niri", ".config/box", ".local/share/box"):
+        (home / path).mkdir(parents=True)
+    for module in (common, folders, settings):
+        monkeypatch.setattr(module, "HOME", home, raising=False)
+        monkeypatch.setattr(module, "CONFIG", home / ".config/box", raising=False)
+        monkeypatch.setattr(module, "DATA", home / ".local/share/box", raising=False)
+    monkeypatch.setattr(folders, "PRIVATE", [home / ".ssh", home / ".config/box", home / ".local/share/box"])
+    monkeypatch.setattr(folders, "STARTS_PROGRAMS", [home / ".config"])
+    monkeypatch.setattr(folders, "SYSTEM", [Path("/etc"), Path("/usr"), Path("/proc")])
+    return home
+
+
+@pytest.mark.parametrize("typed, stored", [
+    ("github.com", "github.com"),
+    ("GitHub.com", "github.com"),
+    ("https://github.com/owner/repo?x=1", "github.com"),
+    ("https://user:secret@github.com:8443/x", "github.com"),
+    ("github.com/owner", "github.com"),
+    ("github.com:443", "github.com"),
+    ("*.github.com", "github.com"),
+    (".github.com", "github.com"),
+    ("bücher.de", "xn--bcher-kva.de"),
+    ("203.0.113.7", "203.0.113.7"),
+    ("203.0.113.7/32", "203.0.113.7"),
+    ("203.0.113.9/24", "203.0.113.0/24"),
+    ("http://203.0.113.7:80/", "203.0.113.7"),
+])
+def test_sites(typed, stored):
+    entry, note = parse_site(typed)
+    assert entry == stored
+    assert bool(note) == (typed != stored)
+
+
+@pytest.mark.parametrize("typed", [
+    "", "*", "*.com", "com", ".", "co.uk", "*.co.uk", "0.0.0.0/0", "10.0.0.0/7", "300.1.1.1", "1.2.3",
+    "2001:db8::1", "[::1]", "git hub.com", "github..com", "-x.com", "a/b", "github.com\nserver=/x/1.1.1.1",
+    "x;}.com", "http://[broken", "https://",
+])
+def test_refused_sites(typed):
+    with pytest.raises(BoxError):
+        parse_site(typed)
+
+
+def test_covers():
+    assert covers("github.com", "api.github.com") and covers("github.com", "github.com")
+    assert not covers("github.com", "notgithub.com") and not covers("api.github.com", "github.com")
+    assert covers("203.0.113.0/24", "203.0.113.7") and not covers("203.0.113.7", "203.0.113.0/24")
+    assert not covers("203.0.113.0/24", "github.com")
+
+
+@pytest.mark.parametrize("name", ["", "A", "1a", "a b", "a/b", "../x", "a.b", "-a", "a-", "new", "help", "a\n", "x" * 41, "ä"])
+def test_refused_names(name):
+    with pytest.raises(BoxError):
+        common.check_name(name)
+
+
+def rules(mode, white=(), black=(), computer=("8.8.4.4",)):
+    return network.firewall({"mode": mode, "whitelist": list(white), "blacklist": list(black)}, list(computer))
+
+
+def test_firewall_is_valid():
+    for mode in settings.MODES:
+        text = rules(mode, ["github.com", "203.0.113.7"], ["example.com", "1.1.1.0/24"])
+        result = subprocess.run(
+            ["unshare", "-rn", "/usr/sbin/nft", "-f", "-"], input=text, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+
+
+def test_firewall_order():
+    text = rules("internet", black=["1.2.3.4"])
+    assert text.index("@blocked") < text.index("established")  # blocking cuts open connections too
+    assert text.index("@private reject") < text.rindex("accept\n  }\n  chain in")
+    assert "8.8.4.4" in text
+    text = rules("selected", ["10.1.2.3", "github.com"], ["10.0.0.0/8"])
+    assert "10.1.2.3" not in text  # the blacklist wins
+
+
+def test_resolver():
+    chosen = {"mode": "selected", "whitelist": ["github.com", "bad.org", "1.2.3.4"], "blacklist": ["bad.org", "x.github.com"]}
+    text = network.resolver(chosen)
+    assert "server=/github.com/169.254.1.1" in text and "nftset=/github.com/4#inet#box#names" in text
+    assert "address=/x.github.com/" in text and "server=/bad.org" not in text and "1.2.3.4" not in text
+    assert "\nserver=169" not in text
+    assert "server=169.254.1.1" in network.resolver({**chosen, "mode": "internet"})
+
+
+FILE = """# my notes
+version = 1
+
+[t3]
+port = 4101  # do not move
+
+[network]
+mode = "internet"
+"""
+
+
+@pytest.fixture
+def file(own_home, monkeypatch):
+    monkeypatch.setattr(settings, "settings_file", lambda name: own_home / f".config/box/boxes/{name}.toml")
+    monkeypatch.setattr(settings, "box_data", lambda name: own_home / f".local/share/box/boxes/{name}")
+
+    def write(text):
+        path = own_home / ".config/box/boxes/touchpad.toml"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+        return path
+    return write
+
+
+def test_missing_options_and_comments(file, own_home):
+    path = file(FILE)
+    values = settings.load("touchpad")
+    assert values["idle"] == "1h" and values["t3"]["name"] == "touchpad" and values["folders"] == []
+    settings.change("touchpad", lambda d: settings.add_entry(d, "folders", {"path": "~/code/touchpad", "access": "read"}))
+    settings.change("touchpad", lambda d: settings.add_entry(d, "ports", {"box": 5173, "computer": 5173}))
+    values = settings.change("touchpad", lambda d: settings.set_option(d, "network.mode", "selected"))
+    assert values.folders == [{"path": str(own_home / "code/touchpad"), "readonly": True}]
+    text = path.read_text()
+    assert "# my notes" in text and "# do not move" in text and "[[folders]]" in text
+    values = settings.change("touchpad", lambda d: settings.remove_entry(d, "folders", lambda e: True))
+    assert values["folders"] == [] and values["ports"] and values["network"]["mode"] == "selected"
+    settings.change("touchpad", lambda d: settings.add_entry(d, "folders", {"path": "~/code/touchpad", "access": "read"}))
+
+
+def test_list_written_by_hand(file):
+    file('folders = [{ path = "~/a" }]\n' + FILE)
+    values = settings.change("touchpad", lambda d: settings.add_entry(d, "folders", {"path": "~/b", "access": "write"}))
+    assert [entry["path"] for entry in values["folders"]] == ["~/a", "~/b"]
+
+
+def test_unknown_option_is_kept(file):
+    path = file("colour = 'red'\n" + FILE)
+    values = settings.change("touchpad", lambda d: settings.set_option(d, "idle", "2h"))
+    assert "colour" in values.warnings[0] and "colour" in path.read_text()
+
+
+@pytest.mark.parametrize("wrong, told", [
+    ("idle = '5m'", "idle"), ("idle = 3", "idle"), ("version = 9", "newer"), ("version = true", "version"),
+    ("idle = ", "line 1"), ("folders = [{ path = 'code' }]", "folders.path"), ("folders = 'x'", "folders"),
+    ("folders = [{ path = '~/../bob' }]", "folders.path"), ("folders = [{ path = '~/a', access = 'all' }]", "folders.access"),
+    ("ports = [{ box = 0, computer = 5000 }]", "ports.box"), ("ports = [{ box = 80, computer = 80 }]", "1024"),
+    ("ports = [{ box = 1, computer = 4101 }]", "4101"), ("network = 3\nidle='1h'", "network"),
+    ("git = { name = \"a\\nb\" }", "git.name"), ("network = { whitelist = ['*'] }", "network.whitelist"),
+])
+def test_bad_files(file, wrong, told):
+    text = FILE.replace("version = 1\n", "") if "version" in wrong else FILE
+    if "network" in wrong:
+        text = text[:text.index("[network]")]
+    path = file(wrong + "\n" + text)
+    with pytest.raises(BoxError, match=told):
+        settings.load("touchpad")
+    before = path.read_text()
+    with pytest.raises(BoxError):
+        settings.change("touchpad", lambda d: settings.set_option(d, "idle", "1h"))
+    assert path.read_text() == before
+
+
+def test_last_working_settings(file):
+    file(FILE)
+    settings.remember("touchpad")
+    file("broken = ")
+    values = settings.load_working("touchpad")
+    assert values["t3"]["port"] == 4101 and "last working" in values.warnings[0]
+
+
+def test_new_file_is_valid():
+    values = settings.defaults()
+    values["t3"]["port"] = 4101
+    values["folders"] = [{"path": "~/x", "access": "write"}]
+    again, warnings = settings.check(settings.parse(settings.new_document(values), "x"), "x")
+    assert again == values and not warnings
+
+
+def test_folders(own_home):
+    assert folders.check_folder(own_home / "code/touchpad") == own_home / "code/touchpad"
+    (own_home / "link").symlink_to(own_home / "code/touchpad")
+    assert folders.check_folder(own_home / "link") == own_home / "code/touchpad"
+    assert folders.starts_programs(own_home / ".config/niri") and not folders.starts_programs(own_home / "code")
+
+
+@pytest.mark.parametrize("path", [
+    "/", "/etc", "/etc/ssl", "/proc", "..", ".", ".ssh", ".config", ".config/box", ".local", ".local/share/box",
+    "sneaky", "code/../.ssh", "missing", "file",
+])
+def test_refused_folders(own_home, path):
+    (own_home / "sneaky").symlink_to(own_home / ".ssh")
+    (own_home / "file").write_text("x")
+    with pytest.raises(BoxError):
+        folders.check_folder(own_home / path)
+
+
+def test_mistakes_in_commands(monkeypatch):
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    for words, told in [
+        (["touchpda"], "touchpad"), (["touchpad", "opne"], "open"), (["open", "touchpad"], "box touchpad open"),
+        (["touchpad", "stop", "now"], "now"), (["touchpad", "port", "add", "x"], "isn't a port"),
+    ]:
+        monkeypatch.setattr(cli.boxes, "sync_all", lambda: [])
+        with pytest.raises(BoxError, match=told):
+            cli.dispatch(words)
+
+
+def test_policy_turns_telemetry_off():
+    image = Path(common.__file__).parent / "image"
+    assert json.loads((image / "policy.json").read_text())["limits"]["telemetry"] is False
+    text = (image / "Containerfile").read_text()
+    for switch in ("DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=off", "T3CODE_TELEMETRY_ENABLED=false"):
+        assert switch in text
