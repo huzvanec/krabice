@@ -31,7 +31,6 @@ def name(world):
         sites = ["example.com"]
         env = { AGENT_HOME = "{shared}/x", QUIET = "it's \\"quiet\\"" }
         home = { ".agent/skills" = "skills", ".agent/ABOUT.md" = "about", ".agent/config" = "config" }
-        t3 = { "defaultThreadEnvMode" = "worktree" }
         login = { command = ["fakeagent", "login"], variable = "FAKE_TOKEN", pattern = "fake-login-x{70}" }
         ''', config="from the template", install_sh='''
         set -e
@@ -136,11 +135,11 @@ def test_agent_template_and_login(world, name):
         . /run/box/env; echo "$FAKE_TOKEN"; echo "$QUIET"; fakeagent >/dev/null && echo runs
         echo x > $(dirname $AGENT_HOME)/bin/fakeagent; cat ~/.agent/skills/greet/SKILL.md; echo; cat ~/.agent/config; echo
         echo x > ~/.agent/skills/greet/SKILL.md; grep -c box ~/.agent/ABOUT.md
-        grep -o '"defaultThreadEnvMode": "worktree"' $T3CODE_HOME/userdata/settings.json""")
+        echo $AGENT_HOME; touch /opt/box/x""")
     lines = result.stdout.splitlines()
     assert lines[:3] == [TOKEN, "it's \"quiet\"", "runs"], len(lines)
-    assert lines[3:5] == ["a skill", "from the template"] and lines[-1].endswith('"worktree"'), lines[3:]
-    assert "Read-only" in result.stderr
+    assert lines[3:5] == ["a skill", "from the template"] and lines[-1] == "/opt/box/agent/x", lines[3:]
+    assert result.stderr.count("Read-only") == 3
     # a login terminal has the same programs
     assert world.agent(name, "bash -lc 'command -v fakeagent'").returncode == 0
 
@@ -150,8 +149,8 @@ def test_login_only_for_boxes_with_the_template(world, name):
     text = world.settings(other).read_text()
     world.settings(other).write_text(re.sub(r"templates = .*", "templates = []", text))
     world.box(other, "open")
-    result = world.agent(other, f"cat /run/box/env; ls {world.root}/data/box/logins {world.root}/data/box/shared")
-    assert "fake" not in result.stdout and result.stdout.split()[-1] == "cache"
+    result = world.agent(other, f"cat /run/box/env; ls {world.root}/data/box/logins; ls {world.root}/data/box/shared /opt/box")
+    assert "fake" not in result.stdout and "cache" in result.stdout.split() and result.stdout.split()[-1] == "skills"
     world.box(other, "delete", "--yes")
 
 

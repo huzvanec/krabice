@@ -18,7 +18,7 @@ from struct import pack
 from box import folders, network, podman, templates
 from box.common import CONFIG, DATA, HOME, BoxError, expand, lock, short, show, write_file
 from box.podman import REDUCED_RIGHTS, container, execute, run
-from box.templates import SHARED, Template
+from box.templates import IN_BOX, SHARED, Template
 
 DEBIAN = ["deb.debian.org", "security.debian.org"]
 CACHE = SHARED / "cache"
@@ -58,16 +58,16 @@ def owner_folder(template: Template, values) -> Path:
 
 
 def connections(values) -> list[dict]:
-    """Folders of box itself that this box may see: caches, skills, agent programs and logins."""
-    found = [(make(CACHE), False), (make(SKILLS), True)]
+    """Folders of box itself that this box may see: caches, skills and shared tools."""
+    # pnpm and uv link projects to the cache by its full path, so it has the computer's path in the box too.
+    found = [(make(CACHE), CACHE, False), (make(SKILLS), IN_BOX / "skills", True)]
     for template in chosen(values):
         if template.shared:
-            found.append((template.shared_folder, template.shared == "read"))
-        if template.login.get("folder") and template.secret.exists():
-            found.append((template.login_folder, False))
+            found.append((template.shared_folder, template.in_box, template.shared == "read"))
         if template.folder:
-            found.append((owner_folder(template, values), True))
-    return [{"path": str(path), "readonly": readonly} for path, readonly in found]
+            place = owner_folder(template, values)
+            found.append((place, place, True))
+    return [{"path": str(path), "target": str(target), "readonly": readonly} for path, target, readonly in found]
 
 
 def variables(name: str, values) -> tuple[dict, list[str]]:
@@ -88,7 +88,7 @@ def variables(name: str, values) -> tuple[dict, list[str]]:
         programs += [template.fill(path, places) for path in template.path]
         if template.login and not template.secret.exists():
             warnings.append(f"{template.name} isn't signed in. Sign in with: box setup")
-        elif template.login.get("variable"):
+        elif template.login:
             found[template.login["variable"]] = template.secret.read_text().strip()
     found["PATH"] = ":".join([*programs, "/usr/local/bin:/usr/bin:/bin"])
     return {key: str(value) for key, value in found.items()}, warnings
@@ -99,18 +99,12 @@ def home_files(values) -> dict:
     for template in chosen(values):
         for path, what in template.home.items():
             if what == "skills":
-                found[path] = {"link": str(SKILLS)}
+                found[path] = {"link": str(IN_BOX / "skills")}
             elif what == "about":
                 found[path] = {"link": "/etc/box/about.md"}
             else:
                 found[path] = {"text": (template.source / what).read_text()}
     return found
-
-
-def t3_settings(values) -> dict:
-    return {key: template.fill(value, {}) if isinstance(value, str) else value
-            for template in chosen(values) for key, value in template.t3.items()
-            if not ("{login}" in str(value) and not template.secret.exists())}
 
 
 # ---------------------------------------------------------------- installing
@@ -165,7 +159,7 @@ def _fill(template: Template, agreed: bool) -> None:
     if staging.exists():
         shutil.rmtree(staging)
     make(staging)
-    with workshop([(staging, target, False)], {"SHARED": str(target)}) as name:
+    with workshop([(staging, template.in_box, False)], {"SHARED": str(template.in_box)}) as name:
         code, output = podman.watch(
             f"Installing {template.name} for all boxes", ["podman", "exec", "--interactive", container(name), "sh"],
             stdin=template.script_text, note=f"with {short(template.source / template.script)}")
@@ -211,35 +205,19 @@ def install(name: str, what: dict, values) -> None:
 # ---------------------------------------------------------------- signing in
 
 def sign_in(template: Template) -> None:
-    """Run the agent's own sign-in, and keep only the login itself."""
+    """Run the agent's own sign-in, and keep only the token it prints."""
     fill(template)
-    login = template.login
-    staging = template.login_folder.with_name(f".{template.key}.new")
-    if staging.exists():
-        shutil.rmtree(staging)
-    make(staging)
     programs = ":".join(template.fill(path, {}) for path in template.path)
     environment = {key: template.fill(value, {}) for key, value in template.env.items()}
     environment["PATH"] = f"{programs}:/usr/local/bin:/usr/bin:/bin"
-    if login.get("folder"):
-        environment[login["folder"]] = str(template.login_folder)
-    try:
-        mounts = [(template.shared_folder, template.shared_folder, True), (staging, template.login_folder, False)]
-        with workshop(mounts, environment) as name:
-            command = ["podman", "exec", "--interactive", "--tty", container(name), *login["command"]]
-            podman.show_command(command)
-            if login.get("variable"):
-                secret = _read_secret(command, login["pattern"])
-            else:
-                subprocess.run(command)
-                file = staging / login["file"]
-                secret = file.read_text() if file.is_file() and not file.is_symlink() else ""
-        if not secret:
-            raise BoxError(f"{template.name} wasn't signed in. Try again with: box setup")
-        make(template.login_folder)
-        write_file(template.secret, secret)
-    finally:
-        shutil.rmtree(staging)
+    with workshop([(template.shared_folder, template.in_box, True)], environment) as name:
+        command = ["podman", "exec", "--interactive", "--tty", container(name), *template.login["command"]]
+        podman.show_command(command)
+        secret = _read_secret(command, template.login["pattern"])
+    if not secret:
+        raise BoxError(f"{template.name} wasn't signed in. Try again with: box setup")
+    make(template.secret.parent)
+    write_file(template.secret, secret)
 
 
 def _read_secret(command: list[str], pattern: str) -> str:

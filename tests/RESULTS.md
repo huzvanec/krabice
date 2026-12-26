@@ -196,16 +196,22 @@ T3 honours `DO_NOT_TRACK`, and a managed policy ranks above it. The box has both
 
 ## Round 3: tools and agents (26 December 2026, before the sign-in)
 
-Same machine. The base now also has `python3-venv`. Claude Code 2.1.358 and Codex come from npm.
+Same machine. The base now also has `python3-venv`. Claude Code 2.1.358 comes from npm.
 
 ### Asked for by the owner
 
 - A slow command shows a spinner, the time and its last five lines, and folds into one line at the end. Checked in a real terminal.
 - Creating a box should work with arrow keys and lists instead of typed text. This is planned for round 4 with the screen.
 
+### Decided by the owner
+
+- **No Codex for now.** The template and its login are removed. Only Claude Code is ready-made.
+- **One Claude login for all boxes:** `box` keeps the one-year token from `claude setup-token`.
+- **Paths:** projects, T3's working copies and the download caches keep the computer's path. Everything else is short, under `/opt/box`.
+
 ### Changed from the assignment
 
-- **Shared folders of templates** have the same path in the box as on the computer, not a path such as `/opt/android`. A template writes `{shared}` instead. This way they can be connected to a running box like project folders, and nothing in `box` depends on fixed paths.
+- **Shared folders of templates** are at `/opt/box/<template>` in the box, and a template writes `{shared}` for that path. They can be connected to a running box like project folders. The box can't write to `/opt/box` itself.
 - **A template's script** fills the shared folder once, in a separate container without projects and logins. Only a template without a shared folder runs its script inside the box.
 - **Playwright** needs no script. Each project's own Playwright downloads its browser into one shared folder.
 - **Android** asks the owner to accept Google's licence, because Gradle needs the accepted licence to install the SDK.
@@ -215,7 +221,7 @@ Same machine. The base now also has `python3-venv`. Claude Code 2.1.358 and Code
 | File | What it proves |
 | --- | --- |
 | `test_tools.py` | Packages with size and question, a new container keeps them, an impossible package doesn't stop the box, Debian's servers are open only while installing, scripts see neither projects nor logins, a login reaches only boxes with its template and never `podman inspect` or a settings file, removed tools are gone |
-| `test_agents.py` | The real Claude Code and Codex start in a box, and the agent can't change them. Java installs. Two boxes prepare one shared folder at once. A closed terminal leaves nothing behind |
+| `test_agents.py` | The real Claude Code starts in a box, and the agent can't change it. Java installs. Two boxes prepare one shared folder at once. A closed terminal leaves nothing behind |
 | `test_projects.py` | No hook runs on the computer, also in a nested project. Normal Git work, `git gc` and working copies still do. Backups restore, are skipped when nothing changed, and are invisible to the box. pnpm, uv, pip and Gradle folders are shared by two boxes |
 | `test_progress.py` | The progress display, and that output from a container can't control the terminal |
 
@@ -238,4 +244,4 @@ Templates tried by hand, four boxes at once: a PDF with `latex`, `latex-texlive`
 
 ### Not tested yet
 
-- Everything with a signed-in agent: both agents in two boxes at once, statuses of working and waiting agents, T3's commit and merge buttons, Codex's shared account folder, and what the agents themselves contact.
+- Everything with a signed-in agent: Claude Code in two boxes at once, statuses of working and waiting agents, T3's commit and merge buttons, and what Claude Code itself contacts.

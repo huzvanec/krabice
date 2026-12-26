@@ -13,6 +13,7 @@ from box.sites import parse_site
 BUILT_IN = Path(__file__).parent / "templates"
 OWN = CONFIG / "templates"
 SHARED = DATA / "shared"
+IN_BOX = Path("/opt/box")  # where a box sees shared tools
 LOGINS = DATA / "logins"
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
 
@@ -29,18 +30,17 @@ class Template:
     path: list[str] = field(default_factory=list)      # folders with programs
     sites: list[str] = field(default_factory=list)     # needed in the network mode "selected"
     home: dict = field(default_factory=dict)  # files in the box's home: "skills", "about" or a file of the template
-    t3: dict = field(default_factory=dict)    # T3 settings
     agree: str = ""         # what the owner has to accept
     folder: dict = field(default_factory=dict)  # a folder the owner already has: places and help
-    login: dict = field(default_factory=dict)   # command, and variable + pattern, or folder + file
+    login: dict = field(default_factory=dict)   # command, the variable for the token, and its pattern
 
     @property
     def shared_folder(self) -> Path:
         return SHARED / self.key
 
     @property
-    def login_folder(self) -> Path:
-        return LOGINS / self.key
+    def in_box(self) -> Path:
+        return IN_BOX / self.key
 
     @property
     def script_text(self) -> str:
@@ -49,22 +49,22 @@ class Template:
     @property
     def secret(self) -> Path:
         """The file that exists once the owner has signed in."""
-        return self.login_folder / (self.login.get("file") or "token")
+        return LOGINS / self.key / "token"
 
     def fill(self, text: str, chosen: dict) -> str:
-        """Replace {shared}, {login} and {folder} by the real paths."""
-        places = {"shared": self.shared_folder, "login": self.login_folder, "folder": chosen.get(self.key, "")}
-        return re.sub(r"\{(shared|login|folder)\}", lambda found: str(places[found[1]]), text)
+        """Replace {shared} and {folder} by the paths in the box."""
+        places = {"shared": self.in_box, "folder": chosen.get(self.key, "")}
+        return re.sub(r"\{(shared|folder)\}", lambda found: str(places[found[1]]), text)
 
 
-KINDS = {"packages": list, "path": list, "sites": list, "env": dict, "home": dict, "t3": dict, "folder": dict,
+KINDS = {"packages": list, "path": list, "sites": list, "env": dict, "home": dict, "folder": dict,
          "login": dict, "name": str, "script": str, "shared": str, "agree": str}
 
 
 def load(key: str) -> Template:
     """A template of the owner wins over a ready-made one with the same name."""
     source = next((base / key for base in (OWN, BUILT_IN) if (base / key / "template.toml").is_file()), None)
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", key) or not source:
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", key) or key == "skills" or not source:
         raise BoxError(f"There is no template called “{key}”. The templates are: {', '.join(keys())}")
     where = short(source / "template.toml")
 

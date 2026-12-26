@@ -9,7 +9,7 @@
 You need Debian 13 or newer with Podman, `uidmap`, `nftables` and `passt`.
 
 ```
-bin/box setup                      # checks this computer, signs in to Claude Code and Codex
+bin/box setup                      # checks this computer, signs in to Claude Code
 bin/box new touchpad ~/code/touchpad
 bin/box touchpad open              # opens T3 in your browser
 bin/box help                       # all commands
@@ -44,9 +44,9 @@ box touchpad install template latex
 box touchpad install apt gnuplot
 ```
 
-Ready-made templates: `claude`, `codex`, `java`, `android`, `latex` (small, from Debian), `latex-texlive` (your own TeX Live, read-only), `office` and `playwright`.
+Ready-made templates: `claude`, `java`, `android`, `latex` (small, from Debian), `latex-texlive` (your own TeX Live, read-only), `office` and `playwright`.
 
-Your own templates go into `~/.config/box/templates/<name>/template.toml`. Use the ones in `box/templates/` as examples. `{shared}` in a template is its folder for all boxes. Files in `~/.config/box/skills/` are readable in every box as skills for Claude Code and Codex.
+Your own templates go into `~/.config/box/templates/<name>/template.toml`. Use the ones in `box/templates/` as examples. `{shared}` in a template is its folder for all boxes, which a box sees as `/opt/box/<name>`. Files in `~/.config/box/skills/` are readable in every box as skills for Claude Code.
 
 **Downloads are shared** by all boxes, in `~/.local/share/box/shared/cache`:
 
@@ -59,12 +59,19 @@ Your own templates go into `~/.config/box/templates/<name>/template.toml`. Use t
 
 At each open, `box` saves the commits of your writable Git projects to `~/.local/share/box/backups/<box>/`, which no box can see. It keeps the last five, and skips it when nothing changed. **Files you haven't committed aren't included.** To restore, run `git clone <file>.bundle restored`.
 
+## Signing in
+
+`box setup` signs in to Claude Code once for all boxes. Run it again to switch to another account; each box takes it over at its next open. You can sign in to other agents in T3, under **Settings → Providers**, once per box.
+
+- The login is a token that Claude Code makes for this purpose and that is valid for one year. `box` stores it in `~/.local/share/box/logins/claude/token`. Only your user can read the file, but it isn't encrypted. Claude Code itself does the same on Linux.
+- Only boxes with the template `claude` get the token. The agent in such a box can read it, and could send it anywhere its network allows. The network mode `selected` limits that.
+- The token never appears in the commands `box` shows, in settings files, or in what `podman inspect` prints.
+
 ## Good to know
 
 - An agent can change or delete everything in its writable folders. Keep a copy of your work elsewhere, for example with `git push`.
 - `.git/hooks` is read-only in a box, so an agent can't leave a script there that runs on your computer. Two ways remain: `core.hooksPath` and similar settings in `.git/config`, and a `.git/commondir` file. Projects deeper than two levels inside an added folder aren't protected.
-- An agent can read the logins its box uses.
-- T3's telemetry is off and locked, and the templates for Claude Code and Codex switch off their usage reports. T3 still fetches a public file from `raw.githubusercontent.com`.
+- T3's telemetry is off and locked, and the template for Claude Code switches off its usage reports. T3 still fetches a public file from `raw.githubusercontent.com`.
 
 ## Tests
 

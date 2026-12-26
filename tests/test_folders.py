@@ -105,8 +105,7 @@ def test_marker_is_nowhere(world, name):
     """
     result = world.agent(name, script)
     assert MARKER not in result.stdout and "private" not in result.stdout
-    # it finds itself and the skills, but no other box and no settings
-    assert result.stdout.split() == [name, "skills"]
+    assert result.stdout.split() == [name]  # it finds itself, but no other box and no settings
     (alpha / "link").unlink()
 
 

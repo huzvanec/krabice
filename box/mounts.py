@@ -1,8 +1,8 @@
 """Connect folders to a box, also while it runs.
 
 This file runs on its own inside `podman unshare`, because Podman's mounts exist only there.
-The box's home folder (the hub) is mounted on itself and shared, so anything mounted below it
-appears in the running container.
+A box has two hubs: its home, and a folder for tools that it sees as /opt/box. A hub is mounted on
+itself and shared, so anything mounted below it appears in the running container.
 
 The agent controls the hub's contents. It can plant symbolic links and rename folders, so paths
 are opened step by step without following links, and mounts are found in the kernel's own list.
@@ -120,19 +120,22 @@ def explain(error: OSError, path: str) -> str:
     return f"{path} couldn't be connected: {error.strerror}."
 
 
-def apply(hub: str, home: str, folders: list[dict], own: list[str]) -> list[str]:
-    """Make the mounts below the hub match the wanted folders. Returns the problems."""
+def apply(hub: str, inside_box: str, folders: list[dict], own: list[str] = ()) -> list[str]:
+    """Make the mounts below the hub match the wanted folders. Returns the problems.
+
+    The box sees the hub as `inside_box`, and each folder at its `target`.
+    """
     if not any(mount["path"] == hub for mount in mounted(hub)):
         call(libc.mount(hub.encode(), hub.encode(), None, MS_BIND, None))
         call(libc.mount(None, hub.encode(), None, MS_SHARED, None))
         done.append(f"mount {hub} on itself, so folders can be added while the box runs")
     for path in own:  # folders the container itself needs to find in the home
-        os.close(open_inside(hub, os.path.relpath(path, home), create=True))
+        os.close(open_inside(hub, os.path.relpath(path, inside_box), create=True))
 
     problems, wanted = [], {}
     for folder in folders:
         try:
-            wanted[hub + "/" + os.path.relpath(folder["path"], home)] = (
+            wanted[hub + "/" + os.path.relpath(folder["target"], inside_box)] = (
                 identity(folder["path"]), folder["readonly"], folder["path"])
         except OSError as error:
             problems.append(explain(error, folder["path"]))
@@ -187,5 +190,8 @@ def clear(folder: str) -> list[str]:
 
 if __name__ == "__main__":
     request = json.load(sys.stdin)
-    action = {"apply": apply, "clear": clear}[request.pop("action")]
-    json.dump({"problems": action(**request), "done": done}, sys.stdout)
+    if "clear" in request:
+        problems = clear(request["clear"])
+    else:
+        problems = [problem for hub in request["hubs"] for problem in apply(**hub)]
+    json.dump({"problems": problems, "done": done}, sys.stdout)

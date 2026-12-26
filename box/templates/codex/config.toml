@@ -1,9 +1,0 @@
-# Updates come from "box update". No usage reports or feedback.
-check_for_update_on_startup = false
-cli_auth_credentials_store = "file"
-
-[analytics]
-enabled = false
-
-[feedback]
-enabled = false

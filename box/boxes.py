@@ -185,14 +185,20 @@ def create(name: str, folder: Path | None, mode: str, idle: str, git_name: str, 
 
 # ---------------------------------------------------------------- starting
 
+def tools_hub(name: str) -> Path:
+    """What the box sees as /opt/box. The box can't write to the hub itself."""
+    return box_data(name) / "tools"
+
+
 def connections(values: settings.Settings) -> list[dict]:
-    """Every folder this box may see: the owner's, and those of box itself."""
-    return [*values.folders, *tools.connections(values)]
+    """Every folder this box may see: the owner's at their real paths, and those of box itself."""
+    return [*({**folder, "target": folder["path"]} for folder in values.folders), *tools.connections(values)]
 
 
 def outside(values: settings.Settings) -> list[dict]:
     """Folders outside the home. They are part of the container and can't change while it runs."""
-    return [folder for folder in connections(values) if not Path(folder["path"]).is_relative_to(HOME)]
+    return [folder for folder in connections(values)
+            if not any(Path(folder["target"]).is_relative_to(place) for place in (HOME, templates.IN_BOX))]
 
 
 def own_folders(name: str) -> list[str]:
@@ -212,6 +218,7 @@ def container_options(name: str, values: settings.Settings) -> list[str]:
         "--env", f"HOME={HOME}", "--env", f"T3CODE_HOME={t3_data(name)}",
         "--mount", f"type=bind,source={home(name)},destination={HOME},bind-propagation=rslave",
         "--mount", f"type=bind,source={t3_data(name)},destination={t3_data(name)}",
+        "--mount", f"type=bind,source={tools_hub(name)},destination={templates.IN_BOX},bind-propagation=rslave,ro=true",
         "--workdir", str(HOME),
     ]
     for folder in outside(values):
@@ -277,23 +284,25 @@ def check_folders(values: settings.Settings) -> dict[str, str]:
 
 
 def mount(name: str, wanted: list[dict]) -> list[str]:
-    """Make these the only folders connected below the box's home."""
-    return podman.in_podman(HERE / "mounts.py", {
-        "action": "apply", "hub": str(home(name)), "home": str(HOME), "own": own_folders(name),
-        "folders": [folder for folder in wanted if Path(folder["path"]).is_relative_to(HOME)],
-    })
+    """Make these the only folders connected to the box."""
+    tools.make(tools_hub(name))
+    hubs = [(home(name), HOME, own_folders(name)), (tools_hub(name), templates.IN_BOX, [])]
+    return podman.in_podman(HERE / "mounts.py", {"hubs": [
+        {"hub": str(hub), "inside_box": str(place), "own": own,
+         "folders": [folder for folder in wanted if Path(folder["target"]).is_relative_to(place)]}
+        for hub, place, own in hubs]})
 
 
 def connect_folders(name: str, values: settings.Settings) -> list[str]:
     """Connect the folders in the home, disconnect all others. Folders with a problem are left out."""
     bad = check_folders(values)
-    wanted = []
+    wanted, chosen = [], {folder["path"] for folder in values.folders}
     for folder in connections(values):
         if folder["path"] not in bad:
             wanted.append(folder)
-            if folder in values.folders and not folder["readonly"]:
-                wanted += folders.git_folders(Path(folder["path"]))
-    unique = {folder["path"]: folder for folder in reversed(wanted)}  # what the owner chose comes first
+            if folder["path"] in chosen and not folder["readonly"]:
+                wanted += [{**place, "target": place["path"]} for place in folders.git_folders(Path(folder["path"]))]
+    unique = {folder["target"]: folder for folder in reversed(wanted)}  # what the owner chose comes first
     return [*bad.values(), *mount(name, list(unique.values()))]
 
 
@@ -389,9 +398,6 @@ def open_box(name: str, sign_in: bool = False) -> tuple[str, list[str]]:
                 backups, problems = tools.back_up(name, values, state(name).get("backups", {}))
                 note(name, backups=backups)
                 warnings += problems + tools.variables(name, values)[1]
-                if wanted := tools.t3_settings(values):
-                    execute(name, "box-t3-settings", stdin=json.dumps(wanted), note="with settings from templates",
-                            check="T3's settings couldn't be changed.")
                 warnings += prepare_t3(name, values)
                 execute(name, "box-start", stdin=environment(name, values), note="with the agent's Git name, logins and other variables", root=True, check="T3 couldn't be started.")
                 _wait_for_t3(name, values["t3"]["port"], process)
@@ -441,7 +447,7 @@ def _pairing(name: str) -> str:
 
 def needs_restart(name: str, values: settings.Settings) -> str:
     """Changes when something changed that a running box can't take over."""
-    return fingerprint([*container_options(name, values), environment(name, values), json.dumps(tools.t3_settings(values))])
+    return fingerprint([*container_options(name, values), environment(name, values)])
 
 
 def _applied(name: str, values: settings.Settings, process: int) -> None:
@@ -712,7 +718,7 @@ def delete(name: str) -> None:
         if podman.inspect(name):
             run("podman", "rm", container(name), check="The container couldn't be removed.")
         # The real project folders are mounted below this folder. Nothing is deleted while one is left.
-        left = podman.in_podman(HERE / "mounts.py", {"action": "clear", "folder": str(data)})
+        left = podman.in_podman(HERE / "mounts.py", {"clear": str(data)})
         points = [line.split()[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()]
         left += [point for point in points if (point + "/").startswith(f"{data}/")]
         if left:

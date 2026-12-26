@@ -17,7 +17,7 @@ PRIVATE = [CONFIG, DATA] + [
 ]
 # Programs of the computer, or places where a folder would hide the box's own system.
 SYSTEM = [Path(part) for part in (
-    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/opt/t3", "/proc", "/root",
+    "/bin", "/boot", "/dev", "/etc", "/lib", "/lib32", "/lib64", "/opt/box", "/opt/t3", "/proc", "/root",
     "/run", "/sbin", "/sys", "/tmp", "/usr", "/var",
 )]
 # Files in here can start programs on the computer.
