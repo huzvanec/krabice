@@ -114,6 +114,22 @@ An earlier run, with other tests running at the same time, had two builds in the
 | Then `pnpm add` on the computer | Works | Fails with `ERR_PNPM_UNEXPECTED_STORE`. `pnpm install` wants to ask before replacing `node_modules` |
 | `pnpm dev` on the computer while the box's dev server runs | Both serve the page | Both serve the page |
 
+### Sharing Gradle itself and the unpacked libraries
+
+The owner wants separate pnpm stores for box and computer, and as much of Gradle shared as possible. In each box's Gradle folder, three links now lead to common folders in the same mount: `wrapper/dists`, `caches/modules-2/files-2.1` and `caches/<Gradle version>/transforms`. Locks and metadata stay separate. Tested with the small Android app and Gradle 9.9.4.
+
+| Test | Result |
+| --- | --- |
+| Two boxes at once, unpacked libraries not shared, empty | Passed in 134 s, 429 MB per box |
+| Two boxes at once, unpacked libraries shared, empty | Passed in 105 s, 43 MB per box, 387 MB shared |
+| The same again, filled, full rebuild | Passed in 30 s |
+| Three boxes at once, everything empty, including Gradle's own download | Passed in 159 s, the three APKs had identical content |
+| One box killed mid-build, then another box builds | Passed, same APK content. The killed box built again too |
+| Gradle's background process stays alive in two boxes | Builds passed one after another and at once |
+
+- Three empty builds at once first hit limits of 120 and 150 s, with and without sharing. That was the test machine's 4 processors, not a hang: the builds passed with a longer limit.
+- The `transforms` link depends on the Gradle version, so `box` must create it for each version a project uses. How to do that is open. Only 9.9.4 was tested.
+
 ### Not tested yet
 
 - Everything that needs an agent login: statuses of working and waiting agents, T3's commit and merge buttons with the agent's identity, and Codex's shared account folder.
