@@ -10,6 +10,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
+from box import progress
 from box.common import DATA, BoxError, short, show, write_file
 
 IMAGE_FOLDER = Path(__file__).parent / "image"
@@ -40,6 +41,12 @@ def run(*command, stdin: str | None = None, note: str = "", check: str | None = 
         lines = [line for line in result.stderr.strip().splitlines() if line.strip()]
         raise BoxError(f"{check}\n  {lines[-1] if lines else 'No reason was given.'}")
     return result
+
+
+def watch(title: str, command: list, timeout: int = 1800) -> tuple[int, str]:
+    """Show a slow command and what it prints while it runs."""
+    show_command(command)
+    return progress.follow(title, command, {**os.environ, "PATH": PATH}, timeout)
 
 
 def container(name: str) -> str:
@@ -107,13 +114,13 @@ def base_image(build: bool = True) -> str | None:
     while run("podman", "image", "exists", tag).returncode == 0:
         number += 1
         tag = f"{today}-{number}"
-    print("Building the base for all boxes. This happens once and takes a few minutes…", flush=True)
-    result = run("podman", "build", "--layers=false", "--http-proxy=false", "--label", f"box.recipe={recipe()}",
-                 "--tag", tag, IMAGE_FOLDER, timeout=1800)
-    if result.returncode:
+    code, output = watch("Building the base for all boxes, once", [
+        "podman", "build", "--layers=false", "--http-proxy=false", "--label", f"box.recipe={recipe()}",
+        "--tag", tag, IMAGE_FOLDER])
+    if code:
         log = DATA / "build.log"
-        write_file(log, result.stdout + result.stderr)
-        last = (result.stderr.strip().splitlines() or ["No reason was given."])[-1]
+        write_file(log, output)
+        last = (output.splitlines() or ["No reason was given."])[-1]
         raise BoxError(f"The base couldn't be built:\n  {last}\n  Check your internet connection. Details: {short(log)}")
     return tag
 

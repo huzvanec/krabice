@@ -2,15 +2,16 @@
 FROM docker.io/library/debian:13-slim
 
 RUN set -e; \
-    apt-get update -qq; \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+    echo "Installing Debian packages"; \
+    apt-get update -q; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
       ca-certificates curl wget git ripgrep tree gawk patch jq less file zip unzip xz-utils \
-      procps python3 dnsmasq-base nftables libatomic1 >/dev/null; \
+      procps python3 dnsmasq-base nftables libatomic1 python3-venv; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/*.log /var/log/apt /usr/share/doc/* /usr/share/man/*
 
 # T3 Code 0.1.18, Node.js 26.15.1, npm 12.2.3, pnpm 12.31.0 and uv 0.14.0
 RUN set -e; mkdir /build; cd /build; \
-    get() { curl -fsSL --retry 3 -o "$2" "$3"; echo "$1  $2" | "sha$4sum" -c --quiet; }; \
+    get() { echo "Downloading ${3##*/}"; curl -fsSL --retry 3 -o "$2" "$3"; echo "$1  $2" | "sha$4sum" -c --quiet; }; \
     get f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2 t3.tgz \
       https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-linux-x64.tar.gz 256; \
     get 382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae node.txz \
@@ -19,10 +20,12 @@ RUN set -e; mkdir /build; cd /build; \
     get 90cdfee8c65ef9820815252693b0ca14d16bb15283fb5729d82b37dc33c46f69a0dc2539c0cca8a7f737a5a1e20a351d630611ce0809504f824daa7e36f4b9d0 pnpm.tgz https://registry.npmjs.org/pnpm/-/pnpm-12.31.0.tgz 512; \
     get 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 uv.tgz \
       https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz 256; \
+    echo "Unpacking T3 Code, Node.js and uv"; \
     mkdir /opt/t3; tar xzf t3.tgz -C /opt/t3 --strip-components=1; ln -s /opt/t3/t3 /usr/local/bin/t3; \
     tar xJf node.txz -C /usr/local --strip-components=1 --exclude='*/share' --exclude='*/include' \
       --exclude='*/*.md' --exclude='*/LICENSE'; \
     tar xzf uv.tgz -C /usr/local/bin --strip-components=1; \
+    echo "Installing npm and pnpm"; \
     npm install -g --silent ./npm.tgz; \
     npm install -g --silent --allow-scripts=pnpm ./pnpm.tgz; \
     cd /; rm -rf /build /root/.npm /tmp/*; \
