@@ -1,0 +1,67 @@
+# Test results
+
+## Round 1: experiments (26 December 2026)
+
+Run as `boxtest`, an ordinary user without `sudo`, in its own login session. All containers, images and folders were made for the tests and removed afterwards.
+
+| Part | Version |
+| --- | --- |
+| Debian | 13.8, kernel 6.12.122 |
+| Podman | 5.4.2 with crun 1.21, netavark 1.14.0, native overlay |
+| Podman's network program | pasta (passt 0.0~git20250503.587980c-2+deb13u1) |
+| nftables / dnsmasq | 1.1.3 / Debian 13's `dnsmasq-base` |
+| T3 Code | 0.1.18, standalone |
+| Browsers | Chromium 156, Firefox ESR 153.9 |
+| Tools | Node 26.15.1, npm 11.21.3, pnpm 12.31.0, uv 0.14.0, Gradle 9.9.4, Java 21 |
+
+### Passed
+
+| Test | Result |
+| --- | --- |
+| Folders added to a running box at the same path as on the computer | Appear at once, writable or read-only |
+| Making a read-only folder writable | Refused to the agent and to the reduced-rights administrator |
+| Removing a folder that is in use | `umount -l` works, see the note below |
+| Folders after stopping and starting the container | Still connected |
+| Deleting box data while project folders are still mounted | Projects untouched, when done as described below |
+| Firewall over Podman's real connection | `selected` and `internet` rules work and can be replaced while the box runs |
+| The computer at `169.254.1.2` | Reachable without rules (HTTP 200), blocked with them |
+| dnsmasq with an nftables set | Sites, subdomains, blacklist inside a whitelisted site, and changing addresses all work |
+| Agent asks another DNS server, or stops or reconfigures dnsmasq | Refused. With dnsmasq dead, names stop resolving |
+| T3 without Node or npm | Runs. 308 to 315 MB of memory when idle |
+| T3 policy file and telemetry variables | Policy is loaded. An idle T3 asked only for `raw.githubusercontent.com` in 50 seconds |
+| `http://<name>.localhost:<port>` | Works in Chromium and Firefox through Podman. Two boxes stay signed in side by side |
+| `http://localhost:<port>` as the fallback | Works for two boxes in Chromium. T3 uses a different cookie name per box |
+| **Stop box** through `defaultProjectScripts` with `kill 1` | Shown in T3's side panel. T3 ends and the container exits with code 0 |
+| Start marker | Plain `podman start` never starts T3, the agent can't create the marker, and it is gone after a restart |
+| Installing a package with reduced rights | Works. The agent's own `apt` is refused |
+| Opened ports | IPv4 and IPv6 servers work, on the computer's `127.0.0.1` only. Vite live reload works in both browsers |
+| Git identity from the environment | Commits and merges in the box carry the agent's name, commits on the computer the owner's |
+| Working copies at matching paths | `git worktree prune` on the computer keeps them |
+| npm, pnpm and uv caches used by three boxes at once | All installs succeeded and npm's cache verified clean |
+| Second copy of the base because of `keep-id` | Not seen: the 519 MB T3 layer was stored once while two boxes ran |
+
+### Failed
+
+1. **A read-only `.git/hooks` alone does not protect the computer.** The agent renamed `.git`, made a new one with its own hook, and the hook ran at the next commit on the computer. Mounting `.git` on itself as well stops the renaming, and commits, merges, working copies, remotes and `git gc` still work. Two ways remain: `core.hooksPath` in `.git/config`, and a `.git/commondir` file. Both ran a program on the computer. A read-only `.git/config` stops only the first, and breaks `git remote add` in the box.
+2. **Gradle's cache can't be shared by boxes that build at the same time.** Two of three builds hung, with an empty cache and with a filled one. The same three builds finished in about 30 seconds with separate Gradle folders. The probable cause is that Gradle processes negotiate locks over the local network, which boxes don't share. Builds one after another worked. Separate folders plus a shared read-only library cache (`GRADLE_RO_DEP_CACHE`) also worked, without internet.
+3. **Hard links from the caches into projects don't work,** even with one common cache mount, because the project is another mount. pnpm and uv copy the files instead. Downloads are saved, disk space is not.
+
+### Learned, and used from round 2 on
+
+- **Links planted by the agent.** The agent controls the box's home, where `box` creates mount points. With a planted link, a plain `mkdir` created a folder in a private folder on the computer. `box` must open each part of the path with `openat2` and `RESOLVE_NO_SYMLINKS`, and mount through `/proc/self/fd`. This was tested and refuses the link.
+- **Moved mounts.** The agent can rename a parent of a mounted folder. Find mounts through `/proc/self/mountinfo`, never by their expected path.
+- **Deleting safely.** Podman's mounts exist only in its own namespace. `unshare --user --map-auto --map-root-user --mount rm -rf <box data>` starts from the normal namespace, where no project is mounted, and can also remove files that belong to the box's administrator. Never delete inside `podman unshare`.
+- **Removed folders.** A program whose working directory is in a removed folder can still **write** there, not only read. New files written to the old path land in the box's own data.
+- **DNS.** Start the container with `--dns 127.0.0.1`. Only user 0 may reach `169.254.1.1` on port 53. `server=/*.example.com/` matches subdomains only, but `nftset` doesn't understand the star, so give it `example.com`. `filter-AAAA` avoids waiting for IPv6.
+- **Which list wins.** dnsmasq prefers the more specific name. `box` must leave out whitelist entries that the blacklist covers.
+- **Init.** Use `--init`, otherwise stopped dnsmasq processes pile up.
+- **Idle check.** Established connections to T3's port in `/proc/net/tcp` show whether a page is open (0 without, 8 with one). `t3 thread list` leaves out agents started by other agents and says nothing about scheduled tasks. Both are in T3's database (`orchestration_v2_projection_runs`, `scheduled_tasks`), which can be opened read-only.
+- **`t3 pair`** prints `http://127.0.0.1:3773` first. Use the line with `/pair#token=`.
+- **Node 26** needs the Debian package `libatomic1`.
+- **`nft`** is in `/usr/sbin`, which is often missing from an ordinary user's `PATH`.
+
+### Not tested yet
+
+- Everything that needs an agent login: statuses of working and waiting agents, T3's commit and merge buttons with the agent's identity, and Codex's shared account folder.
+- A restart of the machine.
+- A folder outside the home added to a running box. As expected, the folder isn't visible, so it needs a new container.
