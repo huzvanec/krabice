@@ -71,5 +71,5 @@ def test_update(world, name):
     assert world.agent(name, "cat /opt/krabice/agent/version").stdout == "second\n"
     assert list((world.root / f"data/krabice/backups/{name}").glob("t3-*.tar.gz"))
     # Another krabice of this user, outside the test, may still need the old base.
-    others = run("podman", "ps", "-a", "--filter", f"ancestor={old}", "--format", "{{.Names}}").stdout.split()
+    others = old in run("podman", "ps", "-a", "--format", "{{.Image}}").stdout.split()
     assert run("podman", "image", "exists", old).returncode == (0 if others else 1)

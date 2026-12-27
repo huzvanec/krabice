@@ -108,12 +108,21 @@ def base_image() -> str:
         return _find_base() or _build_base()
 
 
+def _bases(label: str) -> list[str]:
+    """The bases with this label, oldest first."""
+    result = run("podman", "images", "--filter", f"label={label}", "--format", "json", check="Podman can't list its images.")
+    return sorted((tag for image in json.loads(result.stdout or "[]") for tag in image.get("Names") or []
+                   if tag.startswith("localhost/krabice:")), key=_age)
+
+
 def _find_base() -> str:
-    result = run("podman", "images", "--filter", f"label=krabice.recipe={recipe()}", "--format", "json",
-                 check="Podman can't list its images.")
-    tags = [tag for image in json.loads(result.stdout or "[]") for tag in image.get("Names") or []
-            if tag.startswith("localhost/krabice:")]
-    return max(tags, key=_age, default="")
+    return (_bases(f"krabice.recipe={recipe()}") or [""])[-1]
+
+
+def _next_tag(today: str, present: list[str]) -> str:
+    """Later builds of a day get a number above all others, also when earlier ones are deleted."""
+    numbers = [(_age(tag) + [1])[1] for tag in present if tag.partition("-")[0] == today]
+    return f"{today}-{max(numbers) + 1}" if numbers else today
 
 
 def _age(tag: str) -> list[int]:
@@ -128,20 +137,13 @@ def new_base() -> str:
 
 def remove_old_bases() -> list[str]:
     """Delete the bases that no container uses any more, except the newest. Returns those still in use."""
-    result = run("podman", "images", "--filter", "label=krabice.recipe", "--format", "json", check="Podman can't list its images.")
-    tags = sorted((tag for image in json.loads(result.stdout or "[]") for tag in image.get("Names") or []
-                   if tag.startswith("localhost/krabice:")), key=_age)
-    return [tag for tag in tags[:-1] if run("podman", "rmi", tag).returncode]  # refused while in use
+    return [tag for tag in _bases("krabice.recipe")[:-1] if run("podman", "rmi", tag).returncode]  # refused while in use
 
 
 def _build_base(*options: str) -> str:
     if shutil.disk_usage(DATA if DATA.exists() else Path.home()).free < 4 * 10**9:
         raise KrabiceError("Building the base needs about 4 GB of free disk space. Free some space and try again.")
-    today = f"localhost/krabice:{date.today():%Y%m%d}"
-    tag, number = today, 1
-    while run("podman", "image", "exists", tag).returncode == 0:
-        number += 1
-        tag = f"{today}-{number}"
+    tag = _next_tag(f"localhost/krabice:{date.today():%Y%m%d}", _bases("krabice.recipe"))
     code, output = watch("Building the base for all krabice", [
         "podman", "build", "--layers=false", "--http-proxy=false", *options, "--label", f"krabice.recipe={recipe()}",
         "--tag", tag, IMAGE_FOLDER])

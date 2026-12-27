@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, folders, network, settings
+from krabice import cli, common, folders, network, podman, settings
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -223,3 +223,10 @@ def test_policy_turns_telemetry_off():
     text = (image / "Containerfile").read_text()
     for switch in ("DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=off", "T3CODE_TELEMETRY_ENABLED=false"):
         assert switch in text
+
+
+def test_a_new_base_is_always_the_newest():
+    today = "localhost/krabice:20261227"
+    assert podman._next_tag(today, ["localhost/krabice:20261226-7"]) == today
+    assert podman._next_tag(today, [today]) == f"{today}-2"
+    assert podman._next_tag(today, [f"{today}-3"]) == f"{today}-4"  # the first ones are deleted already
