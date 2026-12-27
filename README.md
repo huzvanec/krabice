@@ -4,17 +4,28 @@ A krabice is a closed container on your computer in which AI agents work on one 
 
 The program `krabice` makes and runs them. In each one runs [T3 Code](https://github.com/pingdotgg/t3code), a page in your browser where you talk to the agents. Podman does the separating.
 
-**Not finished yet.** Everything below works. A security round and packages for Debian come next.
+## Install
+
+You need Debian 13 on a 64-bit Intel or AMD processor, and about 4 GB of disk space.
+
+```
+sudo apt install ./krabice_0.1.0_amd64.deb
+```
+
+This also installs Podman and the few other programs that `krabice` needs. If Tab doesn't complete commands yet, open a new terminal. Never run `krabice` itself with `sudo`.
+
+- **A new version** installs the same way. A running krabice keeps running, and gets a new container at its next start if the new version needs one.
+- **To remove it**, run `sudo apt remove krabice`. Only the program goes. Your krabice and their data stay, and work again after a new installation. If you want to delete everything, do this first: `krabice <name> delete` for each krabice, and `podman rmi` for the base, which `podman images localhost/krabice` shows. Then delete the folders listed below.
+
+To build the package from the source, run `sudo apt install debhelper dh-python` and `./build-deb`. Without installing, `bin/krabice` runs from the source folder.
 
 ## Start
 
-You need Debian 13 or newer with Podman, `uidmap`, `nftables` and `passt`.
-
 ```
-bin/krabice             # the screen. The first time, it welcomes you and helps with the first krabice
-bin/krabice new         # asks about a new krabice. Enter accepts each suggestion
-bin/krabice setup       # checks this computer and shows your sign-ins, whenever you want
-bin/krabice help        # all commands. "krabice help net" or "krabice net --help" explains one
+krabice             # the screen. The first time, it welcomes you and helps with the first krabice
+krabice new         # asks about a new krabice. Enter accepts each suggestion
+krabice setup       # checks this computer and shows your sign-ins, whenever you want
+krabice help        # all commands. "krabice help net" or "krabice net --help" explains one
 ```
 
 Everything on the screen is also a command, such as `krabice website open` for a krabice called `website`. `krabice website` opens its page. The keys are at the bottom of the screen: Q closes a page, Esc goes one step back, and L shows everything that `krabice` ran.
@@ -198,3 +209,13 @@ python3 -m pytest tests                    # starts real krabice, takes about 15
 ```
 
 Run them as an ordinary user. They make their own folder in your home and remove it again.
+
+To test an installed package instead of the source, set `KRABICE_TEST_SOURCE=/usr/share/krabice` and copy `tests` and `pyproject.toml` to a folder of their own.
+
+## License
+
+Copyright (C) 2026 Jeme Studios
+
+krabice is free software. You can redistribute it and change it under the terms of the GNU General Public License, version 3 or any later version (`GPL-3.0-or-later`). It comes without any warranty. The full text is in `LICENSE`.
+
+T3 Code, the agents and the other tools that krabice downloads have their own licenses.

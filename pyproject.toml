@@ -1,6 +1,10 @@
 [project]
 name = "krabice"
 version = "0.1.0"
+description = "A closed container for each project, in which AI agents work"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+authors = [{ name = "Jeme Studios", email = "studios@jeme.cz" }]
 requires-python = ">=3.12"
 dependencies = ["textual>=2.1.2", "tomlkit>=0.13.2"]
 
