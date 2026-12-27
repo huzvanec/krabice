@@ -303,3 +303,32 @@ Also checked in a real terminal: `box new` with only Enter, `box`, a yes/no ques
 - A real scheduled task and a real agent that starts another agent.
 - Copying the merge command. It depends on the terminal.
 - A restart of the machine.
+
+## The new name and the owner's feedback (27 December 2026)
+
+`box` is called `krabice` now. The rounds above keep the old name. Run as the test user, on the same machine.
+
+| Test file | What is new in it |
+| --- | --- |
+| `test_network.py` | All eight combinations of the three ticks, each with an allowed and a blocked device and site. First it shows that every target can be reached from outside, and from a container without rules. IPv6 and other DNS servers are closed in all eight |
+| `test_ports.py` | The helper is a named service. It survives a second command, and ends with the port, the krabice, a hard kill and `systemctl --user stop`. Choosing the number. A port for another device, which T3's page never answers. A server on the computer's `127.0.0.1` only after its port was allowed |
+| `test_clean.py` | Ignored files are shown before a copy is deleted, without the ones that are the same in the project. `--yes` keeps such copies |
+| `test_java.py` | Java 21, Java 25, both, and both with Android |
+| `test_agents.py` | T3 and Claude Code start without Node.js and uv |
+| `test_projects.py` | Two krabice with Web development store Node.js once |
+| `test_screen.py`, `test_questions.py` | Each of the seven tabs shows a change at once. Q, the Agents page, the welcome, folders like a tree, the sign-in during the questions, and marks for the owner's own tools and agents |
+| `test_logic.py` | Help and Tab completion for every command. Agents and tools in their two folders |
+
+After every command, the tests also check that each printed command has a reason above it and that no sign-in link is printed.
+
+`test_network.py` and `test_ports.py` need stand-ins for devices at home, in a network namespace of their own, and `KRABICE_TEST_HOME=1`. Without them these parts are skipped. The comment above `test_all_combinations` describes them.
+
+### Found and fixed
+
+- A second base on the same day could get a lower number than one that was already deleted, so krabice kept the old one.
+- The screen could close the wrong dialog when the first krabice was created from the welcome page.
+
+### Not tested yet
+
+- A real phone. A second network namespace stood in for it.
+- A real scheduled task, a real agent that starts another agent, and a restart of the machine.
