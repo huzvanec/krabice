@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -39,6 +40,16 @@ def show(why: str, line: str = "") -> None:
             listener(text)
         else:
             print(f"\033[2m{text}\033[0m" if dim else text, file=sys.stderr, flush=True)
+
+
+def ago(moment: float) -> str:
+    """For example “3 days ago”."""
+    seconds = max(0, time.time() - moment)
+    for length, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= length:
+            count = int(seconds // length)
+            return f"{count} {unit}{'s' if count > 1 else ''} ago"
+    return "just now"
 
 
 def size(number: int | None) -> str:

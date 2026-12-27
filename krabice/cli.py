@@ -10,8 +10,8 @@ import webbrowser
 from pathlib import Path
 
 from krabice import completion, containers, folders, help, network, podman, setup, settings, templates, tools, update
-from krabice.common import RESERVED, KrabiceError, check_name, settings_file, short, size
-from krabice.pick import pick
+from krabice.common import RESERVED, KrabiceError, ago, check_name, settings_file, short, size
+from krabice.pick import pick, tick
 from krabice.sites import covers, parse_site
 
 
@@ -73,12 +73,15 @@ class Input:
     def ask(self, question: str, default: str) -> str:
         return (input(f"{question} [{default}]: ").strip() or default) if self.interactive else default
 
-    def confirm(self, question: str) -> bool:
+    def tick(self, question: str, options: list[str]) -> list[int]:
+        return tick(question, options)
+
+    def confirm(self, question: str, no: str = "No", yes: str = "Yes") -> bool:
         if "--yes" in self.options:
             return True
         if not self.interactive:
             raise KrabiceError(f"{question} Nothing was changed. Add --yes to agree.")
-        return pick(question, ["No", "Yes"]) == 1
+        return pick(question, [no, yes]) == 1
 
     def sign_in(self, template: templates.Template) -> None:
         tools.sign_in(template)
@@ -373,7 +376,8 @@ def delete(name: str, given: Input) -> None:
     for copy in work or []:
         given.tell(f"  {short(copy['project'])}, {copy['branch']}: " + " and ".join(
             text for text, true in (("changes that aren't committed will be lost", copy["unsaved"]),
-                                    ("not merged, the branch stays in your project", not copy["merged"])) if true))
+                                    ("not merged, the branch stays in your project", not copy["merged"]),
+                                    (f"files that aren't in Git will be lost:\n{lost_files(copy) if copy['lost'] else ''}", copy["lost"])) if true))
     if not given.confirm(f"Delete the krabice “{name}” with its conversations and settings? Your project folders stay."):
         given.tell("Nothing was deleted.")
         return
@@ -381,24 +385,50 @@ def delete(name: str, given: Input) -> None:
     given.tell(f"{name} is deleted. Your project folders are untouched.")
 
 
+def lost_files(copy: dict) -> str:
+    rows = [(file["name"], f"{file['files']:,} files, {size(file['size'])}" if file["name"].endswith("/") else size(file["size"])) for file in copy["lost"]]
+    width = max(len(name) for name, _ in rows)
+    return "\n".join(f"  {name.ljust(width)}  {text}" for name, text in rows)
+
+
 def clean(name: str, given: Input) -> None:
     given.done(f"{name} clean")
-    result = containers.clean(name)
-    copies = [copy for copy in result["left"] if copy["path"]]
+
+    def label(copy: dict) -> str:
+        return copy["branch"] or f"{Path(copy['path']).name}, without a branch"
+
+    def choose(copies: list[dict]) -> list[dict]:
+        ready = [copy for copy in copies if copy["merged"] and not copy["unsaved"] and not copy["busy"]]
+        if not given.interactive:
+            if ready and "--yes" not in given.options:
+                raise KrabiceError(f"{len(ready)} merged project cop{'ies' if len(ready) > 1 else 'y'} of T3 can be deleted. Nothing was changed. Add --yes to agree.")
+            return [copy for copy in ready if not copy["lost"]]  # never lose a file without asking
+        if len(ready) > 1:
+            rows = [f"{label(copy)}  {size(copy['size'])}, last used {ago(copy['used'])}" for copy in ready]
+            ready = [ready[number] for number in given.tick("Which of T3's merged project copies do you want to delete?", rows)]
+            ask = [copy for copy in ready if copy["lost"]]
+        else:
+            ask = ready
+        kept = []
+        for copy in ask:
+            text = f"Delete T3's copy “{label(copy)}”?\nMerged, {size(copy['size'])}, last used {ago(copy['used'])}."
+            if copy["lost"]:
+                text += f"\n\nThese files aren't in Git and would be lost:\n{lost_files(copy)}\n"
+            if not given.confirm(text, "Keep it", "Delete it"):
+                kept.append(copy)
+        return [copy for copy in ready if copy not in kept]
+
+    result = containers.clean(name, choose)
+    left = [copy for copy in result["left"] if copy["path"]]
     for copy in result["removed"]:
-        given.tell(f"Removed the working copy of {copy['branch'] or 'a merged commit'}, which is merged. T3 makes it again if you need it.")
-    for copy in copies:
+        given.tell(f"Deleted T3's copy “{label(copy)}”, {size(copy['size'])}. The branch, its commits and the conversation stay.")
+    for copy in left:
         reason = ("an agent uses it" if copy["busy"] else "it has changes that aren't committed" if copy["unsaved"]
-                  else f"{copy['commits']} commit(s) aren't merged")
-        given.tell(f"Kept the working copy of {copy['branch'] or 'a single commit'}: {reason}.")
-    if not result["removed"] and not copies:
-        given.tell("There is nothing to clean up.")
-    # Only copies whose work stays safe on a branch can go, and never because of --yes.
-    spare = [copy for copy in copies if copy["branch"] and not copy["busy"] and not copy["unsaved"]]
-    for copy in spare if given.interactive else []:
-        if given.confirm(f"Remove the working copy of {copy['branch']} anyway? Its commits stay on the branch."):
-            containers.clean(name, [copy["path"]])
-            given.tell(f"Removed the working copy of {copy['branch']}.")
+                  else f"{copy['commits']} commit{'s aren' if copy['commits'] != 1 else ' isn'}'t merged" if not copy["merged"]
+                  else f"these files aren't in Git and would be lost:\n{lost_files(copy)}" if copy["lost"] else "you didn't choose it")
+        given.tell(f"Kept T3's copy “{label(copy)}”, because {reason}")
+    if not result["removed"] and not left:
+        given.tell("T3 has no project copies here, so there is nothing to delete.")
 
 
 def idle(name: str, given: Input) -> None:

@@ -100,9 +100,9 @@ class IdleTime(Choose):
         self.answer_with(ask)
 
 
-def yes_or_no(question: str) -> Choose:
+def yes_or_no(question: str, no: str = "No", yes: str = "Yes") -> Choose:
     title, _, rest = question.partition("\n") if len(question.partition("\n")[0]) < 60 else ("Please confirm", "", question)
-    return Choose(title, [(False, "No"), (True, "Yes")], help=rest)
+    return Choose(title, [(False, no), (True, yes)], help=rest)
 
 
 class Write(Dialog):

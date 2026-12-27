@@ -87,7 +87,9 @@ ONE = {
         ["<name> clean"], "delete T3's project copies that are merged",
         "T3 can give a conversation its own copy of your project, so that several agents don't get in each other's\n"
         "way. When the work is merged, that copy still takes up space. This deletes such copies. The branch, its\n"
-        "commits and the conversation stay. Copies with changes that aren't committed are never deleted."),
+        "commits and the conversation stay. Copies with changes that aren't committed are never deleted.\n\n"
+        "Files that Git ignores, such as .env, are only in that copy. You see them first and decide. With --yes, a\n"
+        "copy that has such files stays."),
     "idle": Command(
         ["<name> idle <time>"], "when it stops by itself",
         "A krabice that nobody uses stops by itself and frees its memory, at first after one hour. It counts as used\n"

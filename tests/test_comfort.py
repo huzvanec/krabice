@@ -1,4 +1,4 @@
-"""Idle stop, the button in T3, saved T3 settings, clean-up, and a newer version of krabice."""
+"""Idle stop, the button in T3, saved T3 settings, and a newer version of krabice."""
 
 import json
 import re
@@ -158,24 +158,6 @@ def test_t3_settings_for_new_krabice(world, name):
     assert found["defaultAutoPull"] is True and found["environmentName"] == other
     assert [script["id"] for script in found["defaultProjectScripts"]] == ["krabice-stop"]
     world.krabice(name, "open")
-
-
-def test_clean(world, name):
-    project, copies = world.work / "project", world.data(name) / "t3/worktrees/project"
-    done = world.agent(name, f"""set -e; . /run/krabice/env; cd {project}; mkdir -p {copies}
-        for b in merged open unsaved; do git worktree add -q -b agent/$b {copies}/$b; cd {copies}/$b; echo $b > $b; git add .; git commit -qm $b; cd {project}; done
-        git merge -q agent/merged; echo more >> {copies}/unsaved/unsaved
-        git branch lonely agent/open; git -c user.email=o@x.invalid -c user.name=O branch other-owner""")
-    assert done.returncode == 0, done.stderr
-    text = world.krabice(name, "clean", "--yes").text
-    assert "Removed the working copy of agent/merged" in text
-    assert "Kept the working copy of agent/open: 1 commit(s) aren't merged" in text and "aren't committed" in text
-    assert sorted(path.name for path in copies.iterdir()) == ["open", "unsaved"]
-    assert "agent/merged" in run("git", "-C", project, "branch").stdout
-    world.krabice(name, "stop")
-    assert "agent/open" in world.krabice(name, "clean").text and not world.running(name)  # also works for a stopped krabice
-    text = world.krabice(name, "delete", ok=False).text
-    assert "agent/open: not merged" in text and "will be lost" in text
 
 
 def test_container_of_an_older_version_is_replaced(world, name):

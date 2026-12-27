@@ -943,14 +943,15 @@ def stop(name: str) -> bool:
         return bool(info and info["State"]["Running"])
 
 
-def branches(name: str, remove: list[str] = (), merged: bool = False) -> dict:
-    """The agents' branches and working copies, in a running krabice. Removes the working copies that are
-    named, or with `merged` all merged ones, unless something in them would be lost."""
+def branches(name: str, remove: dict[str, list[str]] | None = None, measure: bool = False) -> dict:
+    """The agents' branches and T3's project copies, in a running krabice. Removes the merged copies in
+    `remove`, which has for each copy the files that may be lost with it. With `measure`
+    each copy also has its size, its last use, and what would be lost."""
     values = settings.load_working(name)
     request = {
         "copies": str(t3_data(name) / "worktrees"), "database": str(t3_data(name) / "userdata/statev2.sqlite"),
         "projects": [folder["path"] for folder in values.folders if not folder["readonly"]],
-        "email": agent(name, values)[1], "remove": list(remove), "merged": merged,
+        "email": agent(name, values)[1], "remove": remove or {}, "measure": measure or bool(remove),
     }
     result = execute(name, "python3", "-I", "-", json.dumps(request), stdin=(HERE / "worktrees.py").read_text(),
                      why=f"Look at the agents' branches in {name}. The input is krabice's program worktrees.py", check="Git didn't answer.", timeout=300)
@@ -960,8 +961,9 @@ def branches(name: str, remove: list[str] = (), merged: bool = False) -> dict:
         raise KrabiceError("The agents' branches couldn't be checked.") from None
 
 
-def clean(name: str, remove: list[str] = ()) -> dict:
-    """Remove merged working copies, or the ones that are named. Starts the krabice for it if needed, without T3."""
+def clean(name: str, choose) -> dict:
+    """Delete merged project copies of T3. `choose` gets all copies, and returns the ones to delete.
+    Starts the krabice for it if needed, without T3."""
     must_exist(name)
     with lock(name):
         started = not is_open(name, podman.inspect(name))
@@ -969,14 +971,19 @@ def clean(name: str, remove: list[str] = ()) -> dict:
             if started:
                 _stop(name)
                 prepare(name, settings.load_working(name))
-            return branches(name, remove, merged=not remove)
+            found = branches(name, measure=True)["left"]
+            chosen = choose([copy for copy in found if copy["path"]])
+            if not chosen:
+                return {"removed": [], "left": found}
+            return branches(name, {copy["path"]: [file["name"] for file in copy["lost"]] for copy in chosen})
         finally:
             if started:
                 _stop(name)
 
 
 def unfinished_work(name: str) -> list[dict] | None:
-    """T3's working copies with work that isn't merged or committed. None if it couldn't be checked."""
+    """T3's project copies with work that isn't merged or committed, or with files that Git doesn't know.
+    None if it couldn't be checked."""
     with lock(name):
         info, started = podman.inspect(name), False
         try:
@@ -985,7 +992,7 @@ def unfinished_work(name: str) -> list[dict] | None:
             if not (info and info["State"]["Running"]):
                 started = True
                 prepare(name, settings.load_working(name))
-            return [copy for copy in branches(name)["left"] if copy["path"] and (copy["unsaved"] or not copy["merged"])]
+            return [copy for copy in branches(name, measure=True)["left"] if copy["path"] and (copy["unsaved"] or copy["lost"] or not copy["merged"])]
         except KrabiceError:
             return None
         finally:

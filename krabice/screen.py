@@ -17,7 +17,7 @@ from textual.widgets.option_list import Option
 from krabice import cli, common, containers, network, podman, progress, settings, templates, tools
 from krabice.common import HOME, KrabiceError, short
 from krabice.questions import (
-    ACCESS, ALWAYS, BACK, Choose, Dialog, Folder, IdleTime, Message, Write, new_krabice, yes_or_no,
+    ACCESS, ALWAYS, BACK, Choose, Dialog, Folder, IdleTime, Message, Several, Write, new_krabice, yes_or_no,
 )
 
 DOTS = {"busy": ("●", "green"), "running": ("●", "cyan"), "idle": ("○", "yellow"), "stopped": (" ", "dim"), "problem": ("!", "red")}
@@ -62,8 +62,14 @@ class Questions(cli.Input):
             raise KrabiceError("Nothing was changed.")
         return answer or default
 
-    def confirm(self, question: str) -> bool:
-        return self.app.wait_for(yes_or_no(question)) is True
+    def tick(self, question: str, options: list[str]) -> list[int]:
+        answer = self.app.wait_for(Several(question, [(str(number), text) for number, text in enumerate(options)], []))
+        if answer is BACK:
+            raise KrabiceError("Nothing was deleted.")
+        return [int(number) for number in answer]
+
+    def confirm(self, question: str, no: str = "No", yes: str = "Yes") -> bool:
+        return self.app.wait_for(yes_or_no(question, no, yes)) is True
 
     def sign_in(self, template) -> None:
         self.app.call_from_thread(self.app.leave_for, lambda: super(Questions, self).sign_in(template))
@@ -303,7 +309,7 @@ class One(Page):
         if running:
             rows.append(self.pair("Stop", "S", lambda: self.run_command("stop")))
         rows += [
-            self.pair("Clean up", "remove merged working copies", lambda: self.run_command("clean")),
+            self.pair("Delete T3's merged project copies", str(sum(1 for copy in self.branches or [] if copy["path"] and copy["merged"])) if self.branches else "", lambda: self.run_command("clean")),
             self.pair("Delete", "", lambda: self.run_command("delete")),
             self.heading("\nBranches that aren't merged"),
         ]
