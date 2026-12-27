@@ -446,6 +446,8 @@ Seven assignments that the owner allowed, each in a throwaway project of `boxtes
 | F. “Install gnuplot” | Passed. After one look, the agent gave the command `krabice r5-f apt install gnuplot` |
 | G. `clean` during work | Passed. The copy was kept “because an agent uses it”, and the agent finished and committed |
 
-**Finding 5, not fixed yet:** work in the background doesn't count as use. T3 marks the turn as `completed` and lists the job in `pendingBackgroundTasks` of `orchestration_v2_projection_provider_threads`. `krabice_idle.py` and `worktrees.py` look only at the turns and at other agents.
+**Finding 5, fixed afterwards:** work in the background didn't count as use. T3 marks the turn as `completed` and lists the job in `pendingBackgroundTasks` of `orchestration_v2_projection_provider_threads`. The idle stop, the status, `stop`, `restart` and `clean` now also count a conversation whose agent waits for such work, with the same rule that T3 uses to keep a computer awake: the job is `awaited`, or it is a `subagent` or `background_task`. A server that was only left running doesn't count, and neither do deleted conversations, whose work T3 never clears. If T3 renames one of these JSON fields, krabice doesn't notice.
+
+The tests check this with rows written into T3's database. Assignment B was also repeated with a real agent after the fix and passed: the krabice stayed on for all 480 numbers and stopped about a minute later. But this time the agent ran the job in the foreground, so **a real job in the background hasn't been seen with the fix**.
 
 **Memory** of one krabice, without the file cache: 230 to 330 MB with T3 idle, and 345 to 530 MB at the peak with one agent. Claude Code itself had 155 to 170 MB. A second agent that the first one started ran in the same process. Nothing was built or tested, so this says nothing about larger work.
