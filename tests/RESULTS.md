@@ -332,3 +332,28 @@ After every command, the tests also check that each printed command has a reason
 
 - A real phone. A second network namespace stood in for it.
 - A real scheduled task, a real agent that starts another agent, and a restart of the machine.
+
+## The second round of the owner's feedback (27 December 2026)
+
+| Test file | What is new in it |
+| --- | --- |
+| `test_foreign.py`, `test_update.py` | Containers, a volume, a network and an image of somebody else, some with names like krabice's own, are exactly the same after every command, and after `krabice update` |
+| `test_foreign.py` | Port collisions with foreign containers: T3's port is taken, an opened port is taken at `127.0.0.1`, at all addresses or at `::1`, and a stopped container keeps its port. A foreign container as a host port |
+| `test_life.py` | A new sign-in link until a browser is signed in. `start`, `restart`, and the warning when a restart needs a new container. A half-started krabice is stopped. Leftovers are only removed if they carry krabice's label |
+| `test_tools.py`, `test_agents.py` | A command killed with `kill -9` during an installation: the next command closes the network again and removes the short-lived container. The network rules aren't touched when the internet is on |
+| `test_java.py` | Temurin 21 and 25 from Adoptium's packages |
+| `test_projects.py` | No Git backup until the owner turns them on |
+| `test_comfort.py` | An unused old base is deleted when a newer one replaces it |
+| `test_screen.py` | Nine tabs at 80, 60 and 44 columns, with arrows where some are hidden. The box for windows that are too small. The cursor on rows that only show something. A "no" isn't a problem. Backups |
+| `test_logic.py` | Every noun shows its state. A mistake in the typed words is found before anything runs |
+
+### Found and fixed
+
+- A new krabice could get the port of a stopped container of somebody else, which then couldn't start any more.
+- Leftovers called `.old` and `.new` were deleted by name alone.
+- After `kill -9` during an installation, Debian's servers stayed open for a krabice without internet.
+- The command log cut off the ends of long lines.
+
+### Not tested yet
+
+- What T3 shows for a task that a restart interrupted. That needs a real agent at work.
