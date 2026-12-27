@@ -98,7 +98,7 @@ ONE = {
          ("<name> port add 5173 --network", "also for your phone, until the krabice stops")]),
     "host-port": Command(
         ["<name> host-port", "<name> host-port add <port>", "<name> host-port remove <port>"],
-        "Lets it use a server on your computer that listens only on 127.0.0.1, such as a database.",
+        "Lets it use a service on your computer that listens only on 127.0.0.1, such as a database.",
         [("<name> host-port add 5432", "")]),
     "backup": Command(
         ["<name> backup", "<name> backup on|off", "<name> backup keep <number>"],

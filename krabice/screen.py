@@ -567,7 +567,7 @@ class One(Page):
             self.run_command("host-port", "remove", str(port)) if yes else None))) for port in self.values["network"]["host_ports"]]
         rows.append(self.pair("+ Give access to a port", "", lambda: self.ask(
             Write("Which port of your computer?", example="5432", check=lambda typed: str(cli.number(typed)),
-                  help="For servers that listen only on 127.0.0.1, as many databases do. Programs inside use localhost with the same number."),
+                  help="For services that listen only on 127.0.0.1, as many databases do. Programs inside use localhost with the same number."),
             lambda port: self.run_command("host-port", "add", port)), "cyan", width=26))
         return rows
 

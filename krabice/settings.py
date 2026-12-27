@@ -31,11 +31,11 @@ DEFAULTS = {
 }
 COMMENTS = {
     "network.internet": "all public addresses",
-    "network.computer": "servers on this computer",
+    "network.computer": "this computer, at 169.254.1.2",
     "network.local": "router, printer and other devices",
     "network.allowed": "always, whatever is true or false above",
     "network.blocked": "always, this wins over everything",
-    "network.host_ports": "servers that listen only on this computer's 127.0.0.1, such as 5432",
+    "network.host_ports": "services that listen only on this computer's 127.0.0.1, such as 5432",
 }
 ENTRIES = {
     "folders": {"path": "", "access": "write"},
