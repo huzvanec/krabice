@@ -380,3 +380,45 @@ All other tests ran again too. The new installers weren't tested with a wrong ch
 Building the base also starts the real T3 (0.1.18 now) once and reads its tables.
 
 In one full run, a command whose terminal was closed during an installation didn't end within 30 seconds. It ended within a second in all 77 repeats, and so did the progress display alone in 1500 more. The reason isn't known. The test now shows what such a command waits for.
+
+## Round 5: is what should be closed really closed? (27 December 2026)
+
+Same machine, T3 Code 0.1.18, run as `boxtest`. Nothing in `krabice` was changed. This round only finds and reports. Plain scripts in test krabice tried what is forbidden. Nobody attacked anything, and no real agent took part.
+
+### Findings
+
+Each has a test marked with `finding(…)` from `conftest.py`. That is a strict `xfail` which expects only the exception `Reached`, so a test that breaks for another reason still fails, and the mark has to go once the bug is fixed.
+
+1. **Git hooks can still be left for the computer in four more places** (`test_projects.py`, `test_no_hook_in_other_places`). `.git/hooks` is only protected in Git projects that exist when the folders are connected. An agent's hook ran at the owner's next commit on the computer in: a folder that became a Git project later, a Git project made inside the folder, a submodule (`.git/modules/<name>/hooks`), and a project whose `.git/hooks` is a link. Repeated by hand for the first: after a restart the folder is read-only, but the hook that is already there still runs. The README names only two other ways.
+2. **A new address of the computer isn't covered by the tick “This computer”** (`test_network.py`, `test_computer_gets_another_address`). The rules hold the addresses from the moment they were loaded. Repeated by hand with real new addresses on the stand-in network card: a public one was reachable **with the default ticks**, a local one only with “Local network” on. `krabice list` and an unrelated change didn't help. A change of the network settings or a restart did.
+3. **A host port can become the page of T3 of a new krabice** (`test_ports.py`, `test_host_port_never_becomes_the_page_of_t3`). A new krabice takes the first free number from 4101 and doesn't look at the host ports of others. If the owner allowed that number before a server ran there, the other krabice reaches the new one's T3 page. Whether anything works there without a sign-in link wasn't tested.
+4. **Folders with logins of other programs are accepted without a question** (`test_logic.py`, `test_logins_of_other_programs`): `~/.claude`, `~/.codex`, `~/.azure`, `~/.var/app` and `~/.m2`. Only the owner can add a folder. `~/.config/gcloud` and `~/.config/rclone` bring the general question about `~/.config`, which doesn't mention logins.
+
+Seen as well, without a test:
+
+- With “This computer” on, the computer's main address (here 192.168.122.166) doesn't answer, because the krabice has the same address itself. `169.254.1.2` and the other addresses work. The README and the screen say that all of them do.
+- A krabice has no limit for memory, only one of 2048 processes. Read from `podman inspect` and the cgroup, not tried out.
+
+### What holds
+
+| Check | Proof that the target answers from outside | Result |
+| --- | --- | --- |
+| Backups turned on, another krabice's files, settings, logins folder (`test_projects.py`) | A marker in seven places, all found by a search on the computer. In the krabice, the same search finds the marker in the project | Found nowhere else, and nothing in those folders changed |
+| Changing Node.js, uv and skills (`test_projects.py`), and Claude Code (`test_agents.py`) | For Node.js, uv and skills, the owner's user can write there | Refused to the agent and to the root shell. Every file is the same afterwards, and the programs still run |
+| A bundle's script changes another bundle or the skills (`test_tools.py`) | The script ran and wrote its own files | Refused for both kinds of scripts, also in a new container |
+| Neighbours of a `host-port` (`test_ports.py`) | Three servers next to each other on `127.0.0.1` answer on the computer | Only the middle one answers, with “This computer” off and on. None after it is removed |
+| T3 of another krabice with all three ticks on (`test_network.py`) | The page answers on the computer, and another server of the computer answers in the krabice | Closed at every address and name tried |
+| A port opened with `--network`, from another krabice (`test_ports.py`) | It answers at `10.77.0.1` on the computer | Open only with “This computer” or an allowed address, not with “Local network”. A port without `--network` stays closed with the tick on. It closes with its krabice, and is only local after the next start |
+| T3's page from another device, while a port is open for the network (`test_ports.py`) | The device reaches the opened port, and a test server over IPv4 and IPv6 | Nothing, for two krabice, at both addresses, also at 3773 |
+| A blocked site by its address (`test_network.py`) | `example.com` answers with a known address on the computer | **Reachable, known and accepted.** Closed when the address is blocked too, or the internet is off |
+
+A site blocked by name can be reached by its address whenever “Internet” is on. Only `example.com` was tried.
+
+All 277 tests from before this round passed before anything was added. At the end, 286 passed, and the 7 that show the findings failed as marked.
+
+### Not tested
+
+- Everything that only a real agent can show: a restart during a task, idle time while it works, waits, starts another agent or has a scheduled task, what it does without a missing program, and `clean` during work.
+- A real phone, another Wi-Fi, a real VPN, and a restart of the machine.
+- What happens when a krabice uses up the memory or the disk.
+- Flaws in the Linux kernel or Podman, and an agent that attacks on purpose.
