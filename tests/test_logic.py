@@ -294,16 +294,16 @@ def test_help_after_every_command(monkeypatch, capsys):
         cli.dispatch(list(words))
         return capsys.readouterr().out
 
-    assert "completion" not in shown("help") and "what it can reach" in shown("help")
+    assert "completion" not in shown("help") and "internet | computer | local" in shown("help") and len(shown("help").splitlines()) <= 24
     for action in filter(None, help.ONE):
         text = shown("website", action, "--help")
         assert text.startswith(f"krabice <name> {action}") and text == shown(action, "-h") == shown("help", action) == shown("unknown", action, "--help")
-        assert action in cli.ACTIONS and f"<name> {action}" in shown("--help")
+        assert action in cli.ACTIONS and action in shown("--help") and len(text.splitlines()) <= 10
     assert set(cli.ACTIONS) == set(filter(None, help.ONE))
     for command in filter(None, help.GENERAL):
         assert shown(command, "--help").startswith(f"krabice {command}")
         assert command in common.RESERVED
-    assert "touchpad" not in shown("help") and "Two lists" in shown("website", "net", "add", "x", "--help")
+    assert "touchpad" not in shown("help") and "always wins" in shown("website", "net", "add", "x", "--help")
     with pytest.raises(KrabiceError, match="Did you mean “net”"):
         cli.dispatch(["nett", "--help"])
 
@@ -360,3 +360,23 @@ def test_a_new_base_is_always_the_newest():
     assert podman._next_tag(today, ["localhost/krabice:20261226-7"]) == today
     assert podman._next_tag(today, [today]) == f"{today}-2"
     assert podman._next_tag(today, [f"{today}-3"]) == f"{today}-4"  # the first ones are deleted already
+
+
+def test_number_of_backups(tmp_path, monkeypatch):
+    from krabice import tools
+    monkeypatch.setattr(tools, "BACKUPS", tmp_path)
+    (tmp_path / "a").mkdir()
+    for label in ("one-aaaaaa", "two-bbbbbb"):
+        for day in range(1, 5 if label[0] == "o" else 2):
+            (tmp_path / "a" / f"{label}-2026120{day}-120000.bundle").touch()
+    (tmp_path / "a" / "t3-20261201-120000.tar.gz").touch()
+    assert not tools.too_many_backups("a", 4)
+    tools.forget_backups("a", 2)  # the newest of each project stay, and so do T3's own backups
+    assert sorted(file.name for file in (tmp_path / "a").iterdir()) == [
+        "one-aaaaaa-20261203-120000.bundle", "one-aaaaaa-20261204-120000.bundle", "t3-20261201-120000.tar.gz", "two-bbbbbb-20261201-120000.bundle"]
+    for typed in ("0", "51", "x", "-1", ""):
+        with pytest.raises(KrabiceError, match="from 1 to 50"):
+            cli.backup_count(typed)
+    with pytest.raises(KrabiceError, match="backup_keep.*from 1 to 50"):
+        settings.check({"backup_keep": 0}, "here")
+    assert settings.check({"backup": True}, "here")[0]["backup_keep"] == 5  # a file from before this option

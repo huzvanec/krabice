@@ -300,7 +300,7 @@ def create(answers: dict, given: Input) -> None:
     given.tell(f"The krabice “{name}” is ready. Open it with: krabice {name} open")
 
 
-NEW_CONTAINER = "Every krabice gets a new container. What you changed yourself in its root shell is lost, except in the home folder."
+RECREATED = "Every krabice is recreated with the newest versions. Conversations and home folders stay. Changes you made in a root shell are lost."
 
 
 def command_update(given: Input) -> None:
@@ -309,10 +309,10 @@ def command_update(given: Input) -> None:
     ready()
     running = [row for row in containers.overview(disk=False) if row["kind"] not in ("stopped", "problem")]
     busy = [row["name"] for row in running if row["kind"] == "busy"]
-    if busy and not given.confirm(f"Update everything, although agents are working or waiting for you?\nThe update stops those in {', '.join(busy)}. {NEW_CONTAINER}"):
+    if busy and not given.confirm(f"Update everything, although agents are working or waiting for you?\nThis interrupts those in {', '.join(busy)}. {RECREATED}"):
         raise Declined()
     if running and not busy and not given.confirm(
-            f"Update everything?\nThese krabice restart: {', '.join(row['name'] for row in running)}. {NEW_CONTAINER}"):
+            f"Update everything?\n{RECREATED}\n\nRunning now, so {'they stop' if len(running) > 1 else 'it stops'} for a moment: {', '.join(row['name'] for row in running)}"):
         raise Declined()
     if not update.update(given.tell, keep_old):
         raise KrabiceError("Not everything was updated. Nothing is lost, and you can run it again with: krabice update")
@@ -572,9 +572,10 @@ def port(name: str, given: Input) -> None:
         return
     given.tell(f"While “{name}” runs, its port {inside} is at http://localhost:{computer}")
     if for_network:
-        given.tell(f"Other devices in your network can open it at http://{network.address_in_network()}:{computer}\n"
+        given.tell(f"\nOther devices in your network can open it at http://{network.address_in_network()}:{computer}\n"
                    f"Everyone in that network can do that, until “{name}” stops. Some features of a phone, such as its camera, "
                    "need https and don't work this way.")
+    given.tell("\nA port forwarder passes the traffic along until it stops. See all of them with:\n  systemctl --user list-units 'krabice-*'")
 
 
 def host_port(name: str, given: Input) -> None:
@@ -611,10 +612,9 @@ def net(name: str, given: Input) -> None:
         given.done(usage)
         containers.set_option(name, f"network.{what}", action == "on")
         given.warn(containers.sync(name))
-        given.tell(f"“{name}” can reach now: {network.summary(settings.load(name)['network'])}.")
+        given.tell(f"“{name}” can now reach: {network.summary(settings.load(name)['network'])}.")
         if (what, action) == ("computer", "on"):
-            given.tell("Servers that listen only on 127.0.0.1, such as many databases, stay closed. "
-                       f"Allow one by its port with: krabice {name} host-port add <port>")
+            given.tell(f"\nServers that listen only on 127.0.0.1 need their port allowed:\n  krabice {name} host-port add <port>")
         return
     action, usage = given.choose(f"{name} net {what}", {"add": "<site>", "remove": "<site>"})
     site, note = parse_site(given.take(usage))
@@ -720,17 +720,36 @@ def agent(name: str, given: Input) -> None:
         given.tell(f"“{name}” may not use {chosen.name} any more. You stay signed in for your other krabice.")
 
 
+def backup_count(typed: str) -> int:
+    if not typed.isascii() or not typed.isdecimal() or not 1 <= int(typed) <= settings.MOST_BACKUPS:
+        raise KrabiceError(f"“{typed}” isn't a number from 1 to {settings.MOST_BACKUPS}.")
+    return int(typed)
+
+
 def backup(name: str, given: Input) -> None:
     if not given.words:
         given.done(f"{name} backup")
-        given.tell(f"Git backups of “{name}” are {'on' if settings.load_working(name)['backup'] else 'off'}.")
+        values = settings.load_working(name)
+        given.tell(f"Git backups of “{name}” are {'on, the last ' + str(values['backup_keep']) + ' of each project stay' if values['backup'] else 'off'}.")
         found = tools.backups(name, containers.state(name).get("backups", {}))
         for project in dict.fromkeys(one["project"] for one in found):
             rows(given, project, [(ago(one["time"]), size(one["size"]), short(one["file"])) for one in found if one["project"] == project])
         if found:
             given.tell("Get one back as a new folder:  git clone <file> <new folder>")
         return
-    action, usage = given.choose(f"{name} backup", {"on": "", "off": ""})
+    action, usage = given.choose(f"{name} backup", {"on": "", "off": "", "keep": "<number>"})
+    if action == "keep":
+        keep = backup_count(given.take(usage))
+        given.done(usage)
+        settings.load(name)  # a broken file is reported before the question
+        if (old := len(tools.too_many_backups(name, keep))) and not given.confirm(
+                f"Keep {keep} backup{'s' * (keep > 1)} of each project?\nThis deletes the {f'{old} oldest ones' if old > 1 else 'oldest one'} now."):
+            raise Declined()
+        containers.set_option(name, "backup_keep", keep)
+        tools.forget_backups(name, keep)
+        given.warn(containers.sync(name))
+        given.tell(f"krabice keeps the last {keep} Git backup{'s' * (keep > 1)} of each project in “{name}”.")
+        return
     given.done(usage)
     containers.set_option(name, "backup", action == "on")
     given.warn(containers.sync(name))

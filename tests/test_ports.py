@@ -37,7 +37,8 @@ def test_open_and_close(world, name):
     port = base(world)
     assert get(port) == ""
     for number in (port, port + 1):  # IPv4 and IPv6 in the krabice
-        assert f"http://localhost:{number}" in world.krabice(name, "port", "add", str(number)).text
+        said = world.krabice(name, "port", "add", str(number)).text
+        assert f"http://localhost:{number}" in said and "\n  systemctl --user list-units 'krabice-*'" in said
         assert wait_until(lambda: get(number) == "from the krabice")
     for address in computer_addresses():
         assert get(port, address) == ""  # not for other devices

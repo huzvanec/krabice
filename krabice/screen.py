@@ -18,7 +18,7 @@ from textual.widgets.option_list import Option
 from krabice import bundles, cli, common, containers, network, podman, progress, settings, tools
 from krabice.common import HOME, Declined, KrabiceError, short
 from krabice.questions import (
-    ACCESS, ALWAYS, BACK, KEY, Choose, Dialog, Folder, IdleTime, Message, Several, Write, add_your_own, Keys, new_krabice, shown_name, with_contents, wrapped, yes_or_no,
+    ACCESS, ALWAYS, BACK, GRAY, KEY, Choose, Dialog, Folder, IdleTime, Message, Several, Write, add_your_own, Keys, new_krabice, shown_name, with_contents, wrapped, yes_or_no,
 )
 
 DOTS = {"busy": ("●", "green"), "running": ("●", "cyan"), "idle": ("○", "yellow"), "stopped": (" ", "dim"), "problem": ("!", "red")}
@@ -44,7 +44,7 @@ OptionList > .option-list--option-disabled { color: $text-muted; }
 SelectionList > .selection-list--button, SelectionList > .selection-list--button-highlighted { color: $panel; background: $panel; }
 SelectionList > .selection-list--button-selected, SelectionList > .selection-list--button-selected-highlighted { color: $success; background: $panel; }
 Dialog { align: center middle; background: $background 60%; }
-#dialog { width: 76; max-width: 100%; height: auto; max-height: 100%; overflow-y: auto; scrollbar-size-vertical: 1; border: round $primary; padding: 1 2; background: $surface; }
+#dialog { width: 80; max-width: 100%; height: auto; max-height: 100%; overflow-y: auto; scrollbar-size-vertical: 1; border: round $primary; padding: 1; background: $surface; }
 #dialog OptionList { height: auto; max-height: 13; }
 #dialog Input { margin: 0; }
 #question, #help { margin-bottom: 1; }
@@ -102,6 +102,8 @@ class Activity(Static):
         if app.job:
             spin = progress.SPINNER[int(time.monotonic() * 7) % len(progress.SPINNER)]
             lines.append(Text(f"{spin} {app.job}  {progress.clock(time.monotonic() - app.since)}", "bold"))
+            if time.monotonic() < app.asked_to_wait + 4:
+                lines.append(Text("Wait until this is finished, or cancel it with Ctrl+C", "yellow"))
             lines += [Text(line, "dim") for line in list(app.log_lines)[-4:]]
         elif app.result:
             lines += [Text(line, app.result_style) for line in app.result.splitlines()[-5:]]
@@ -115,9 +117,11 @@ class Activity(Static):
 
 
 class Page(Screen):
-    """A list in a frame, with the keys and the activity below it."""
+    """A list in a frame, with the keys and the activity below it. While krabice works, what would change
+    something is gray. Looking around still works."""
 
     KEYS = ""
+    CHANGES = ()  # the keys that change something
 
     def compose(self) -> ComposeResult:
         with Vertical(id="frame"):
@@ -145,6 +149,10 @@ class Page(Screen):
         row that does something, and can also go to those that only show something."""
         menu = self.query_one(OptionList)
         at = menu.highlighted
+        if self.app.job:
+            rows = [(text, action) if action in (None, only_shown) or getattr(action, "looks", False) else
+                    (Text(text.plain, GRAY, no_wrap=text.no_wrap, overflow=text.overflow), self.app.wait) for text, action in rows]
+        self.query_one(Keys).turn_gray(self.CHANGES if self.app.job else ())
         self.rows = rows
         menu.clear_options()
         menu.add_options([Option(text, disabled=action is None) for text, action in rows])
@@ -165,6 +173,12 @@ def only_shown() -> None:
     """The action of a row that only shows something."""
 
 
+def looks(action):
+    """Marks the action of a row that changes nothing, so it also works while krabice is busy."""
+    action.looks = True
+    return action
+
+
 def line(label, value="", width: int = 20, style: str = "") -> Text:
     """A row whose value stands right after its label, however wide the terminal is."""
     text = Text(no_wrap=True, overflow="ellipsis").append("  " + str(label).ljust(width), style)
@@ -179,6 +193,7 @@ class Home(Page):
     BINDINGS = [Binding("n", "new", "New"), Binding("o", "open", "Open"), Binding("s", "stop", "Stop"),
                 Binding("r", "restart", "Restart"), Binding("i", "stop_idle", "Stop idle"), Binding("a", "agents", "Agents"), Binding("q,escape", "quit", "Quit")]
     KEYS = "Enter edit   N new   O open   S stop   R restart   I stop idle   A agents   Q quit"
+    CHANGES = ("N", "O", "S", "R", "I")
 
     def top(self) -> ComposeResult:
         yield Static(id="head")
@@ -192,7 +207,7 @@ class Home(Page):
         elif not rows:
             self.fill([(Text("Create your first krabice"), self.action_new)])
         else:
-            self.fill([(self.line(row), lambda row=row: self.app.push_screen(One(row["name"]))) for row in rows])
+            self.fill([(self.line(row), looks(lambda row=row: self.app.push_screen(One(row["name"])))) for row in rows])
 
     def columns(self, *cells) -> Table:
         small = self.size.width < 64  # then the memory and disk space are only in the krabice's own page
@@ -233,6 +248,9 @@ class Home(Page):
             self.app.command(f"Restarting “{name}”", name, "restart")
 
     def action_stop_idle(self) -> None:
+        if self.app.job:
+            self.app.wait()
+            return
         idle = [row["name"] for row in self.app.krabice or [] if row["kind"] == "idle"]
         if not idle:
             self.app.say("No krabice is idle.")
@@ -255,6 +273,7 @@ class Agents(Page):
 
     BINDINGS = [Binding("escape,q", "app.pop_screen", "Back"), Binding("n", "new", "New")]
     KEYS = "Enter choose   N new krabice   Esc back"
+    CHANGES = ("Enter", "N")
 
     def __init__(self, welcome: bool = False):
         super().__init__()
@@ -305,6 +324,7 @@ class One(Page):
                 Binding("escape,q", "back", "Back"), Binding("o", "run('open')", "Open"), Binding("s", "run('stop')", "Stop"),
                 Binding("r", "run('restart')", "Restart")]
     KEYS = "←→ tabs   ↑↓ settings   Enter change   O open   S stop   R restart   Esc back"
+    CHANGES = ("Enter", "O", "S", "R")
 
     def __init__(self, name: str):
         super().__init__()
@@ -421,7 +441,7 @@ class One(Page):
             for copy in open_work:
                 numbers = [f"{copy[key]} {word if copy[key] != 1 else word[:-1]}" for key, word in (("commits", "commits"), ("files", "files")) if copy[key]]
                 notes = ", ".join(numbers + ["uncommitted changes"] * copy["unsaved"])
-                rows.append(self.pair(copy["branch"] or "no branch", notes, lambda copy=copy: self.show_merge(copy), width=width))
+                rows.append(self.pair(copy["branch"] or "no branch", notes, looks(lambda copy=copy: self.show_merge(copy)), width=width))
         return rows + [self.heading("Danger zone", "bold red"), self.pair("Delete this krabice", "", lambda: self.run_command("delete"))]
 
     def show_merge(self, copy: dict) -> None:
@@ -555,10 +575,16 @@ class One(Page):
         on = self.values["backup"]
         rows = [self.heading("Git backups"),
                 self.pair(f"[{'✓' if on else ' '}] Save all commits at every start", "", lambda: self.run_command("backup", "off" if on else "on"), width=36)]
+        if on:
+            keep = str(self.values["backup_keep"])
+            rows.append(self.pair("Backups to keep for each project", keep, lambda: self.ask(
+                Write("How many backups should stay for each project?", keep, check=lambda typed: str(cli.backup_count(typed)),
+                      help=f"From 1 to {settings.MOST_BACKUPS}. Each one has all commits, so it is about as large as the project's Git data."),
+                lambda number: self.run_command("backup", "keep", number)), width=36))
         found = tools.backups(self.krabice, containers.state(self.krabice).get("backups", {}))
         for project in dict.fromkeys(one["project"] for one in found):
             rows.append(self.heading(project))
-            rows += [self.pair(common.ago(one["time"]), common.size(one["size"]), lambda one=one: self.show_backup(one)) for one in found if one["project"] == project]
+            rows += [self.pair(common.ago(one["time"]), common.size(one["size"]), looks(lambda one=one: self.show_backup(one))) for one in found if one["project"] == project]
         if saved := tools.t3_backups(self.krabice):
             rows.append(self.heading("T3's conversations, saved before an update"))
             rows += [self.pair(common.ago(one["time"]), common.size(one["size"])) for one in saved]
@@ -697,6 +723,7 @@ class KrabiceApp(App):
         self.log_lines: deque[str] = deque(maxlen=2000)
         self.said: list[str] = []
         self.job, self.since, self.result, self.result_style = "", 0.0, "", ""
+        self.asked_to_wait = -9.0
         self.open_questions: set[Future] = set()
 
     def on_mount(self) -> None:
@@ -775,11 +802,16 @@ class KrabiceApp(App):
         """Run a command as if it was typed after `krabice`."""
         self.do(title, lambda given: cli.dispatch(list(words), lambda _: given.with_words(list(words))))
 
+    def wait(self) -> None:
+        """Somebody chose something that isn't possible while krabice works."""
+        self.asked_to_wait = time.monotonic()
+
     def do(self, title: str, work) -> None:
         if self.job:
-            self.say(f"Wait until this is finished: {self.job}")
+            self.wait()
             return
         self.job, self.since, self.said = title, time.monotonic(), []
+        self.redraw()
         progress.cancelled.clear()
         self.run_worker(lambda: self._do(work), thread=True, group="job", exit_on_error=False)
 
@@ -800,12 +832,14 @@ class KrabiceApp(App):
         self.call_from_thread(self.finished, error)
 
     def finished(self, error: str) -> None:
-        self.job, self.result, self.result_style = "", "\n".join(self.said), ""
+        self.job, self.asked_to_wait = "", -9.0
+        self.result, self.result_style = "\n".join(self.said).strip(), ""
         if error:
             self.result = ""
             self.push_screen(Message("That didn't work", "\n".join([*self.said, error])))
-        elif len(self.said) > 1 or len(self.result) > self.size.width:
+        elif "\n" in self.result or len(self.result) > self.size.width - 2:
             self.push_screen(Message("Done", self.result))
+            self.result = self.result.splitlines()[0]
         self.redraw()  # the command may have changed settings, which refresh_now doesn't look at
         self.refresh_now()
 
@@ -834,7 +868,7 @@ class KrabiceApp(App):
     @work
     async def create_krabice(self) -> None:
         if self.job:
-            self.say(f"Wait until this is finished: {self.job}")
+            self.wait()
         elif answers := await new_krabice(self, cli.proposal()):
             self.do(f"Creating “{answers['name']}”", lambda given: cli.create(answers, given))
 
@@ -851,13 +885,13 @@ class KrabiceApp(App):
     def action_cancel(self) -> None:
         if self.job:
             progress.cancelled.set()
-            self.say("Cancelling…")
+            self.job = "Cancelling…"
         else:
             self.exit()
 
     def leave(self) -> None:
         if self.job:
-            self.say(f"Wait until this is finished, or press Ctrl+C to cancel: {self.job}")
+            self.wait()
         else:
             self.exit()
 

@@ -26,7 +26,6 @@ DEBIAN = ["deb.debian.org", "security.debian.org"]
 CACHE = SHARED / "cache"
 SKILLS = CONFIG / "skills"
 BACKUPS = DATA / "backups"
-KEEP_BACKUPS = 5
 
 
 def make(folder: Path, why: str) -> Path:
@@ -190,17 +189,26 @@ def _fill(bundle: Bundle, agreed: bool, renew: bool = False) -> None:
     if not bundle.script:
         make(target, f"{bundle.name} stores its files here once, for all krabice")
         return
+    # An installer writes what it installed to .version, and ends with 10 if there is nothing newer.
+    script, installed = hashlib.sha256(bundle.script_text.encode()).hexdigest()[:16], ""
+    if (target / ".version").is_file() and (target / ".script").is_file() and (target / ".script").read_text() == script:
+        installed = (target / ".version").read_text().strip()
     staging = SHARED / f".{bundle.key}.new"
     if staging.exists():
         shutil.rmtree(staging)
     make(staging, f"{bundle.name} is prepared here first, so a failed download changes nothing")
-    with workshop([(staging, bundle.inside, False)], {"SHARED": str(bundle.inside)}, f"Install {bundle.name}") as name:
+    with workshop([(staging, bundle.inside, False)], {"SHARED": str(bundle.inside), "INSTALLED": installed}, f"Install {bundle.name}") as name:
         code, output = podman.watch(
             f"Installing {bundle.name} for all krabice", ["podman", "exec", "--interactive", container(name), "sh"],
             f"Download {bundle.name}. The input is the script {short(bundle.place / bundle.script)}", stdin=bundle.script_text)
+    if code == 10 and installed:
+        show(f"There is no newer version of {bundle.name}", f"> delete {short(staging)}")
+        shutil.rmtree(staging)
+        return
     if code:
         shutil.rmtree(staging)
         raise KrabiceError(f"{bundle.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
+    write_file(staging / ".script", script, f"Remember which installer {bundle.name} came from")
     old = SHARED / f".{bundle.key}.old"
     if old.exists():
         shutil.rmtree(old)
@@ -371,10 +379,22 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
                 continue
             unfinished.rename(file)
             done[str(project)] = state
-            for old in sorted(target.glob(f"{label}-*.bundle"))[:-KEEP_BACKUPS]:
-                show(f"Keep only the last {KEEP_BACKUPS} backups", f"> delete {short(old)}")
-                old.unlink()
+    forget_backups(name, values["backup_keep"])
     return done, warnings
+
+
+def too_many_backups(name: str, keep: int) -> list[Path]:
+    """The oldest Git backups of each project, beyond the number to keep."""
+    projects: dict[str, list[Path]] = {}
+    for file in sorted((BACKUPS / name).glob("*.bundle")):
+        projects.setdefault(file.stem.rsplit("-", 2)[0], []).append(file)
+    return [file for files in projects.values() for file in files[:-keep]]
+
+
+def forget_backups(name: str, keep: int) -> None:
+    for old in too_many_backups(name, keep):
+        show(f"Keep only the last {keep} Git backups of each project", f"> delete {short(old)}")
+        old.unlink()
 
 
 # T3's data without what is large and can be made again. Working copies are in the projects' Git data,

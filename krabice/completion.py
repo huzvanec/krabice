@@ -61,7 +61,7 @@ def _for_action(action: str, rest: list[str], values: settings.Settings) -> list
         case ("bundle" | "apt"), 0:
             return ["install", "remove"]
         case "backup", 0:
-            return ["on", "off"]
+            return ["on", "off", "keep"]
         case "folder", 1:
             return FOLDER if adding else [folder["path"] for folder in values.folders]
         case "port", 1:

@@ -662,7 +662,7 @@ def running_note(name: str) -> dict:
 
 def _remember_running(name: str, **changes) -> None:
     write_file(RUNTIME / f"{name}.json", json.dumps({**running_note(name), **changes}),
-               f"Remember which settings “{name}” uses now, to notice later changes. This file is gone after a restart")
+               f"Remember which settings “{name}” uses now, to notice later changes. This file is gone when it stops")
 
 
 def _applied(values: settings.Settings, process: int) -> str:
@@ -904,7 +904,7 @@ def set_option(name: str, option: str, value) -> None:
     settings.change(name, lambda document: settings.set_option(document, option, value))
 
 
-# ---------------------------------------------------------------- tools
+# ---------------------------------------------------------------- software
 
 def install_software(name: str, packages: list[str], scripts: list[str], confirm, save) -> bool:
     """Install into the container, running or not. `confirm` gets the size, `save` changes the settings."""

@@ -4,7 +4,7 @@ import pytest
 from screen_app import ROWS, app, drive, text  # noqa: F401
 from textual.widgets import Tabs
 
-from krabice import cli, common, containers, screen, settings
+from krabice import cli, common, containers, network, questions, screen, settings
 from krabice.cli import dispatch as real_dispatch
 from krabice.common import KrabiceError
 from krabice.questions import Choose, Message
@@ -255,6 +255,65 @@ def test_every_tab_fits_the_window(app, size):
             assert any("↑↓" in line for line in shown) and "Esc" in "".join(shown[-6:]) and "command log" in "".join(shown[-3:])
             await press("right")
     drive(app, steps, size=size)
+
+
+def test_gray_while_it_works(app):  # noqa: F811
+    from krabice.questions import GRAY, Keys
+
+    async def steps(press, pilot):
+        await press("enter")
+        app.job, app.since = "Installing", 0.0
+        app.redraw()
+        await pilot.pause(0.2)
+        page = app.screen
+        styles = {str(option.prompt).strip().split("  ")[0]: option.prompt.style for option in page.query_one("OptionList")._options}
+        assert styles["Stop when idle"] == styles["Delete this krabice"] == GRAY != styles["Memory"]
+        assert page.query_one(Keys).gray == {"Enter", "O", "S", "R"}
+        await press("enter", "o", "s", "r")
+        assert not app.typed and app.screen is page and "Wait until this is finished" in text(app)
+        await press("right")
+        assert "/srv/docs" in text(app)  # looking around still works
+        await press("l")
+        assert "Command log" in text(app)
+        await press("escape", "left")
+        app.finished("")
+        await pilot.pause(0.2)
+        assert not page.query_one(Keys).gray and "Wait until" not in text(app)
+        await press("o")
+        assert app.typed.pop() == ["exams", "open"]
+    drive(app, steps)
+
+
+def test_done(app):  # noqa: F811
+    """A command to type has its own line, and the ranges of the local network fit on one."""
+    async def steps(press, pilot):
+        app.said = ["“exams” can now reach: Internet", "\nAllow it:\n  krabice exams host-port add <port>"]
+        app.finished("")
+        await pilot.pause(0.2)
+        assert "Done" in text(app) and "  krabice exams host-port add <port>  " in text(app)
+        await press("enter")
+        assert "Done" not in text(app) and "can now reach" in text(app) and "Allow it" not in text(app)
+        app.push_screen(questions.Reach("What may it reach?", network.PUBLIC_ONLY))
+        await pilot.pause(0.2)
+        assert any("10.0.0.0/8" in line and "100.64.0.0/10" in line for line in text(app).splitlines()), text(app)
+    drive(app, steps)
+
+
+def test_backups_to_keep(app):  # noqa: F811
+    async def steps(press, pilot):
+        await press("enter")
+        app.screen.query_one(Tabs).active = "backups"
+        await pilot.pause(0.2)
+        assert "Backups to keep" not in text(app)
+        containers.set_option("exams", "backup", True)
+        app.redraw()
+        await pilot.pause(0.2)
+        assert "Backups to keep for each project" in text(app)
+        await press("down", "enter", "backspace", *"99", "enter")
+        assert "from 1 to 50" in text(app) and not app.typed
+        await press("backspace", "backspace", *"12", "enter")
+        assert app.typed.pop() == ["exams", "backup", "keep", "12"]
+    drive(app, steps)
 
 
 def test_too_small_a_window(app):  # noqa: F811

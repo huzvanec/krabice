@@ -60,6 +60,23 @@ def test_failed_program_keeps_the_old_one(world, name):
     script.write_text("echo second > $SHARED/version\n")
 
 
+def test_nothing_is_downloaded_twice(world, name):
+    """An installer that says there is nothing newer keeps what is there. A changed installer always runs."""
+    folder = world.root / "config/krabice/bundles/twice"
+    folder.mkdir()
+    (folder / "bundle.toml").write_text('script = "install.sh"\nshared = "read"\n')
+    script = "[ \"$INSTALLED\" != 1.0 ] || exit 10\ndate +%s%N > $SHARED/made\necho 1.0 > $SHARED/.version\n"
+    (folder / "install.sh").write_text(script)
+    made, renew = world.root / "data/krabice/shared/twice/made", "from krabice import bundles; tools.renew(bundles.load('twice'))"
+    seen = []
+    for text in (script, script, script + "# changed\n"):
+        (folder / "install.sh").write_text(text)
+        done = python(world, renew)
+        assert done.returncode == 0, done.stderr
+        seen.append(made.read_text())
+    assert seen[0] == seen[1] != seen[2] and not list(made.parent.parent.glob(".twice*"))
+
+
 def test_update(world, name, foreign):
     before = foreign.state()
     never = world.new("never", "none", opened=False)

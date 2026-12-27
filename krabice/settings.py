@@ -13,12 +13,14 @@ from krabice.network import T3_PORT
 from krabice.sites import parse_site
 
 VERSION = 1
+MOST_BACKUPS = 50
 SHORTEST_IDLE = 5 * 60
 
 DEFAULTS = {
     "version": VERSION,
     "idle": "1h",
     "backup": False,
+    "backup_keep": 5,
     "agents": ["claude"],
     "t3": {"name": "", "theme": "", "port": 0},
     "git": {"name": "", "email": ""},
@@ -138,6 +140,9 @@ def check(document, where: str) -> tuple[dict, list[str]]:
         idle_seconds(result["idle"])
     except KrabiceError as error:
         fail("idle", str(error))
+
+    if not 1 <= result["backup_keep"] <= MOST_BACKUPS:
+        fail("backup_keep", f"this must be a number from 1 to {MOST_BACKUPS}.")
 
     for option in ("allowed", "blocked"):
         entries = []
@@ -301,6 +306,8 @@ def new_document(values: dict) -> str:
     backup = tomlkit.item(values["backup"])
     backup.comment("true saves the commits of your projects at every start")
     document["backup"] = backup
+    document["backup_keep"] = values["backup_keep"]
+    document["backup_keep"].comment("how many backups stay for each project")
     document["agents"] = values["agents"]
     for section in ("t3", "git", "network", "software"):
         table = tomlkit.table()

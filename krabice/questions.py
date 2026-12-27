@@ -20,6 +20,7 @@ from krabice.sites import covers, parse_site
 BACK = object()  # what a dialog returns after Esc
 DISCARD = object()  # after Q while a new krabice is being described
 KEY = "bold cyan"
+GRAY = "bright_black"  # what isn't available while krabice works
 
 
 class Keys(Static):
@@ -27,10 +28,16 @@ class Keys(Static):
 
     def __init__(self, text: str):
         super().__init__(id="keys")
-        self.parts = re.split(r" {3,}", text)
+        self.parts, self.gray = re.split(r" {3,}", text), frozenset()
 
     def on_mount(self) -> None:
         self.on_resize()
+
+    def turn_gray(self, keys) -> None:
+        """Show these keys as not available right now."""
+        if (keys := frozenset(keys)) != self.gray:
+            self.gray = keys
+            self.on_resize()
 
     def on_resize(self) -> None:
         shown, used = Text(), 0
@@ -39,16 +46,16 @@ class Keys(Static):
             if used and used + 2 + len(part) > (self.content_size.width or 80):
                 shown.append("\n")
                 used = 0
-            shown.append("  " if used else "").append(key, KEY).append(f" {words}", "dim")
+            shown.append("  " if used else "").append(key, GRAY if key in self.gray else KEY).append(f" {words}", GRAY if key in self.gray else "dim")
             used += len(part) + (2 if used else 0)
         self.update(shown)
 
 
-def wrapped(label, value: str, width: int, room: int) -> Text:
+def wrapped(label, value: str, width: int, room: int, indent: int = 2) -> Text:
     """A row with a label and a value, which goes on below itself if it is too long."""
-    parts = textwrap.wrap(value, max(room - width - 3, 12), break_on_hyphens=False)
-    text = Text("  ").append(label)
-    return text.append(" " * (width + 3 - len(text))).append(("\n" + " " * (width + 3)).join(parts), "dim")
+    parts = textwrap.wrap(value, max(room - width - indent - 1, 12), break_on_hyphens=False)
+    text = Text(" " * indent).append(label)
+    return text.append(" " * (width + indent + 1 - len(text))).append(("\n" + " " * (width + indent + 1)).join(parts), "dim")
 
 
 IDLE = ["10m", "30m", "1h", "2h", "3h", "12h", "never"]
@@ -125,8 +132,20 @@ class Dialog(ModalScreen):
 
 
 class Message(Dialog):
+    """Something to read. Lines that start with two spaces are commands to type, so they stand out."""
+
     BINDINGS = [Binding("enter", "back", "Close")]
     KEYS = "Enter close"
+
+    def content(self) -> ComposeResult:
+        text = Text()
+        for line in self.said.splitlines():
+            text.append(line + "\n", "cyan" if line.startswith("  krabice ") or line.startswith("  systemctl ") else "")
+        yield Static(text, id="said")
+
+    def __init__(self, title: str, said: str):
+        super().__init__(title)
+        self.said = said
 
 
 class Choose(Dialog):
@@ -256,10 +275,10 @@ class Reach(Dialog):
     def line(self, kind: str, value: str) -> Text:
         if kind == "tick":
             label = Text.assemble("[", ("✓" if self.rules[value] else " ", "green"), "] ", network.TICKS[value])
-            return wrapped(label, network.addresses(value), 18, min(self.app.size.width, 76) - 7)
+            return wrapped(label, network.addresses(value), 17, min(self.app.size.width, 80) - 4, indent=0)
         if kind == "add":
-            return Text("  + Always allow a site or address" if value == "allowed" else "  + Always block a site or address", "cyan")
-        return Text(f"  {'Always allowed' if kind == 'allowed' else 'Always blocked'}: {value}")
+            return Text("+ Always allow a site or address" if value == "allowed" else "+ Always block a site or address", "cyan")
+        return Text(f"{'Always allowed' if kind == 'allowed' else 'Always blocked'}: {value}")
 
     def action_change(self) -> None:
         kind, value = self.rows[self.query_one(OptionList).highlighted or 0]
