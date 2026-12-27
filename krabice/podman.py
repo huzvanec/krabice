@@ -180,7 +180,7 @@ def _build_base(*options: str, tell=None) -> str:
         log = DATA / "build.log"
         write_file(log, output, "Keep what the build printed, to find the problem")
         last = (output.splitlines() or ["No reason was given."])[-1]
-        raise KrabiceError(f"The base couldn't be built:\n  {last}\n  Check your internet connection. Details: {short(log)}")
+        raise KrabiceError(f"The base couldn't be built:\n  {last}\n  Often it is the internet connection. Details: {short(log)}")
     if tell and (about := [line for line in output.splitlines() if re.match(r"T3 Code [\d.]+ (is installed|doesn't work)", line)]):
         tell(about[-1])
     remove_old_bases()

@@ -14,7 +14,7 @@ def problems() -> list[str]:
     if os.getuid() == 0:
         return ["Run krabice as your ordinary user, without sudo."]
     needed = {
-        "podman": "podman", "newuidmap": "uidmap", "nft": "nftables", "pasta": "passt",
+        "podman": "podman", "catatonit": "catatonit", "newuidmap": "uidmap", "nft": "nftables", "pasta": "passt",
         "nsenter": "util-linux", "unshare": "util-linux", "git": "git", "systemd-run": "systemd",
     }
     missing = sorted({package for program, package in needed.items() if not shutil.which(program, path=path)})
@@ -32,8 +32,13 @@ def problems() -> list[str]:
                 f"sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 {user}"
             )
             break
-    if not Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}").is_dir():
+    session = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+    if not session.is_dir():
         found.append("There is no login session for your user. Log in normally, not with su or sudo.")
+    elif not Path("/usr/lib/systemd/user/dbus.socket").exists():
+        found.append("Your login session can't start services. Install what is missing with: sudo apt install dbus-user-session")
+    elif not (session / "bus").exists():  # it starts with the session, so not right after the installation
+        found.append("Your login session doesn't have its D-Bus connection yet, which Podman needs. Start it with: systemctl --user start dbus.socket")
     if not missing:
         version = podman.run("podman", "version", "--format", "{{.Client.Version}}", why="Does Podman work, and is it new enough?")
         if version.returncode:
