@@ -1,0 +1,8 @@
+name = "LaTeX (host)"
+contents = "your own TeX Live, mounted read-only"
+packages = ["perl", "fontconfig"]
+path = ["{folder}/bin/x86_64-linux"]
+
+[folder]
+places = ["~/.local/texlive/20*", "~/texlive/20*", "/usr/local/texlive/20*", "/opt/texlive/20*"]
+help = "Enter the TeX Live folder that contains “bin”, for example ~/.local/texlive/2026. krabice doesn't download TeX Live. The bundle “latex” has one from Debian."

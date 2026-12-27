@@ -1,2 +1,3 @@
-name = "PDF and Office"
+name = "Documents"
+contents = "libreoffice (cli), poppler-utils, qpdf"
 packages = ["poppler-utils", "qpdf", "libreoffice-writer-nogui", "libreoffice-calc-nogui", "libreoffice-impress-nogui", "fonts-liberation"]

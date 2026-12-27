@@ -1,2 +1,0 @@
-name = "LaTeX, small, from Debian"
-packages = ["texlive-latex-recommended", "texlive-fonts-recommended", "lmodern", "latexmk"]

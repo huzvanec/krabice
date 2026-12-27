@@ -1,5 +1,5 @@
-"""Descriptions of agents and tools that can be added to a krabice. This file reads them, and knows no
-particular one. Agents are in the folder `agents`, tools in `templates`. The owner can have both folders too."""
+"""Descriptions of what can be added to a krabice: bundles of software, and agents, which are bundles with a
+sign-in. This file reads them, and knows no particular one. The owner can have both folders too."""
 
 import glob
 import re
@@ -12,25 +12,27 @@ from krabice.common import CONFIG, DATA, HOME, KrabiceError, short
 from krabice.sites import parse_site
 
 PLACES = (CONFIG, Path(__file__).parent)  # the owner's own ones win over the ready-made ones
-FILES = {"agents": "agent.toml", "templates": "template.toml"}
+FILES = {"agents": "agent.toml", "bundles": "bundle.toml"}
 SHARED = DATA / "shared"
-INSIDE = Path("/opt/krabice")  # where a krabice sees shared tools
+INSIDE = Path("/opt/krabice")  # where a krabice sees shared software
 LOGINS = DATA / "logins"
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
 
 
 @dataclass
-class Template:
+class Bundle:
     key: str
-    source: Path
+    place: Path             # its folder
     name: str
+    contents: str = ""      # what is in it, in a few words
     packages: list[str] = field(default_factory=list)  # Debian packages
+    source: dict = field(default_factory=dict)         # where packages come from that Debian doesn't have: url, suite and key
     script: str = ""        # fills the shared folder once, or runs in every krabice if there is none
     shared: str = ""        # a folder for all krabice: "read" or "write"
     env: dict = field(default_factory=dict)
     path: list[str] = field(default_factory=list)      # folders with programs
     sites: list[str] = field(default_factory=list)     # open even without the tick for the internet
-    home: dict = field(default_factory=dict)  # files in the krabice's home: "skills", "about" or a file of the template
+    home: dict = field(default_factory=dict)  # files in the krabice's home: "skills", "about" or a file of the bundle
     agree: str = ""         # what the owner has to accept
     warning: str = ""       # what no longer works without it
     folder: dict = field(default_factory=dict)  # a folder the owner already has: places and help
@@ -47,16 +49,24 @@ class Template:
     @property
     def agent(self) -> bool:
         """Agents are chosen on their own, because they need a sign-in."""
-        return self.source.parent.name == "agents"
+        return self.place.parent.name == "agents"
 
     @property
     def own(self) -> bool:
         """Whether the owner made it, instead of coming with krabice."""
-        return self.source.parent.parent == PLACES[0]
+        return self.place.parent.parent == PLACES[0]
+
+    @property
+    def apt_source(self) -> str:
+        """The source in the format of apt, together with the key that signs it."""
+        if not self.source:
+            return ""
+        key = "\n".join(f" {line or '.'}" for line in (self.place / self.source["key"]).read_text().splitlines())
+        return f"Types: deb\nURIs: {self.source['url']}\nSuites: {self.source['suite']}\nComponents: main\nSigned-By:\n{key}\n"
 
     @property
     def script_text(self) -> str:
-        return (self.source / self.script).read_text() if self.script else ""
+        return (self.place / self.script).read_text() if self.script else ""
 
     @property
     def secret(self) -> Path:
@@ -70,17 +80,17 @@ class Template:
 
 
 KINDS = {"packages": list, "path": list, "sites": list, "env": dict, "home": dict, "folder": dict,
-         "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str}
+         "source": dict, "contents": str, "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str}
 
 
-def load(key: str) -> Template:
-    """An agent or a tool. They can't share a name, because each has one folder for all krabice."""
+def load(key: str) -> Bundle:
+    """An agent or a bundle. They can't share a name, because each has one folder for all krabice."""
     found = _files().get(key, [])
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", key) or key == "skills" or not found:
-        raise KrabiceError(f"There is no agent or template called “{key}”. The agents are: {', '.join(keys('agents'))}. "
-                           f"The templates are: {', '.join(keys('templates'))}")
+        raise KrabiceError(f"There is no agent or bundle called “{key}”. The agents are: {', '.join(keys('agents'))}. "
+                           f"The bundles are: {', '.join(keys('bundles'))}")
     if len({file.name for file in found}) > 1:
-        raise KrabiceError(f"“{key}” is the name of an agent and of a template. Rename one of them: {' or '.join(short(file.parent) for file in found)}")
+        raise KrabiceError(f"“{key}” is the name of an agent and of a bundle. Rename one of them: {' or '.join(short(file.parent) for file in found)}")
     source, where = found[0].parent, short(found[0])
 
     def wrong(option, problem):
@@ -98,12 +108,17 @@ def load(key: str) -> Template:
         if KINDS[option] is list and not all(isinstance(item, str) for item in value):
             wrong(option, "this must be a list of texts.")
     if bool(values.get("login")) != (found[0].name == FILES["agents"]):
-        wrong("login", "an agent needs a sign-in, and only agents have one. Agents are in the folder “agents”, tools in “templates”.")
+        wrong("login", "an agent needs a sign-in, and only agents have one. Agents are in the folder “agents”, everything else in “bundles”.")
     if values.get("shared", "") not in ("", "read", "write"):
         wrong("shared", "choose “read” or “write”.")
     for package in values.get("packages", []):
         if not PACKAGE.fullmatch(package):
             wrong("packages", f"“{package}” isn't a Debian package name.")
+    if apt := values.get("source"):
+        if set(apt) != {"url", "suite", "key"} or not all(isinstance(value, str) and value.isprintable() for value in apt.values()):
+            wrong("source", "it needs “url”, “suite” and “key”, all as texts.")
+        if not apt["url"].startswith("https://") or not (source / apt["key"]).is_file():
+            wrong("source", "the url must start with https://, and the key must be a file next to this one.")
     for variable, value in values.get("env", {}).items():
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable) or not isinstance(value, str):
             wrong("env", f"“{variable}” isn't a variable with a text.")
@@ -117,7 +132,7 @@ def load(key: str) -> Template:
         values["sites"] = [parse_site(site)[0] for site in values.get("sites", [])]
     except KrabiceError as error:
         wrong("sites", str(error))
-    return Template(key=key, source=source, **{"name": key, **values})
+    return Bundle(key=key, place=source, **{"name": key, **values})
 
 
 def _files() -> dict[str, list[Path]]:
@@ -131,23 +146,23 @@ def _files() -> dict[str, list[Path]]:
 
 
 def keys(kind: str = "") -> list[str]:
-    """All names, or those of the “agents” or “templates” only."""
+    """All names, or those of the “agents” or “bundles” only."""
     return sorted(key for key, files in _files().items() if not kind or files[0].name == FILES[kind])
 
 
-def agents() -> list[Template]:
+def agents() -> list[Bundle]:
     return sorted((load(key) for key in keys("agents")), key=lambda agent: agent.own)
 
 
-def tools() -> list[Template]:
+def software() -> list[Bundle]:
     """Those that are ticked at first come first, and the owner's own ones last."""
-    found = [load(key) for key in keys("templates")]
-    return sorted(found, key=lambda template: (template.own, template.key not in settings.DEFAULTS["tools"]["templates"]))
+    found = [load(key) for key in keys("bundles")]
+    return sorted(found, key=lambda bundle: (bundle.own, bundle.key not in settings.DEFAULTS["software"]["bundles"]))
 
 
-def find_folder(template: Template) -> str:
+def find_folder(bundle: Bundle) -> str:
     """Look for the owner's folder in the usual places. The newest version wins."""
-    for place in template.folder.get("places", []):
+    for place in bundle.folder.get("places", []):
         pattern = str(HOME / place[2:]) if place.startswith("~/") else place
         if found := sorted(path for path in glob.glob(pattern) if Path(path).is_dir()):
             return short(found[-1])

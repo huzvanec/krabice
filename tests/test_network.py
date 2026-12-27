@@ -112,13 +112,13 @@ def test_only_allowed_sites(world, name):
     # what the chosen tools need stays open
     assert not reaches(world, name, "registry.npmjs.org")
     path = world.settings(name)
-    path.write_text(path.read_text().replace("templates = []", 'templates = ["latex", "agent"]'))
-    folder = world.root / "config/krabice/templates/agent"
+    path.write_text(path.read_text().replace("bundles = []", 'bundles = ["latex", "agent"]'))
+    folder = world.root / "config/krabice/bundles/agent"
     folder.mkdir(parents=True)
-    (folder / "template.toml").write_text('sites = ["registry.npmjs.org"]\n')
+    (folder / "bundle.toml").write_text('sites = ["registry.npmjs.org"]\n')
     world.krabice("list")
     assert reaches(world, name, "registry.npmjs.org")
-    path.write_text(path.read_text().replace('templates = ["latex", "agent"]', "templates = []"))
+    path.write_text(path.read_text().replace('bundles = ["latex", "agent"]', "bundles = []"))
     for what, site in (("allowed", "github.com"), ("blocked", "api.github.com")):
         world.krabice(name, "net", what, "remove", site)
     assert not reaches(world, name, "github.com")
@@ -155,7 +155,7 @@ def test_all_combinations(world, name, server):
     path = world.settings(name)
     good = path.read_text()
     probes = {
-        "allowed device": fetch("10.77.0.2", 80), "blocked device": fetch("10.77.0.3", 80), "home": fetch("10.77.0.4", 80),
+        "allowed device": fetch("10.77.0.2", 80), "blocked device": fetch("10.77.0.3", 80), "local": fetch("10.77.0.4", 80),
         "computer": fetch("169.254.1.2", server), "ipv6": fetch(DEVICE6, 80),
         **{label: f"curl -s -m 6 -o /dev/null -w '%{{http_code}}' https://{site}/ | grep -v 000" for label, site in (
             ("allowed site", "github.com"), ("blocked site", "example.org"), ("internet", "example.com"), ("address", "1.1.1.1"))},
@@ -165,8 +165,8 @@ def test_all_combinations(world, name, server):
                           "print(s.recv(99) and 'answered')\nE",
     }
     wrong = []
-    for internet, computer, home in itertools.product((False, True), repeat=3):
-        ticks = {"internet": internet, "computer": computer, "home": home}
+    for internet, computer, local in itertools.product((False, True), repeat=3):
+        ticks = {"internet": internet, "computer": computer, "local": local}
         values = "\n".join(f"{key} = {json.dumps(value)}" for key, value in {**ticks, **LISTS}.items())
         path.write_text(re.sub(r"\[network\]\n.*?\n\n", f"[network]\n{values}\n\n", good, flags=re.S))
         assert "unknown" not in world.krabice("list").text

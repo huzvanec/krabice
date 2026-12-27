@@ -52,7 +52,7 @@ class World:
         # Only the tests that need agents and tools download them.
         defaults = self.root / "config/krabice/config.toml"
         defaults.parent.mkdir(parents=True)
-        defaults.write_text("agents = []\n[tools]\ntemplates = []\n")
+        defaults.write_text("agents = []\n[software]\nbundles = []\n")
 
     def folder(self, name, **files):
         path = self.work / name
@@ -115,6 +115,49 @@ class World:
         assert str(self.root) not in Path("/proc/self/mountinfo").read_text()
         assert str(self.root) not in run("podman", "unshare", "cat", "/proc/self/mountinfo").stdout
         shutil.rmtree(self.root)
+
+
+class Foreign:
+    """Containers of the user that have nothing to do with krabice, although some names look like it.
+    `state()` has everything about them that a mistake of krabice could change."""
+
+    def __init__(self, world):
+        name = f"foreign-{world.id}"
+        base = run(sys.executable, "-B", "-c", f"import sys; sys.path.insert(0, '{SOURCE}'); from krabice import podman; print(podman.base_image())",
+                   env=world.env, timeout=600).stdout.split()[-1]
+        self.image, self.volume, self.network = f"localhost/{name}", f"krabice-{name}", f"krabice-{name}"
+        self.containers = [f"krabice-{name}", f"krabice-{name}.old", f"krabice-workshop.{name}", name]
+        run("podman", "build", "-q", "-t", self.image, "-", stdin=f"FROM {base}\nLABEL krabice.recipe= krabice.name=\nRUN echo {name} > /theirs\nCMD [\"sleep\", \"infinity\"]\n")
+        run("podman", "volume", "create", self.volume)
+        run("podman", "network", "create", self.network)
+        for number, container in enumerate(self.containers):
+            result = run("podman", "run", "-d", "--name", container, "--label", "krabice.test=1", "--network", self.network, "--stop-timeout", "0",
+                         "-v", f"{self.volume}:/data", self.image)
+            assert result.returncode == 0, result.stderr
+            run("podman", "exec", "--user", "0", container, "sh", "-c", f"echo {number} >> /data/rows; echo inside > /inside")
+        run("podman", "stop", self.containers[-1])
+
+    def state(self):
+        shown = "{{.Id}} {{.Image}} {{.State.Status}} {{.State.Pid}} {{.State.StartedAt}} {{.RestartCount}} {{.NetworkSettings.Networks}} {{.Mounts}}"
+        found = [run("podman", "container", "inspect", "-f", shown.replace("{{.NetworkSettings.Networks}} ", ""), container).stdout for container in self.containers]
+        found += [run("podman", "exec", self.containers[0], "cat", "/data/rows", "/inside", "/theirs").stdout]
+        found += [run("podman", kind, "inspect", name).stdout for kind, name in (("volume", self.volume), ("network", self.network))]
+        found += [run("podman", "image", "inspect", "-f", "{{.Id}} {{.RepoTags}}", self.image).stdout]
+        assert all(part.strip(" \n[]") for part in found), found
+        return found
+
+    def close(self):
+        run("podman", "rm", "-f", "-t", "0", *self.containers)
+        run("podman", "volume", "rm", self.volume)
+        run("podman", "network", "rm", self.network)
+        run("podman", "rmi", self.image)
+
+
+@pytest.fixture(scope="module")
+def foreign(world):
+    made = Foreign(world)
+    yield made
+    made.close()
 
 
 @pytest.fixture(scope="module")

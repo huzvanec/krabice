@@ -4,7 +4,7 @@ import pytest
 from screen_app import app, drive, text  # noqa: F401
 from textual.widgets import OptionList
 
-from krabice import cli, network, screen, templates
+from krabice import cli, network, screen, bundles
 from krabice.questions import Choose, Dialog, Folder, Reach, Several
 
 
@@ -20,7 +20,7 @@ def created(app, tmp_path, monkeypatch):
 
 
 def usual(tmp_path):
-    return {"folder": str(tmp_path / "code/My Project"), "name": "my-project", "agents": ["claude"], "templates": ["python", "web"],
+    return {"folder": str(tmp_path / "code/My Project"), "name": "my-project", "agents": ["claude"], "bundles": ["python", "web"],
             "network": network.PUBLIC_ONLY, "idle": "1h", "git_name": "my-project agent", "git_email": "agent@my-project.invalid"}
 
 
@@ -34,7 +34,7 @@ def test_only_enter(app, created, tmp_path):
             seen.append(text(app))
             await press("enter")
         assert created == [usual(tmp_path)]
-        for number, part in enumerate(["Which folder", "Use ", "called?", "Which agents", "Sign in now?", "Which tools", "reach in the network?", "stop by itself?", "name in Git", "email in Git"]):
+        for number, part in enumerate(["Which folder", "Use ", "called?", "Which agents", "Sign in now?", "Which software", "reach in the network?", "stop by itself?", "name in Git", "email in Git"]):
             assert part in seen[number], seen[number]
         assert "New krabice, 1 of 8" in seen[0] and "New krabice, 8 of 8" in seen[-1]
         assert "Always included: bash" in seen[5]
@@ -88,7 +88,7 @@ def test_other_answers(app, created):
         await press("space", "enter")  # no agent
         assert isinstance(app.screen, Several)
         await press("space")  # Python: first says what no longer works
-        assert "Leave out Python (uv)?" in text(app)
+        assert "Leave out Python?" in text(app)
         await press("enter")
         assert sorted(app.screen.query_one("SelectionList").selected) == ["python", "web"]
         await press("space")
@@ -106,7 +106,7 @@ def test_other_answers(app, created):
         await press("escape", "up", "enter")
         await press("up", "enter", "enter", "enter")
         answers = created[0]
-        assert answers["agents"] == [] and answers["templates"] == ["web"] and answers["idle"] == "30m"
+        assert answers["agents"] == [] and answers["bundles"] == ["web"] and answers["idle"] == "30m"
         assert answers["network"] == {**network.PUBLIC_ONLY, "internet": False, "computer": True, "allowed": ["github.com"], "blocked": ["bad.example"]}
     drive(app, steps)
 
@@ -146,11 +146,11 @@ def test_sign_in_right_there(app, created, monkeypatch):
     drive(app, steps)
 
 
-def test_own_tools_and_agents_are_marked(app, created, tmp_path, monkeypatch):
-    monkeypatch.setattr(templates, "PLACES", (tmp_path / "own", templates.PLACES[1]))
-    for kind, extra in (("templates", ""), ("agents", "login = { command = ['x'], variable = 'X', pattern = 'x' }")):
-        (tmp_path / "own" / kind / "aaa").mkdir(parents=True) if kind == "templates" else (tmp_path / "own" / kind / "bbb").mkdir(parents=True)
-        (tmp_path / "own" / kind / ("aaa" if kind == "templates" else "bbb") / templates.FILES[kind]).write_text(f"name = 'My {kind}'\n{extra}")
+def test_own_bundles_and_agents_are_marked(app, created, tmp_path, monkeypatch):
+    monkeypatch.setattr(bundles, "PLACES", (tmp_path / "own", bundles.PLACES[1]))
+    for kind, extra in (("bundles", ""), ("agents", "login = { command = ['x'], variable = 'X', pattern = 'x' }")):
+        (tmp_path / "own" / kind / "aaa").mkdir(parents=True) if kind == "bundles" else (tmp_path / "own" / kind / "bbb").mkdir(parents=True)
+        (tmp_path / "own" / kind / ("aaa" if kind == "bundles" else "bbb") / bundles.FILES[kind]).write_text(f"name = 'My {kind}'\n{extra}")
 
     async def steps(press, pilot):
         def choices():
@@ -160,8 +160,8 @@ def test_own_tools_and_agents_are_marked(app, created, tmp_path, monkeypatch):
         await press("n", "enter", "enter", "enter")
         assert choices() == ["Claude Code", "My agents  added by you"] and "You can add your own agents in" in " ".join(text(app).replace("│", "").split())
         await press("enter", "enter")
-        assert choices()[-1] == "My templates  added by you" and not any("added by you" in label for label in choices()[:-1])
-        assert "You can add your own tools in" in " ".join(text(app).replace("│", "").split())
+        assert choices()[-1].split("  ")[0] == "My bundles" and choices()[-1].endswith("  added by you") and not any("added by you" in label for label in choices()[:-1])
+        assert "You can add your own bundles in" in " ".join(text(app).replace("│", "").split())
     drive(app, steps)
 
 

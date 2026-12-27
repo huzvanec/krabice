@@ -56,7 +56,7 @@ def container(name: str) -> str:
 
 def inspect(name: str, why: str = "") -> dict | None:
     """What Podman knows about a krabice's container. Containers that aren't from krabice are refused."""
-    result = run("podman", "container", "inspect", container(name), why=why or f"Is {name} running?")
+    result = run("podman", "container", "inspect", container(name), why=why or f"Is “{name}” running?")
     if result.returncode:
         if "no such container" in result.stderr.lower():
             return None
@@ -71,7 +71,7 @@ def inspect(name: str, why: str = "") -> dict | None:
 
 
 def inspect_any(name: str) -> dict:
-    return json.loads(run("podman", "container", "inspect", container(name), why=f"Find the network of {name}",
+    return json.loads(run("podman", "container", "inspect", container(name), why=f"Find the network of “{name}”",
                           check="The container is gone.").stdout)[0]
 
 
@@ -163,6 +163,7 @@ def _build_base(*options: str) -> str:
         write_file(log, output, "Keep what the build printed, to find the problem")
         last = (output.splitlines() or ["No reason was given."])[-1]
         raise KrabiceError(f"The base couldn't be built:\n  {last}\n  Check your internet connection. Details: {short(log)}")
+    remove_old_bases()
     return tag
 
 

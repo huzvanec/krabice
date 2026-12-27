@@ -18,28 +18,29 @@ SHORTEST_IDLE = 5 * 60
 DEFAULTS = {
     "version": VERSION,
     "idle": "1h",
+    "backup": False,
     "agents": ["claude"],
     "t3": {"name": "", "theme": "", "port": 0},
     "git": {"name": "", "email": ""},
-    "network": {"internet": True, "computer": False, "home": False, "allowed": [], "blocked": [], "computer_ports": []},
-    "tools": {"templates": ["python", "web"], "apt": [], "folders": {}},
+    "network": {"internet": True, "computer": False, "local": False, "allowed": [], "blocked": [], "host_ports": []},
+    "software": {"bundles": ["python", "web"], "apt": [], "folders": {}},
     "folders": [],
     "ports": [],
 }
 COMMENTS = {
     "network.internet": "all public addresses",
     "network.computer": "servers on this computer",
-    "network.home": "router, printer and other devices",
+    "network.local": "router, printer and other devices",
     "network.allowed": "always, whatever is true or false above",
     "network.blocked": "always, this wins over everything",
-    "network.computer_ports": "servers that listen only on this computer's 127.0.0.1, such as 5432",
+    "network.host_ports": "servers that listen only on this computer's 127.0.0.1, such as 5432",
 }
 ENTRIES = {
     "folders": {"path": "", "access": "write"},
     "ports": {"krabice": 0, "computer": 0},
 }
 CHOICES = {"folders.access": ("write", "read")}
-NUMBERS = ("network.computer_ports",)  # lists of numbers, all others are lists of texts
+NUMBERS = ("network.host_ports",)  # lists of numbers, all others are lists of texts
 KINDS = {bool: "true or false", str: "text in quotes", int: "a whole number", list: "a list", dict: "a section"}
 
 
@@ -117,7 +118,7 @@ def check(document, where: str) -> tuple[dict, list[str]]:
                 if not isinstance(given_value, list) or not all(isinstance(e, dict) for e in given_value):
                     fail(option, f"write each entry as its own [[{option}]] section.")
                 result[key] = [section(f"{option}.", entry, ENTRIES[option]) for entry in given_value]
-            elif option == "tools.folders":  # any template may have an entry here
+            elif option == "software.folders":  # any bundle may have an entry here
                 if not isinstance(given_value, dict):
                     fail(option, "this must be a section.")
                 result[key] = {name: value(option, path, "") for name, path in given_value.items()}
@@ -149,9 +150,9 @@ def check(document, where: str) -> tuple[dict, list[str]]:
                 entries.append(parsed)
         result["network"][option] = entries
 
-    for package in result["tools"]["apt"]:
+    for package in result["software"]["apt"]:
         if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", package):
-            fail("tools.apt", f"“{package}” isn't a Debian package name.")
+            fail("software.apt", f"“{package}” isn't a Debian package name.")
 
     paths = set()
     for entry in result["folders"]:
@@ -162,12 +163,12 @@ def check(document, where: str) -> tuple[dict, list[str]]:
             fail("folders.path", f"“{entry['path']}” is listed twice.")
         paths.add(path)
 
-    for port in result["network"]["computer_ports"]:
+    for port in result["network"]["host_ports"]:
         if not 1 <= port <= 65535:
-            fail("network.computer_ports", f"{port} isn't a port number from 1 to 65535.")
+            fail("network.host_ports", f"{port} isn't a port number from 1 to 65535.")
         if port == result["t3"]["port"]:
-            fail("network.computer_ports", f"{port} is the port of T3's own page, which agents must not reach.")
-    result["network"]["computer_ports"] = list(dict.fromkeys(result["network"]["computer_ports"]))
+            fail("network.host_ports", f"{port} is the port of T3's own page, which agents must not reach.")
+    result["network"]["host_ports"] = list(dict.fromkeys(result["network"]["host_ports"]))
 
     computer, inside = set(), set()
     for entry in result["ports"]:
@@ -226,7 +227,7 @@ def _last_good(name: str) -> Path:
 
 def remember(name: str) -> None:
     """Keep a copy of settings that work, for when the file gets broken later."""
-    write_file(_last_good(name), settings_file(name).read_text(), f"Keep a copy of the settings of {name}, because they work")
+    write_file(_last_good(name), settings_file(name).read_text(), f"Keep a copy of the settings of “{name}”, because they work")
 
 
 def load_working(name: str) -> Settings:
@@ -257,7 +258,7 @@ def change(name: str, edit) -> Settings:
     edit(document)
     text = tomlkit.dumps(document)
     check(parse(text, short(path)), short(path))
-    write_file(path, text, f"Save the settings of {name}")
+    write_file(path, text, f"Save the settings of “{name}”")
     return load(name)
 
 
@@ -297,8 +298,11 @@ def new_document(values: dict) -> str:
     document["version"] = VERSION
     document["idle"] = values["idle"]
     document["idle"].comment("such as 45m, 1h30m or never")
+    backup = tomlkit.item(values["backup"])
+    backup.comment("true saves the commits of your projects at every start")
+    document["backup"] = backup
     document["agents"] = values["agents"]
-    for section in ("t3", "git", "network", "tools"):
+    for section in ("t3", "git", "network", "software"):
         table = tomlkit.table()
         for key, value in values[section].items():
             if value != {}:

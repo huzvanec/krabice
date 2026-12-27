@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, folders, help, network, podman, settings, templates, tools
+from krabice import cli, common, folders, help, network, podman, settings, bundles, tools
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -83,9 +83,9 @@ def test_firewall_is_valid():
 
 
 def test_firewall_order():
-    text = rules("internet", "home", blocked=["1.2.3.4"])
+    text = rules("internet", "local", blocked=["1.2.3.4"])
     assert text.index("@blocked") < text.index("established")  # blocking cuts open connections too
-    order = ["@blocked reject", "ipv6 reject", "dport 53 reject", "@allowed accept", "@names accept", "@computer reject", "@home accept", "@never reject", "    accept\n  }"]
+    order = ["@blocked reject", "ipv6 reject", "dport 53 reject", "@allowed accept", "@names accept", "@computer reject", "@local accept", "@never reject", "    accept\n  }"]
     assert sorted(order, key=text.index) == order
     assert "8.8.4.4" in text
     text = rules(allowed=["10.1.2.3", "github.com"], blocked=["10.0.0.0/8"])
@@ -131,12 +131,12 @@ def test_missing_options_and_comments(file, own_home):
     assert values["idle"] == "1h" and values["t3"]["name"] == "touchpad" and values["folders"] == []
     settings.change("touchpad", lambda d: settings.add_entry(d, "folders", {"path": "~/code/touchpad", "access": "read"}))
     settings.change("touchpad", lambda d: settings.add_entry(d, "ports", {"krabice": 5173, "computer": 5173}))
-    values = settings.change("touchpad", lambda d: settings.set_option(d, "network.home", True))
+    values = settings.change("touchpad", lambda d: settings.set_option(d, "network.local", True))
     assert values.folders == [{"path": str(own_home / "code/touchpad"), "readonly": True}]
     text = path.read_text()
     assert "# my notes" in text and "# do not move" in text and "[[folders]]" in text
     values = settings.change("touchpad", lambda d: settings.remove_entry(d, "folders", lambda e: True))
-    assert values["folders"] == [] and values["ports"] and values["network"]["home"] is True
+    assert values["folders"] == [] and values["ports"] and values["network"]["local"] is True
     settings.change("touchpad", lambda d: settings.add_entry(d, "folders", {"path": "~/code/touchpad", "access": "read"}))
 
 
@@ -159,8 +159,8 @@ def test_unknown_option_is_kept(file):
     ("ports = [{ krabice = 0, computer = 5000 }]", "ports.krabice"), ("ports = [{ krabice = 80, computer = 80 }]", "1024"),
     ("ports = [{ krabice = 1, computer = 4101 }]", "4101"), ("ports = [{ krabice = 3773, computer = 5000 }]", "T3"),
     ("ports = [{ krabice = 1, computer = 5000 }, { krabice = 1, computer = 5001 }]", "twice"),
-    ("network = { computer_ports = [4101] }", "T3"), ("network = { computer_ports = ['x'] }", "whole number"), ("network = 3\nidle='1h'", "network"),
-    ("git = { name = \"a\\nb\" }", "git.name"), ("network = { allowed = ['*'] }", "network.allowed"), ("network = { home = 'yes' }", "true or false"),
+    ("network = { host_ports = [4101] }", "T3"), ("network = { host_ports = ['x'] }", "whole number"), ("network = 3\nidle='1h'", "network"),
+    ("git = { name = \"a\\nb\" }", "git.name"), ("network = { allowed = ['*'] }", "network.allowed"), ("network = { local = 'yes' }", "true or false"),
 ])
 def test_bad_files(file, wrong, told):
     text = FILE.replace("version = 1\n", "") if "version" in wrong else FILE
@@ -214,10 +214,50 @@ def test_mistakes_in_commands(monkeypatch):
     for words, told in [
         (["touchpda"], "touchpad"), (["touchpad", "opne"], "open"), (["open", "touchpad"], "krabice touchpad open"),
         (["touchpad", "stop", "now"], "now"), (["touchpad", "port", "add", "x"], "isn't a port"),
+        (["touchpad", "port", "add"], r"^Usage: krabice touchpad port add <port> \[--as <port>\] \[--network\]$"),
+        (["touchpad", "bundles"], "Did you mean “bundle”"), (["touchpad", "folders", "add"], "Did you mean “folder”"),
+        (["touchpad", "bundle", "instal", "latex"], "Did you mean “install”"), (["touchpad", "bundle", "install", "latx"], "Did you mean “latex”"),
+        (["touchpad", "apt", "install", "a;b"], "isn't a Debian package"), (["touchpad", "net", "local"], "Usage: krabice touchpad net local on"),
+        (["touchpad", "agent", "add", "claud"], "Did you mean “claude”"), (["touchpad", "backup", "yes"], "backup on\nUsage: krabice touchpad backup off"),
+        (["agents", "sign-in"], "^Usage: krabice agents sign-in <agent>$"), (["touchpad", "host-port", "add", "0"], "isn't a port"),
+        (["touchpad", "folder", "add", "/missing-folder"], "missing-folder"),
     ]:
-        monkeypatch.setattr(cli.containers, "sync_all", lambda: [])
+        # A mistake in the typed words is found before anything runs.
+        monkeypatch.setattr(cli.containers, "sync_all", lambda: pytest.fail("this came too early"))
         with pytest.raises(KrabiceError, match=told):
             cli.dispatch(words)
+
+
+def test_nouns_show_their_state(monkeypatch, file, capsys, tmp_path):
+    file(FILE + "allowed = ['github.com']\nhost_ports = [5432]\n[software]\nbundles = ['java21']\napt = ['gnuplot']\n")
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(cli.containers, "sync_all", lambda: [])
+    monkeypatch.setattr(cli.containers, "is_open", lambda name, info: False)
+    monkeypatch.setattr(cli.podman, "inspect", lambda name: None)
+    monkeypatch.setattr(cli.containers, "overview", lambda disk=True: [{"name": "touchpad", "status": "stopped"}])
+    monkeypatch.setattr(tools, "BACKUPS", tmp_path)
+    (tmp_path / "touchpad").mkdir()
+    (tmp_path / "touchpad" / f"{tools._label('/srv/site')}-20261227-101500.bundle").write_text("x")
+    monkeypatch.setattr(cli.containers, "state", lambda name: {"backups": {"/srv/site": "x"}})
+    for noun, told in (("net", ["[x] internet", "100.64.0.0/10", "github.com"]), ("bundle", ["temurin-21-jdk", "Others that you can install", "libreoffice"]),
+                       ("apt", ["gnuplot"]), ("host-port", ["localhost:5432"]), ("port", ["none"]), ("folder", ["none"]),
+                       ("agent", ["Claude Code"]), ("idle", ["without use", "stopped"]), ("backup", ["are off", "/srv/site", "-20261227-101500.bundle", "git clone"])):
+        cli.dispatch(["touchpad", noun])
+        shown = capsys.readouterr().out
+        assert all(part in shown for part in told), shown
+
+
+def test_package_source_of_a_bundle(tmp_path, monkeypatch):
+    java = bundles.load("java21")
+    assert "Signed-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n " in java.apt_source and "\n\n" not in java.apt_source
+    assert tools.install_sites(["temurin-21-jdk"], []) == [*tools.DEBIAN, "packages.adoptium.net"]
+    assert tools.install_sites(["gnuplot"], []) == tools.DEBIAN
+    monkeypatch.setattr(bundles, "PLACES", (tmp_path, bundles.PLACES[1]))
+    (tmp_path / "bundles/x").mkdir(parents=True)
+    for source in ("{ url = 'http://x', suite = 'a', key = 'bundle.toml' }", "{ url = 'https://x', suite = 'a', key = 'missing' }", "{ url = 'https://x' }"):
+        (tmp_path / "bundles/x/bundle.toml").write_text(f"source = {source}")
+        with pytest.raises(KrabiceError, match="source"):
+            bundles.load("x")
 
 
 def test_policy_turns_telemetry_off():
@@ -254,7 +294,7 @@ def test_help_after_every_command(monkeypatch, capsys):
         cli.dispatch(list(words))
         return capsys.readouterr().out
 
-    assert "What it can reach" in shown("help") or "what it can reach" in shown("help")
+    assert "completion" not in shown("help") and "what it can reach" in shown("help")
     for action in filter(None, help.ONE):
         text = shown("website", action, "--help")
         assert text.startswith(f"krabice <name> {action}") and text == shown(action, "-h") == shown("help", action) == shown("unknown", action, "--help")
@@ -269,17 +309,17 @@ def test_help_after_every_command(monkeypatch, capsys):
 
 
 def test_completion(monkeypatch, file, capsys):
-    file(FILE + "blocked = ['bad.example']\n[tools]\ntemplates = ['java21']\n")
+    file(FILE + "blocked = ['bad.example']\n[software]\nbundles = ['java21']\n")
     monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
 
     def fits(*typed):
-        cli.dispatch(["completion", "words", *typed])
+        cli.dispatch(["__complete", *typed])
         return capsys.readouterr().out.split()
 
     assert "touchpad" in fits("") and "new" in fits("") and fits("to") == ["touchpad"] and fits("up") == ["update"]
-    assert fits("touchpad", "st") == ["stop"] and fits("touchpad", "open", "--") == ["--sign-in", "--help"]
-    assert "latex" in fits("touchpad", "install", "template", "") and "java21" not in fits("touchpad", "install", "template", "") and "claude" not in fits("touchpad", "install", "template", "")
-    assert fits("touchpad", "remove", "template", "") == ["java21"]
+    assert fits("touchpad", "st") == ["start", "stop"] and fits("touchpad", "open", "--") == ["--sign-in", "--help"]
+    assert "latex" in fits("touchpad", "bundle", "install", "") and "java21" not in fits("touchpad", "bundle", "install", "") and "claude" not in fits("touchpad", "bundle", "install", "")
+    assert fits("touchpad", "bundle", "remove", "") == ["java21"]
     assert fits("touchpad", "net", "blocked", "remove", "") == ["bad.example"]
     assert fits("touchpad", "folder", "add", "~/co") == ["<folder>"] == fits("new", "name", "")
     assert fits("nobody", "") == [] and fits("help", "id") == ["idle"]
@@ -287,32 +327,32 @@ def test_completion(monkeypatch, file, capsys):
 
 def test_agents_and_tools_are_separate():
     usual = settings.defaults()
-    assert usual["agents"] == ["claude"] and usual["tools"]["templates"] == ["python", "web"]
-    assert [agent.key for agent in templates.agents()] == ["claude"]
-    names = [tool.key for tool in templates.tools()]
+    assert usual["agents"] == ["claude"] and usual["software"]["bundles"] == ["python", "web"]
+    assert [agent.key for agent in bundles.agents()] == ["claude"]
+    names = [tool.key for tool in bundles.software()]
     assert names[:2] == ["python", "web"] and {"java21", "java25", "android"} < set(names) and "claude" not in names
     needed = tools.needed_sites(settings.Settings("x", usual))
     assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == "Web development" and needed["pypi.org"] == "Python"
 
 
 def test_the_folder_decides_what_is_an_agent(tmp_path, monkeypatch):
-    monkeypatch.setattr(templates, "PLACES", (tmp_path, templates.PLACES[1]))
+    monkeypatch.setattr(bundles, "PLACES", (tmp_path, bundles.PLACES[1]))
 
     def write(kind, name, text):
         (tmp_path / kind / name).mkdir(parents=True)
-        (tmp_path / kind / name / templates.FILES[kind]).write_text(text)
+        (tmp_path / kind / name / bundles.FILES[kind]).write_text(text)
 
     login = "login = { command = ['x'], variable = 'X', pattern = 'x' }"
     write("agents", "mine", login)
-    write("templates", "tool", "packages = ['hello']")
-    assert [agent.key for agent in templates.agents()] == ["claude", "mine"] and templates.load("mine").agent
-    assert not templates.load("tool").agent and "tool" in templates.keys("templates") and "tool" not in templates.keys("agents")
+    write("bundles", "tool", "packages = ['hello']")
+    assert [agent.key for agent in bundles.agents()] == ["claude", "mine"] and bundles.load("mine").agent
+    assert not bundles.load("tool").agent and "tool" in bundles.keys("bundles") and "tool" not in bundles.keys("agents")
     write("agents", "no-login", "")
-    write("templates", "with-login", login)
-    write("templates", "claude", "packages = ['hello']")
+    write("bundles", "with-login", login)
+    write("bundles", "claude", "packages = ['hello']")
     for name, text in (("no-login", "needs a sign-in"), ("with-login", "needs a sign-in"), ("claude", "Rename one"), ("nothing", "The agents are")):
         with pytest.raises(KrabiceError, match=text):
-            templates.load(name)
+            bundles.load(name)
 
 
 def test_a_new_base_is_always_the_newest():

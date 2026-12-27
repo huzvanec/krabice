@@ -1,4 +1,5 @@
-name = "Web development (Node.js, npm, pnpm)"
+name = "Web development"
+contents = "node, npm, npx, pnpm"
 script = "install.sh"
 shared = "read"
 path = ["{shared}/bin"]

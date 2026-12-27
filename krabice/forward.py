@@ -2,9 +2,9 @@
 
 Runs as a service of the owner's systemd, named after the krabice and the port. It ends with the krabice.
 
-    forward.py out <container pid> <port inside> <port on the computer> [network]
+    forward.py krabice-to-host <container pid> <port inside> <port on the computer> [network]
         A web server inside becomes available on the computer: only there, or for all devices in the network.
-    forward.py in <container pid> <port>
+    forward.py host-to-krabice <container pid> <port>
         A server on the computer's own 127.0.0.1 becomes available inside, at the same port.
 """
 
@@ -91,7 +91,7 @@ if __name__ == "__main__":
     way, pid, port, *more = sys.argv[1:]
     try:
         krabice = os.pidfd_open(int(pid))
-        if way == "out":
+        if way == "krabice-to-host":
             listener = listen("0.0.0.0" if more[1:] == ["network"] else "127.0.0.1", int(more[0]))
             enter(krabice)
         else:

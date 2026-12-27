@@ -9,12 +9,12 @@ from conftest import run
 
 @pytest.fixture(scope="module")
 def name(world):
-    template = world.root / "config/krabice/templates/agent"
-    template.mkdir(parents=True)
-    (template / "template.toml").write_text('script = "install.sh"\nshared = "read"\n')
-    (template / "install.sh").write_text("echo first > $SHARED/version\n")
+    bundle = world.root / "config/krabice/bundles/agent"
+    bundle.mkdir(parents=True)
+    (bundle / "bundle.toml").write_text('script = "install.sh"\nshared = "read"\n')
+    (bundle / "install.sh").write_text("echo first > $SHARED/version\n")
     name = world.new("update", world.folder("project"), opened=False)
-    world.krabice(name, "install", "template", "agent", "--yes")
+    world.krabice(name, "bundle", "install", "agent", "--yes")
     world.krabice(name, "open")
     return name
 
@@ -52,23 +52,25 @@ except containers.KrabiceError as error: print(error)""")
 
 
 def test_failed_program_keeps_the_old_one(world, name):
-    script = world.root / "config/krabice/templates/agent/install.sh"
+    script = world.root / "config/krabice/bundles/agent/install.sh"
     script.write_text("echo half > $SHARED/version; echo no network; exit 1\n")
-    done = python(world, "from krabice import templates\ntry: tools.renew(templates.load('agent'))\nexcept containers.KrabiceError as error: print(error)")
+    done = python(world, "from krabice import bundles\ntry: tools.renew(bundles.load('agent'))\nexcept containers.KrabiceError as error: print(error)")
     assert "no network" in done.stdout
     assert world.agent(name, "cat /opt/krabice/agent/version").stdout == "first\n"
     script.write_text("echo second > $SHARED/version\n")
 
 
-def test_update(world, name):
+def test_update(world, name, foreign):
+    before = foreign.state()
     never = world.new("never", "none", opened=False)
     old = image(name)
     world.krabice("update", ok=False)  # asks first, because a krabice runs
     text = run("python3", "-B", world.source / "bin/krabice", "update", "--yes", env=world.env, timeout=170)
     assert text.returncode == 0, text.stdout + text.stderr
-    assert f"{name} is updated." in text.stdout and f"{never} was never opened" in text.stdout
+    assert f"“{name}” is updated." in text.stdout and f"“{never}” was never opened" in text.stdout
     assert image(name) != old and answers(world, name)
     assert world.agent(name, "cat /opt/krabice/agent/version").stdout == "second\n"
+    assert foreign.state() == before
     assert list((world.root / f"data/krabice/backups/{name}").glob("t3-*.tar.gz"))
     # Another krabice of this user, outside the test, may still need the old base.
     others = old in run("podman", "ps", "-a", "--format", "{{.Image}}").stdout.split()

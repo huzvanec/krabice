@@ -167,6 +167,8 @@ def test_container_of_an_older_version_is_replaced(world, name):
     old = f"localhost/krabice-test-{world.id}"
     made = run("podman", "build", "-q", "--label", "krabice.recipe=older", "-t", old, "-", stdin=f"FROM {image}\nUSER 0\nRUN rm /usr/local/bin/krabice-t3-settings /usr/local/bin/krabice-idle\n")
     assert made.returncode == 0, made.stderr
+    unused = "localhost/krabice:20200101"  # an old base that nothing uses any more
+    run("podman", "build", "-q", "--label", "krabice.recipe=oldest", "-t", unused, "-", stdin=f"FROM {image}\nENV OLD=1\n")
     try:
         options = json.loads(run("podman", "container", "inspect", f"krabice-{name}").stdout)[0]["Config"]["CreateCommand"]
         run("podman", "rm", f"krabice-{name}")
@@ -181,5 +183,6 @@ def test_container_of_an_older_version_is_replaced(world, name):
         world.krabice(name, "open")
         now = json.loads(run("podman", "container", "inspect", f"krabice-{name}").stdout)[0]
         assert now["ImageName"] == image and list((world.root / f"data/krabice/backups/{name}").glob("t3-*.tar.gz"))
+        assert run("podman", "image", "exists", unused).returncode == 1 and run("podman", "image", "exists", old).returncode == 0
     finally:
         run("podman", "rmi", old)

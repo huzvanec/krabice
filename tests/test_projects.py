@@ -25,7 +25,7 @@ def name(world):
     repository(project / "nested")
     name = world.new("git", project)
     for tool in ("web", "python"):  # into a running one
-        world.krabice(name, "install", "template", tool)
+        world.krabice(name, "bundle", "install", tool)
     return name
 
 
@@ -56,8 +56,11 @@ def test_git_still_works(world, name):
 
 def test_backup(world, name):
     backups = world.root / "data/krabice/backups" / name
+    assert not backups.exists() and "are off" in world.krabice(name, "backup").text  # nobody asked for them
+    world.krabice(name, "backup", "on")
     before = set(backups.glob("*.bundle"))
-    assert len(before) == 2  # made at the first open: the project and the one inside
+    assert len(before) == 2  # made at once: the project and the one inside
+    world.agent(name, f"cd {world.work}/alpha; git commit -q --allow-empty -m four; cd nested && git commit -q --allow-empty -m more")
     world.krabice(name, "stop")
     world.krabice(name, "open")
     after = set(backups.glob("*.bundle"))
@@ -68,16 +71,18 @@ def test_backup(world, name):
     newest = max(p for p in after if p.name.startswith("alpha-"))
     restored = world.root / "restored"
     assert run("git", "clone", "-q", newest, restored).returncode == 0
-    assert run("git", "-C", restored, "log", "--format=%s").stdout.split() == ["three", "two", "one"]
+    assert run("git", "-C", restored, "log", "--format=%s").stdout.split() == ["four", "three", "two", "one"]
     assert run("git", "-C", restored, "branch", "-r").stdout.count("agent") == 1
     assert world.agent(name, f"ls {backups}; ls {backups.parent}").stdout == ""
     assert not list(backups.glob("*.part"))
+    shown = world.krabice(name, "backup").text
+    assert "are on" in shown and shown.count(".bundle") == len(after) and "work/alpha\n" in shown
 
 
 def test_shared_downloads(world, name):
     other = world.new("second", world.folder("beta"), opened=False)
     for tool in ("web", "python"):
-        assert "Downloading" not in world.krabice(other, "install", "template", tool).text  # Node.js and uv are stored once
+        assert "Downloading" not in world.krabice(other, "bundle", "install", tool).text  # Node.js and uv are stored once
     world.krabice(other, "open")
     assert len(list((world.root / "data").rglob("bin/node"))) == 1
     cache = world.root / "data/krabice/shared/cache"

@@ -1,6 +1,7 @@
 """The dialogs of the screen, and the questions for a new krabice."""
 
 import re
+import textwrap
 from pathlib import Path
 
 from rich.text import Text
@@ -12,7 +13,7 @@ from textual.widgets import Input, OptionList, SelectionList, Static
 from textual.widgets.option_list import Option
 from textual.widgets.selection_list import Selection
 
-from krabice import cli, folders, network, settings, templates, tools
+from krabice import cli, folders, network, settings, bundles, tools
 from krabice.common import HOME, KrabiceError, short
 from krabice.sites import covers, parse_site
 
@@ -21,23 +22,51 @@ DISCARD = object()  # after Q while a new krabice is being described
 KEY = "bold cyan"
 
 
-def keys_text(text: str) -> Text:
-    """“Enter choose   Esc back” with the keys in colour and the words dim."""
-    shown = Text()
-    for part in re.split(r" {3,}", text):
-        key, _, words = part.partition(" ")
-        shown.append("   " if shown else "").append(key, KEY).append(f" {words}", "dim")
-    return shown
+class Keys(Static):
+    """“Enter choose   Esc back” with the keys in colour and the words dim. A key stays together with its words."""
+
+    def __init__(self, text: str):
+        super().__init__(id="keys")
+        self.parts = re.split(r" {3,}", text)
+
+    def on_mount(self) -> None:
+        self.on_resize()
+
+    def on_resize(self) -> None:
+        shown, used = Text(), 0
+        for part in self.parts:
+            key, _, words = part.partition(" ")
+            if used and used + 2 + len(part) > (self.content_size.width or 80):
+                shown.append("\n")
+                used = 0
+            shown.append("  " if used else "").append(key, KEY).append(f" {words}", "dim")
+            used += len(part) + (2 if used else 0)
+        self.update(shown)
+
+
+def wrapped(label, value: str, width: int, room: int) -> Text:
+    """A row with a label and a value, which goes on below itself if it is too long."""
+    parts = textwrap.wrap(value, max(room - width - 3, 12), break_on_hyphens=False)
+    text = Text("  ").append(label)
+    return text.append(" " * (width + 3 - len(text))).append(("\n" + " " * (width + 3)).join(parts), "dim")
+
+
 IDLE = ["10m", "30m", "1h", "2h", "3h", "12h", "never"]
 
 
-def shown_name(template: templates.Template) -> Text:
-    """The name of an agent or a tool. The owner's own ones are marked."""
-    return Text(template.name).append("  added by you" if template.own else "", "dim")
+def shown_name(bundle: bundles.Bundle) -> Text:
+    """The name of an agent or a bundle. The owner's own ones are marked."""
+    return Text(bundle.name).append("  added by you" if bundle.own else "", "dim")
+
+
+def with_contents(found: list[bundles.Bundle]) -> list[tuple[str, Text]]:
+    """Bundles to choose from, in two columns: the name, and what is in it."""
+    width = max((len(bundle.name) for bundle in found), default=0) + 2
+    return [(bundle.key, Text(bundle.name.ljust(width)).append(bundle.contents, "dim").append("  added by you" if bundle.own else "", "dim")) for bundle in found]
 
 
 def add_your_own(kind: str) -> str:
-    return f"You can add your own {'agents' if kind == 'agents' else 'tools'} in {short(templates.PLACES[0] / kind)}."
+    return f"You can add your own {kind} in {short(bundles.PLACES[0] / kind)}."
 
 
 class Dialog(ModalScreen):
@@ -58,7 +87,7 @@ class Dialog(ModalScreen):
                 yield Static(Text(self.help), id="help")
             yield from self.content()
             yield Static("", id="wrong")
-            yield Static(keys_text(self.keys), id="keys")
+            yield Keys(self.keys)
 
     def content(self) -> ComposeResult:
         yield from ()
@@ -188,7 +217,7 @@ class Several(Dialog):
             if answer is not True:
                 menu.select(value)
 
-        label = dict(self.options)[value]
+        label = str(dict(self.options)[value]).partition("  ")[0]
         self.app.push_screen(yes_or_no(f"Leave out {label}?\n{self.careful[value]}"), use)
 
     def action_done(self) -> None:
@@ -211,6 +240,9 @@ class Reach(Dialog):
     def on_mount(self) -> None:
         self.fill()
 
+    def on_resize(self) -> None:
+        self.fill()
+
     def fill(self) -> None:
         self.rows = [("tick", tick) for tick in network.TICKS]
         for kind in ("allowed", "blocked"):
@@ -223,10 +255,10 @@ class Reach(Dialog):
 
     def line(self, kind: str, value: str) -> Text:
         if kind == "tick":
-            label, what = network.TICKS[value]
-            return Text.assemble("[", ("✓" if self.rules[value] else " ", "green"), "] ", label.ljust(15), (what, "dim"))
+            label = Text.assemble("[", ("✓" if self.rules[value] else " ", "green"), "] ", network.TICKS[value])
+            return wrapped(label, network.addresses(value), 18, min(self.app.size.width, 76) - 7)
         if kind == "add":
-            return Text("+ Always allow a site or address" if value == "allowed" else "+ Always block a site or address", "cyan")
+            return Text("  + Always allow a site or address" if value == "allowed" else "  + Always block a site or address", "cyan")
         return Text(f"  {'Always allowed' if kind == 'allowed' else 'Always blocked'}: {value}")
 
     def action_change(self) -> None:
@@ -334,7 +366,7 @@ ALWAYS = "Always included: bash, git, ripgrep, jq, curl, plain Python and other 
 
 async def sign_in_now(app, chosen: list[str], frame: str):
     """Offer the sign-in for chosen agents that miss it. Returns them, or BACK or DISCARD."""
-    for agent in [templates.load(key) for key in chosen]:
+    for agent in [bundles.load(key) for key in chosen]:
         if agent.secret.exists():
             continue
         ask = Choose(f"You aren't signed in to {agent.name} yet. Sign in now?",
@@ -367,12 +399,12 @@ async def new_krabice(app, answers: dict) -> dict | None:
         ("folder", folder),
         ("name", lambda: Write("What is the krabice called?", answers["name"], check=cli.new_name,
                                help="Lowercase letters, digits and hyphens. T3's address contains the name.")),
-        ("agents", lambda: Several("Which agents may it use?", [(agent.key, shown_name(agent)) for agent in templates.agents()], answers["agents"],
+        ("agents", lambda: Several("Which agents may it use?", [(agent.key, shown_name(agent)) for agent in bundles.agents()], answers["agents"],
                                    help="You sign in once for all krabice. A tick only means that this one may use the agent. "
                                         + add_your_own("agents"))),
-        ("templates", lambda: Several("Which tools does it need?", [(tool.key, shown_name(tool)) for tool in templates.tools()],
-                                      answers["templates"], help=f"{ALWAYS} You can add and remove tools at any time. {add_your_own('templates')}",
-                                      careful={tool.key: tool.warning for tool in templates.tools() if tool.warning})),
+        ("bundles", lambda: Several("Which software does it need?", with_contents(bundles.software()),
+                                    answers["bundles"], help=f"{ALWAYS} You can add and remove software at any time. {add_your_own('bundles')}",
+                                    careful={bundle.key: bundle.warning for bundle in bundles.software() if bundle.warning})),
         ("network", lambda: Reach("What may it reach in the network?", answers["network"])),
         ("idle", lambda: IdleTime("When should it stop by itself?", answers["idle"],
                                   help="Only when no agent works or waits, T3 is closed, and nobody uses an opened port.")),

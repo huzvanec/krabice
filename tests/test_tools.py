@@ -1,4 +1,4 @@
-"""Debian packages, templates, logins and shared folders."""
+"""Debian packages, bundles, logins and shared folders."""
 
 import os
 import pty
@@ -13,17 +13,17 @@ from conftest import SOURCE, run, wait_until
 TOKEN = "fake-login-" + "x" * 70
 
 
-def template(world, name, text, agent=False, **files):
-    folder = world.root / "config/krabice" / ("agents" if agent else "templates") / name
+def bundle(world, name, text, agent=False, **files):
+    folder = world.root / "config/krabice" / ("agents" if agent else "bundles") / name
     folder.mkdir(parents=True)
-    (folder / ("agent.toml" if agent else "template.toml")).write_text(text)
+    (folder / ("agent.toml" if agent else "bundle.toml")).write_text(text)
     for file, content in files.items():
         (folder / file.replace("_", ".")).write_text(content)
 
 
 @pytest.fixture(scope="module")
 def name(world):
-    template(world, "agent", '''
+    bundle(world, "agent", '''
         name = "Fake agent"
         script = "install.sh"
         shared = "read"
@@ -32,7 +32,7 @@ def name(world):
         env = { AGENT_HOME = "{shared}/x", QUIET = "it's \\"quiet\\"" }
         home = { ".agent/skills" = "skills", ".agent/ABOUT.md" = "about", ".agent/config" = "config" }
         login = { command = ["fakeagent", "login"], variable = "FAKE_TOKEN", pattern = "fake-login-x{70}" }
-        ''', agent=True, config="from the template", install_sh='''
+        ''', agent=True, config="from the bundle", install_sh='''
         set -e
         ls -A ~ /home/*/* 2>/dev/null | grep -c marker && exit 1
         curl -s -m 3 http://169.254.1.2:22 && exit 1
@@ -40,7 +40,7 @@ def name(world):
         printf '#!/bin/sh\\nprintf "Your token:\\\\r\\\\n\\\\033[1m%%s\\\\033[0m\\\\r\\\\n" ''' + TOKEN + '''\\n' > "$SHARED/bin/fakeagent"
         chmod +x "$SHARED/bin/fakeagent"
         ''')
-    template(world, "inside", '''
+    bundle(world, "inside", '''
         packages = ["hello"]
         script = "in.sh"
         env = { INSIDE = "yes" }
@@ -58,13 +58,13 @@ def name(world):
 
 def test_package(world, name):
     assert world.agent(name, "sl --version; figlet x").returncode != 0
-    refused = world.krabice(name, "install", "apt", "figlet", ok=False)  # nobody there to agree
+    refused = world.krabice(name, "apt", "install", "figlet", ok=False)  # nobody there to agree
     assert re.search(r"figlet needs [\d.]+ (kB|MB)", refused.text)
-    world.krabice(name, "install", "apt", "figlet", "--yes")
+    world.krabice(name, "apt", "install", "figlet", "--yes")
     assert world.agent(name, "figlet x").returncode == 0
     assert "figlet" in world.settings(name).read_text()
-    assert "Unable to locate" in world.krabice(name, "install", "apt", "no-such-package-x", "--yes", ok=False).text
-    world.krabice(name, "install", "apt", "figlet;id", "--yes", ok=False)
+    assert "Unable to locate" in world.krabice(name, "apt", "install", "no-such-package-x", "--yes", ok=False).text
+    world.krabice(name, "apt", "install", "figlet;id", "--yes", ok=False)
     assert "no-such" not in world.settings(name).read_text()
 
 
@@ -90,23 +90,23 @@ def test_debian_is_open_only_while_installing(world, name):
     world.krabice(name, "net", "internet", "off")
     probe = "curl -s -m 5 -o /dev/null http://deb.debian.org/"
     assert world.agent(name, probe).returncode != 0
-    world.krabice(name, "install", "template", "inside", "--yes")
+    world.krabice(name, "bundle", "install", "inside", "--yes")
     assert world.agent(name, "hello").returncode == 0
     assert world.agent(name, probe).returncode != 0
     world.krabice(name, "net", "internet", "on")
 
 
 def test_network_stays_as_it_is_when_debian_is_open_anyway(world, name):
-    text = world.krabice(name, "install", "apt", "hello", "--yes").stderr
+    text = world.krabice(name, "apt", "install", "hello", "--yes").stderr
     assert "nft" not in text and "Debian's servers" not in text
-    text = world.krabice(name, "remove", "apt", "hello").stderr
+    text = world.krabice(name, "apt", "remove", "hello").stderr
     assert "nft" not in text
 
 
 def test_killed_installation_does_not_leave_debian_open(world, name):
-    template(world, "waits", 'script = "in.sh"', in_sh="touch /etc/waits; sleep 15")
+    bundle(world, "waits", 'script = "in.sh"', in_sh="touch /etc/waits; sleep 15")
     world.krabice(name, "net", "internet", "off")
-    process = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/krabice", name, "install", "template", "waits", "--yes"],
+    process = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/krabice", name, "bundle", "install", "waits", "--yes"],
                                env=world.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     probe = "curl -s -m 5 -o /dev/null http://deb.debian.org/"
     try:
@@ -129,7 +129,7 @@ def test_script_in_a_new_container_sees_nothing(world, name):
     assert world.agent(name, "cat /etc/inside; ls /etc/saw-project /etc/saw-logins").stdout == "INSIDE=yes\n"
 
 
-def test_agent_template_and_login(world, name):
+def test_agent_bundle_and_login(world, name):
     result = world.krabice(name, "agent", "add", "agent")
     assert "restart" in result.text
     # Sign in, in a real terminal
@@ -164,16 +164,16 @@ def test_agent_template_and_login(world, name):
         echo $AGENT_HOME; touch /opt/krabice/x""")
     lines = result.stdout.splitlines()
     assert lines[:3] == [TOKEN, "it's \"quiet\"", "runs"], len(lines)
-    assert lines[3:5] == ["a skill", "from the template"] and lines[-1] == "/opt/krabice/agent/x", lines[3:]
+    assert lines[3:5] == ["a skill", "from the bundle"] and lines[-1] == "/opt/krabice/agent/x", lines[3:]
     assert result.stderr.count("Read-only") == 3
     # a login terminal has the same programs
     assert world.agent(name, "bash -lc 'command -v fakeagent'").returncode == 0
 
 
-def test_login_only_for_krabice_with_the_template(world, name):
+def test_login_only_for_krabice_with_the_bundle(world, name):
     other = world.new("other", world.folder("beta"), opened=False)
     text = world.settings(other).read_text()
-    world.settings(other).write_text(re.sub(r"templates = .*", "templates = []", text))
+    world.settings(other).write_text(re.sub(r"bundles = .*", "bundles = []", text))
     world.krabice(other, "open")
     result = world.agent(other, f"cat /run/krabice/env; ls {world.root}/data/krabice/logins; ls {world.root}/data/krabice/shared /opt/krabice")
     assert "fake" not in result.stdout and "cache" in result.stdout.split() and result.stdout.split()[-1] == "skills"
@@ -181,18 +181,18 @@ def test_login_only_for_krabice_with_the_template(world, name):
 
 
 def test_removed_tools_are_gone(world, name):
-    world.krabice(name, "remove", "apt", "figlet")
-    world.krabice(name, "remove", "template", "inside")
+    world.krabice(name, "apt", "remove", "figlet")
+    world.krabice(name, "bundle", "remove", "inside")
     assert world.agent(name, "figlet x").returncode == 0
     world.krabice(name, "stop")
     world.krabice(name, "open")
     assert world.agent(name, "figlet x; hello; cat /etc/inside").stdout == ""
 
 
-def test_failing_template_keeps_the_old_container(world, name):
+def test_failing_bundle_keeps_the_old_container(world, name):
     before = run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout
-    template(world, "broken", 'script = "b.sh"', b_sh="echo it is broken; exit 3")
-    assert "it is broken" in world.krabice(name, "install", "template", "broken", "--yes", ok=False).text
+    bundle(world, "broken", 'script = "b.sh"', b_sh="echo it is broken; exit 3")
+    assert "it is broken" in world.krabice(name, "bundle", "install", "broken", "--yes", ok=False).text
     assert "broken" not in world.settings(name).read_text()
     assert run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout == before
     assert world.agent(name, "true").returncode == 0

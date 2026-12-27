@@ -1,4 +1,4 @@
-"""Installing what templates ask for, signing in, and backing up Git data."""
+"""Installing what bundles ask for, signing in, and backing up Git data."""
 
 import getpass
 import hashlib
@@ -15,11 +15,12 @@ from contextlib import contextmanager
 from fcntl import ioctl
 from pathlib import Path
 from struct import pack
+from urllib.parse import urlsplit
 
-from krabice import folders, network, podman, templates
+from krabice import folders, network, podman, bundles
 from krabice.common import CONFIG, DATA, HOME, KrabiceError, expand, lock, short, show, size, write_file
 from krabice.podman import REDUCED_RIGHTS, container, execute, run
-from krabice.templates import INSIDE, SHARED, Template
+from krabice.bundles import INSIDE, SHARED, Bundle
 
 DEBIAN = ["deb.debian.org", "security.debian.org"]
 CACHE = SHARED / "cache"
@@ -35,22 +36,22 @@ def make(folder: Path, why: str) -> Path:
     return folder
 
 
-def chosen(values) -> list[Template]:
-    return [templates.load(key) for key in dict.fromkeys([*values["agents"], *values["tools"]["templates"]])]
+def chosen(values) -> list[Bundle]:
+    return [bundles.load(key) for key in dict.fromkeys([*values["agents"], *values["software"]["bundles"]])]
 
 
 def wanted(values) -> dict:
     """What has to be installed in the container itself."""
-    packages = [*values["tools"]["apt"], *(package for t in chosen(values) for package in t.packages)]
+    packages = [*values["software"]["apt"], *(package for t in chosen(values) for package in t.packages)]
     return {"packages": sorted(set(packages)), "scripts": [t.key for t in chosen(values) if t.script and not t.shared]}
 
 
 def needed_sites(values) -> dict[str, str]:
-    """The sites that the chosen agents and tools can't work without, and which of them needs it."""
+    """The sites that the chosen agents and bundles can't work without, and which of them needs it."""
     found: dict[str, list[str]] = {}
-    for template in chosen(values):
-        for site in template.sites:
-            found.setdefault(site, []).append(template.name.partition(" (")[0])
+    for bundle in chosen(values):
+        for site in bundle.sites:
+            found.setdefault(site, []).append(bundle.name.partition(" (")[0])
     return {site: ", ".join(names) for site, names in found.items()}
 
 
@@ -58,11 +59,11 @@ def sites(values) -> list[str]:
     return list(needed_sites(values))
 
 
-def owner_folder(template: Template, values) -> Path:
-    path = values["tools"]["folders"].get(template.key, "")
+def owner_folder(bundle: Bundle, values) -> Path:
+    path = values["software"]["folders"].get(bundle.key, "")
     if not path:
-        raise KrabiceError(f"The template “{template.key}” needs a folder. {template.folder.get('help', '')}\n"
-                       f"  Remove the template and install it again, or set it under [tools.folders].")
+        raise KrabiceError(f"The bundle “{bundle.key}” needs a folder. {bundle.folder.get('help', '')}\n"
+                       f"  Remove the bundle and install it again, or set it under [software.folders].")
     return folders.check_folder(expand(path), system_too=True)
 
 
@@ -71,11 +72,11 @@ def connections(values) -> list[dict]:
     # pnpm and uv link projects to the cache by its full path, so it has the computer's path in the krabice too.
     found = [(make(CACHE, "Downloaded libraries go here once, for all krabice"), CACHE, False),
              (make(SKILLS, "Put your own skills for agents here. Every krabice can read them"), INSIDE / "skills", True)]
-    for template in chosen(values):
-        if template.shared:
-            found.append((template.shared_folder, template.inside, template.shared == "read"))
-        if template.folder:
-            place = owner_folder(template, values)
+    for bundle in chosen(values):
+        if bundle.shared:
+            found.append((bundle.shared_folder, bundle.inside, bundle.shared == "read"))
+        if bundle.folder:
+            place = owner_folder(bundle, values)
             found.append((place, place, True))
     return [{"path": str(path), "target": str(target), "readonly": readonly} for path, target, readonly in found]
 
@@ -91,29 +92,29 @@ def variables(name: str, values) -> tuple[dict, list[str]]:
         "PIP_CACHE_DIR": CACHE / "pip",
         "GRADLE_USER_HOME": CACHE / "gradle/krabice" / name,
     }, [], []
-    places = values["tools"]["folders"]
+    places = values["software"]["folders"]
     places = {key: str(expand(path)) for key, path in places.items()}
-    for template in chosen(values):
-        found |= {key: template.fill(value, places) for key, value in template.env.items()}
-        programs += [template.fill(path, places) for path in template.path]
-        if template.login and not template.secret.exists():
-            warnings.append(f"{template.name} isn't signed in. Sign in with: krabice agents sign-in {template.key}")
-        elif template.login:
-            found[template.login["variable"]] = template.secret.read_text().strip()
+    for bundle in chosen(values):
+        found |= {key: bundle.fill(value, places) for key, value in bundle.env.items()}
+        programs += [bundle.fill(path, places) for path in bundle.path]
+        if bundle.login and not bundle.secret.exists():
+            warnings.append(f"{bundle.name} isn't signed in. Sign in with: krabice agents sign-in {bundle.key}")
+        elif bundle.login:
+            found[bundle.login["variable"]] = bundle.secret.read_text().strip()
     found["PATH"] = ":".join([*programs, "/usr/local/bin:/usr/bin:/bin"])
     return {key: str(value) for key, value in found.items()}, warnings
 
 
 def home_files(values) -> dict:
     found = {}
-    for template in chosen(values):
-        for path, what in template.home.items():
+    for bundle in chosen(values):
+        for path, what in bundle.home.items():
             if what == "skills":
                 found[path] = {"link": str(INSIDE / "skills")}
             elif what == "about":
                 found[path] = {"link": "/etc/krabice/about.md"}
             else:
-                found[path] = {"text": (template.source / what).read_text()}
+                found[path] = {"text": (bundle.place / what).read_text()}
     return found
 
 
@@ -124,9 +125,9 @@ def set_network(name: str, rules: dict, extra: list[str] = (), why: str = "") ->
     process = podman.inspect_any(name)["State"]["Pid"]
     text = network.firewall(rules, network.computer_addresses(), list(extra))
     run("podman", "unshare", "nsenter", "-t", process, "-n", "nft", "-f", "-", stdin=text,
-        why=f"{why or f'Limit what {name} can reach'}. The input is the network rules", check="The network rules couldn't be set.")
+        why=f"{why or f'Limit what “{name}” can reach'}. The input is the network rules", check="The network rules couldn't be set.")
     execute(name, "krabice-dns", stdin=network.resolver(rules, list(extra)), network=True,
-            why=f"Start the name server of {name}. The input is the allowed and blocked sites",
+            why=f"Start the name server of “{name}”. The input is the allowed and blocked sites",
             check="The krabice's DNS server couldn't be started.")
 
 
@@ -167,46 +168,46 @@ def workshop(mounts: list[tuple[Path, Path, bool]], environment: dict, why: str)
         run("podman", "rm", "--force", "--time", "0", container(name), why="The short-lived container isn't needed any more")
 
 
-def fill(template: Template, agreed: bool = False) -> None:
-    """Prepare the folder that all krabice share. This happens once per template."""
-    if template.shared and not template.shared_folder.exists():
+def fill(bundle: Bundle, agreed: bool = False) -> None:
+    """Prepare the folder that all krabice share. This happens once per bundle."""
+    if bundle.shared and not bundle.shared_folder.exists():
         with lock("shared"):  # another krabice may be preparing the same folder right now
-            _fill(template, agreed)
+            _fill(bundle, agreed)
 
 
-def renew(template: Template) -> None:
+def renew(bundle: Bundle) -> None:
     """Install the newest version for all krabice. The old one stays in use if that fails."""
     with lock("shared"):
-        _fill(template, True, renew=True)
+        _fill(bundle, True, renew=True)
 
 
-def _fill(template: Template, agreed: bool, renew: bool = False) -> None:
-    target = template.shared_folder
+def _fill(bundle: Bundle, agreed: bool, renew: bool = False) -> None:
+    target = bundle.shared_folder
     if target.exists() and not renew:
         return
-    if template.agree and not agreed:
-        raise KrabiceError(f"{template.agree}\n  Agree by installing it with: krabice <name> install template {template.key}")
-    if not template.script:
-        make(target, f"{template.name} stores its files here once, for all krabice")
+    if bundle.agree and not agreed:
+        raise KrabiceError(f"{bundle.agree}\n  Agree by installing it with: krabice <name> bundle install {bundle.key}")
+    if not bundle.script:
+        make(target, f"{bundle.name} stores its files here once, for all krabice")
         return
-    staging = SHARED / f".{template.key}.new"
+    staging = SHARED / f".{bundle.key}.new"
     if staging.exists():
         shutil.rmtree(staging)
-    make(staging, f"{template.name} is prepared here first, so a failed download changes nothing")
-    with workshop([(staging, template.inside, False)], {"SHARED": str(template.inside)}, f"Install {template.name}") as name:
+    make(staging, f"{bundle.name} is prepared here first, so a failed download changes nothing")
+    with workshop([(staging, bundle.inside, False)], {"SHARED": str(bundle.inside)}, f"Install {bundle.name}") as name:
         code, output = podman.watch(
-            f"Installing {template.name} for all krabice", ["podman", "exec", "--interactive", container(name), "sh"],
-            f"Download {template.name}. The input is the script {short(template.source / template.script)}", stdin=template.script_text)
+            f"Installing {bundle.name} for all krabice", ["podman", "exec", "--interactive", container(name), "sh"],
+            f"Download {bundle.name}. The input is the script {short(bundle.place / bundle.script)}", stdin=bundle.script_text)
     if code:
         shutil.rmtree(staging)
-        raise KrabiceError(f"{template.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
-    old = SHARED / f".{template.key}.old"
+        raise KrabiceError(f"{bundle.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
+    old = SHARED / f".{bundle.key}.old"
     if old.exists():
         shutil.rmtree(old)
     if target.exists():
         target.rename(old)
     staging.rename(target)
-    show(f"{template.name} is complete, so all krabice can use it", f"> {'replace' if old.exists() else 'create'} {short(target)}")
+    show(f"{bundle.name} is complete, so all krabice can use it", f"> {'replace' if old.exists() else 'create'} {short(target)}")
     if old.exists():
         shutil.rmtree(old)
 
@@ -215,10 +216,39 @@ def admin(name: str) -> list[str]:
     return ["podman", "exec", "--interactive", "--user", "0", "--privileged", container(name), *REDUCED_RIGHTS]
 
 
+def _sources(packages: list[str]) -> dict[str, str]:
+    """Where packages come from that Debian doesn't have: the text for apt, and the site."""
+    found = {}
+    for bundle in map(bundles.load, bundles.keys("bundles")):
+        if bundle.source and set(bundle.packages) & set(packages):
+            found[bundle.apt_source] = urlsplit(bundle.source["url"]).hostname
+    return found
+
+
+def install_sites(packages: list[str], scripts: list[str]) -> list[str]:
+    """What has to be reachable while this is installed."""
+    return [*DEBIAN, *_sources(packages).values(), *(site for key in scripts for site in bundles.load(key).sites)]
+
+
+@contextmanager
+def _with_sources(name: str, packages: list[str]):
+    """Let apt know other package sources, only while it needs them."""
+    text, file = "\n".join(_sources(packages)), "/etc/apt/sources.list.d/krabice.sources"
+    if text:
+        run(*admin(name), "sh", "-c", f"cat > {file}", stdin=text, check="The package source couldn't be added.",
+            why=f"These packages come from {', '.join(sorted(set(_sources(packages).values())))}. The input is that source and its key")
+    try:
+        yield
+    finally:
+        if text:
+            run(*admin(name), "rm", "-f", file, why="That source isn't needed any more")
+
+
 def package_size(name: str, packages: list[str]) -> str:
     """What apt says about the size, or an error if a package doesn't exist."""
-    result = run(*admin(name), "krabice-install", "--size", *packages, timeout=180,
-                 why=f"How large is {', '.join(packages)}? This installs nothing")
+    with _with_sources(name, packages):
+        result = run(*admin(name), "krabice-install", "--size", *packages, timeout=180,
+                     why=f"How large is {', '.join(packages)}? This installs nothing")
     if errors := [line[3:] for line in result.stdout.splitlines() if line.startswith("E: ") and "Abort" not in line]:
         raise KrabiceError(f"Debian can't install this: {errors[0]}")
     if result.returncode:
@@ -230,42 +260,43 @@ def package_size(name: str, packages: list[str]) -> str:
 def install(name: str, what: dict, values) -> None:
     """Install packages and run scripts in a running container."""
     if what["packages"]:
-        code, output = podman.watch(f"Installing {', '.join(what['packages'][:3])}{' and more' * (len(what['packages']) > 3)}",
-                                    [*admin(name), "krabice-install", *what["packages"]], f"Install Debian packages in {name}")
+        with _with_sources(name, what["packages"]):
+            code, output = podman.watch(f"Installing {', '.join(what['packages'][:3])}{' and more' * (len(what['packages']) > 3)}",
+                                        [*admin(name), "krabice-install", *what["packages"]], f"Install packages in “{name}”")
         if code:
             errors = [line for line in output.splitlines() if line.startswith("E:")] or output.splitlines()[-1:]
             raise KrabiceError("The packages couldn't be installed:\n  " + "\n  ".join(errors))
     for key in what["scripts"]:
-        template = templates.load(key)
-        exports = "".join(f"export {k}='{v}'\n" for k, v in template.env.items() if "'" not in v)
-        code, output = podman.watch(f"Installing {template.name}", [*admin(name), "sh"],
-                                    f"Install {template.name}. The input is the script {short(template.source / template.script)}",
-                                    stdin=exports + template.script_text)
+        bundle = bundles.load(key)
+        exports = "".join(f"export {k}='{v}'\n" for k, v in bundle.env.items() if "'" not in v)
+        code, output = podman.watch(f"Installing {bundle.name}", [*admin(name), "sh"],
+                                    f"Install {bundle.name}. The input is the script {short(bundle.place / bundle.script)}",
+                                    stdin=exports + bundle.script_text)
         if code:
-            raise KrabiceError(f"{template.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
+            raise KrabiceError(f"{bundle.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
 
 
 # ---------------------------------------------------------------- signing in
 
-def sign_in(template: Template) -> None:
+def sign_in(bundle: Bundle) -> None:
     """Run the agent's own sign-in, and keep only the token it prints."""
-    fill(template)
-    programs = ":".join(template.fill(path, {}) for path in template.path)
-    environment = {key: template.fill(value, {}) for key, value in template.env.items()}
+    fill(bundle)
+    programs = ":".join(bundle.fill(path, {}) for path in bundle.path)
+    environment = {key: bundle.fill(value, {}) for key, value in bundle.env.items()}
     environment["PATH"] = f"{programs}:/usr/local/bin:/usr/bin:/bin"
-    with workshop([(template.shared_folder, template.inside, True)], environment, f"Sign in to {template.name}") as name:
-        command = ["podman", "exec", "--interactive", "--tty", container(name), *template.login["command"]]
-        podman.show_command(command, f"{template.name}'s own sign-in. krabice keeps the token it prints at the end")
-        secret = _read_secret(command, template.login["pattern"])
+    with workshop([(bundle.shared_folder, bundle.inside, True)], environment, f"Sign in to {bundle.name}") as name:
+        command = ["podman", "exec", "--interactive", "--tty", container(name), *bundle.login["command"]]
+        podman.show_command(command, f"{bundle.name}'s own sign-in. krabice keeps the token it prints at the end")
+        secret = _read_secret(command, bundle.login["pattern"])
     if not secret:
-        raise KrabiceError(f"{template.name} wasn't signed in. Try again with: krabice agents sign-in {template.key}")
-    make(template.secret.parent, f"Only your user can open this folder. It holds the sign-in for {template.name}")
-    write_file(template.secret, secret, f"Store the token of {template.name} for all krabice that may use it")
+        raise KrabiceError(f"{bundle.name} wasn't signed in. Try again with: krabice agents sign-in {bundle.key}")
+    make(bundle.secret.parent, f"Only your user can open this folder. It holds the sign-in for {bundle.name}")
+    write_file(bundle.secret, secret, f"Store the token of {bundle.name} for all krabice that may use it")
 
 
-def sign_out(template: Template) -> None:
-    show(f"Forget the sign-in for {template.name}", f"> delete {short(template.secret)}")
-    template.secret.unlink()
+def sign_out(bundle: Bundle) -> None:
+    show(f"Forget the sign-in for {bundle.name}", f"> delete {short(bundle.secret)}")
+    bundle.secret.unlink()
 
 
 def _read_secret(command: list[str], pattern: str) -> str:
@@ -291,8 +322,28 @@ def _read_secret(command: list[str], pattern: str) -> str:
 
 # ---------------------------------------------------------------- Git backups
 
+def _label(project: str) -> str:
+    """The start of the names of a project's backup files."""
+    return f"{Path(project).name}-{hashlib.sha256(project.encode()).hexdigest()[:6]}"
+
+
+def backups(name: str, projects) -> list[dict]:
+    """The saved commits of each project, the newest first. `projects` are the known ones, by path."""
+    known, found = {_label(project): short(project) for project in projects}, []
+    for file in (BACKUPS / name).glob("*.bundle"):
+        label, day, clock = file.stem.rsplit("-", 2)
+        found.append({"project": known.get(label, label.rpartition("-")[0]), "file": file, "size": file.stat().st_size,
+                      "time": time.mktime(time.strptime(day + clock, "%Y%m%d%H%M%S"))})
+    return sorted(found, key=lambda one: (one["project"], -one["time"]))
+
+
+def t3_backups(name: str) -> list[dict]:
+    """T3's conversations from before the last updates, the newest first."""
+    return [{"file": file, "size": file.stat().st_size, "time": file.stat().st_mtime} for file in sorted((BACKUPS / name).glob("t3-*.tar.gz"), reverse=True)]
+
+
 def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
-    """Save each project's commits as a bundle where no krabice can reach it. Git runs inside the krabice,
+    """Save each project's commits as one file where no krabice can reach it. Git runs inside the krabice,
     because a project's Git settings can start programs."""
     done, warnings = dict(notes), []
     for folder in values.folders:
@@ -303,11 +354,11 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
             if not refs.stdout.strip():
                 continue  # no commits yet
             state = hashlib.sha256(refs.stdout.encode()).hexdigest()[:16]
-            label = f"{project.name}-{hashlib.sha256(str(project).encode()).hexdigest()[:6]}"
+            label = _label(str(project))
             target = BACKUPS / name
             if done.get(str(project)) == state and any(target.glob(f"{label}-*.bundle")):
                 continue
-            make(target, f"Backups of {name}. No krabice can see this folder")
+            make(target, f"Backups of “{name}”. No krabice can see this folder")
             file = target / f"{label}-{time.strftime('%Y%m%d-%H%M%S')}.bundle"
             command = ["podman", "exec", container(name), "git", "-C", str(project), "bundle", "create", "--quiet", "-", "--all", "HEAD"]
             show(f"Back up the commits of {short(project)}", f"$ {shlex.join(command)} > {short(file)}")
@@ -334,10 +385,10 @@ KEEP_T3_BACKUPS = 2
 
 def back_up_t3(name: str, folder: Path) -> Path:
     """Save T3's conversations and settings of a stopped krabice."""
-    target = make(BACKUPS / name, f"Backups of {name}. No krabice can see this folder")
+    target = make(BACKUPS / name, f"Backups of “{name}”. No krabice can see this folder")
     file = target / f"t3-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
     run("tar", "--create", "--gzip", "--file", file, "--directory", folder, *(f"--exclude=./{path}" for path in NOT_IN_BACKUP), ".",
-        why=f"Back up T3's conversations and settings of {name}", timeout=900, check="T3's data couldn't be backed up.")
+        why=f"Back up T3's conversations and settings of “{name}”", timeout=900, check="T3's data couldn't be backed up.")
     file.chmod(0o600)
     for old in sorted(target.glob("t3-*.tar.gz"))[:-KEEP_T3_BACKUPS]:
         show(f"Keep only the last {KEEP_T3_BACKUPS} of these backups", f"> delete {short(old)}")
@@ -366,7 +417,7 @@ def remove_gradle_folder(name: str) -> None:
             os.close(parent)
             parent = following
         shutil.rmtree(name, dir_fd=parent)
-        show(f"Only {name} used this Gradle folder", f"> delete {short(CACHE / 'gradle/krabice' / name)}")
+        show(f"Only “{name}” used this Gradle folder", f"> delete {short(CACHE / 'gradle/krabice' / name)}")
     except OSError:
         pass  # this krabice never used Gradle, or somebody replaced the folder
     finally:

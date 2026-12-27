@@ -1,2 +1,2 @@
-# The prompt of `krabice <name> shell`: red, because an administrator can break this krabice.
-PS1='\[\e[31m\]administrator of \h:\w#\[\e[0m\] '
+# The prompt of `krabice <name> shell`
+PS1='\u@\h:\w\$ '

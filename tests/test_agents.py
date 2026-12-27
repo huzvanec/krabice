@@ -37,7 +37,7 @@ def test_without_node_and_uv(world):
 
 def test_two_krabice_prepare_the_same_shared_folder(world):
     names = [world.new(name, world.folder(name), opened=False) for name in ("java1", "java2")]
-    commands = [[sys.executable, "-B", SOURCE / "bin/krabice", name, "install", "template", "android", "--yes"] for name in names]
+    commands = [[sys.executable, "-B", SOURCE / "bin/krabice", name, "bundle", "install", "android", "--yes"] for name in names]
     running = [subprocess.Popen(command, env=world.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                for command in commands]
     for process in running:
@@ -45,19 +45,19 @@ def test_two_krabice_prepare_the_same_shared_folder(world):
         assert process.returncode == 0, output[-1500:]
     world.krabice(names[0], "open")
     result = world.agent(names[0], ". /run/krabice/env; java -version 2>&1; ls $ANDROID_HOME/licenses; touch $ANDROID_HOME/x")
-    assert 'openjdk version "21' in result.stdout and "android-sdk-license" in result.stdout and not result.stderr
+    assert "Temurin-21." in result.stdout and "android-sdk-license" in result.stdout and not result.stderr
 
 
 @pytest.mark.parametrize("signal", [1, 9])
 def test_ended_command_leaves_nothing_behind(world, signal):
     """A closed terminal lets krabice tidy up. After a hard kill, the next command does it."""
-    folder = world.root / "config/krabice/templates" / f"slow{signal}"
+    folder = world.root / "config/krabice/bundles" / f"slow{signal}"
     folder.mkdir(parents=True)
-    (folder / "template.toml").write_text('script = "s.sh"\nshared = "read"\n')
+    (folder / "bundle.toml").write_text('script = "s.sh"\nshared = "read"\n')
     (folder / "s.sh").write_text("echo started; sleep 300")
     name = world.new(f"slow{signal}", world.folder(f"slow{signal}"), opened=False)
     text = world.settings(name).read_text()
-    world.settings(name).write_text(text.replace("templates = []", f'templates = ["slow{signal}"]'))
+    world.settings(name).write_text(text.replace("bundles = []", f'bundles = ["slow{signal}"]'))
     process = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/krabice", name, "open"], env=world.env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

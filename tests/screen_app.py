@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from krabice import cli, common, containers, folders, screen, settings, templates
+from krabice import cli, common, containers, folders, screen, settings, bundles
 
 ROWS = [
     {"name": "exams", "kind": "idle", "status": "idle for 20 min, stops in 40 min", "memory": 310e6, "address": "", "disk": 4e8},
@@ -31,7 +31,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(containers, "is_open", lambda name, info: True)
     monkeypatch.setattr(screen.podman, "inspect", lambda name: {})
     monkeypatch.setattr(containers, "branches", lambda name: {"left": [WORK]})
-    monkeypatch.setattr(templates, "LOGINS", tmp_path / "logins")
+    monkeypatch.setattr(bundles, "LOGINS", tmp_path / "logins")
     monkeypatch.setattr(containers, "suggest_port", lambda name, port: port)
     made = screen.KrabiceApp()
     made.typed = []

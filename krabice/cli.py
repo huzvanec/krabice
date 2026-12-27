@@ -9,7 +9,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from krabice import completion, containers, folders, help, network, podman, setup, settings, templates, tools, update
+from krabice import bundles, completion, containers, folders, help, network, podman, settings, setup, tools, update
 from krabice.common import RESERVED, Declined, KrabiceError, ago, check_name, collect, settings_file, short, show, size
 from krabice.pick import pick, tick
 from krabice.sites import covers, parse_site
@@ -23,6 +23,7 @@ class Input:
         self.words: list[str] = []
         self.values: dict[str, str] = {}
         self.used: set[str] = set()
+        self.before = None  # what has to happen first, once all words are known to be right
         left = list(words)
         while left:
             word = left.pop(0)
@@ -49,13 +50,27 @@ class Input:
 
     def take(self, usage: str) -> str:
         if not self.words:
-            raise KrabiceError(f"Something is missing. Use it like this: krabice {usage}")
+            raise KrabiceError(f"Usage: krabice {usage}")
         return self.words.pop(0)
 
+    def choose(self, start: str, usage: dict[str, str]) -> tuple[str, str]:
+        """One of a few words, and how to use it. `usage` has what follows each word."""
+        lines = "\n".join(f"Usage: krabice {start} {word} {rest}".rstrip() for word, rest in usage.items())
+        if not self.words:
+            raise KrabiceError(lines)
+        word = self.words.pop(0)
+        if word not in usage:
+            raise KrabiceError(f"“{word}” isn't possible here.{closest(word, usage)}\n{lines}")
+        return word, f"{start} {word} {usage[word]}".rstrip()
+
     def done(self, usage: str) -> None:
+        """Every word was taken. Refuse others, before anything happens."""
         extra = [*self.words, *sorted(self.options - self.used - {"--yes"})]
         if extra:
-            raise KrabiceError(f"“{extra[0]}” wasn't expected here. Use it like this: krabice {usage}")
+            raise KrabiceError(f"“{extra[0]}” wasn't expected here.\nUsage: krabice {usage}")
+        before, self.before = self.before, None
+        if before:
+            self.warn(before())
 
     # How a command talks to the owner. The screen replaces these.
 
@@ -83,8 +98,8 @@ class Input:
             raise KrabiceError(f"{question} Nothing was changed. Add --yes to agree.")
         return pick(question, [no, yes]) == 1
 
-    def sign_in(self, template: templates.Template) -> None:
-        tools.sign_in(template)
+    def sign_in(self, bundle: bundles.Bundle) -> None:
+        tools.sign_in(bundle)
 
     def visit(self, name: str, link: str) -> None:
         """Show a page in the browser. The link can hold a one-time sign-in."""
@@ -127,15 +142,6 @@ def command_help(words: list[str]) -> None:
                            "See all commands with: krabice help")
 
 
-def command_completion(given: Input) -> None:
-    usage = "completion bash"
-    shell = given.take(usage)
-    given.done(usage)
-    if shell != "bash":
-        raise KrabiceError("Only bash is supported so far. Use it like this: krabice completion bash")
-    given.tell(completion.BASH)
-
-
 def ready() -> None:
     if found := setup.problems():
         raise KrabiceError("This computer isn't ready yet:\n\n" + "\n\n".join(found))
@@ -152,44 +158,54 @@ def command_setup(given: Input) -> None:
     for line in lines:
         show("", line)
     given.tell("Everything is ready. Create a krabice with: krabice new")
-    for template in templates.agents():
-        if not template.secret.exists():
-            given.tell(f"{template.name} isn't signed in yet. Sign in with: krabice agents sign-in {template.key}")
+    for bundle in bundles.agents():
+        if not bundle.secret.exists():
+            given.tell(f"{bundle.name} isn't signed in yet. Sign in with: krabice agents sign-in {bundle.key}")
 
 
-def offer_sign_in(template: templates.Template, given: Input) -> None:
+def offer_sign_in(bundle: bundles.Bundle, given: Input) -> None:
     """Signing in is once for all. A single krabice only gets permission to use an agent."""
-    if template.secret.exists():
+    if bundle.secret.exists():
         return
-    if given.interactive and given.confirm(f"{template.name} isn't signed in. Sign in now? Once is enough for all krabice."):
-        given.sign_in(template)
+    if given.interactive and given.confirm(f"{bundle.name} isn't signed in. Sign in now? Once is enough for all krabice."):
+        given.sign_in(bundle)
     else:
-        given.tell(f"{template.name} isn't signed in yet. Sign in with: krabice agents sign-in {template.key}")
+        given.tell(f"{bundle.name} isn't signed in yet. Sign in with: krabice agents sign-in {bundle.key}")
 
 
 def command_agents(given: Input) -> None:
     usage = "agents [sign-in|sign-out <agent>]"
     if not given.words:
         given.done(usage)
-        for template in templates.agents():
-            uses = containers.used_by(template.key)
-            given.tell(f"{template.name}  {'signed in' if template.secret.exists() else 'not signed in'}, "
+        for bundle in bundles.agents():
+            uses = containers.used_by(bundle.key)
+            given.tell(f"{bundle.name}  {'signed in' if bundle.secret.exists() else 'not signed in'}, "
                        + (f"used by {', '.join(uses)}" if uses else "not used by any krabice"))
         return
-    action, key = given.take(usage), given.take(usage)
+    action, usage = given.choose("agents", {"sign-in": "<agent>", "sign-out": "<agent>"})
+    bundle = load_agent(given.take(usage))
     given.done(usage)
-    template = templates.load(key)
-    if action not in ("sign-in", "sign-out") or not template.agent:
-        raise KrabiceError(f"Use it like this: krabice {usage}")
     if action == "sign-in":
-        given.sign_in(template)
-        given.tell(f"{template.name} is signed in, once for all krabice that may use it. Those that run get the sign-in after a stop and open.")
+        given.sign_in(bundle)
+        given.tell(f"{bundle.name} is signed in, once for all krabice that may use it. Those that run get the sign-in after a restart.")
         return
-    if not template.secret.exists():
-        raise KrabiceError(f"{template.name} isn't signed in.")
-    if given.confirm(f"Sign out of {template.name}? No krabice can use it then, until you sign in again."):
-        tools.sign_out(template)
-        given.tell(f"krabice has forgotten the sign-in for {template.name}. A krabice that runs keeps it until it stops.")
+    if not bundle.secret.exists():
+        raise KrabiceError(f"{bundle.name} isn't signed in.")
+    if given.confirm(f"Sign out of {bundle.name}? No krabice can use it then, until you sign in again."):
+        tools.sign_out(bundle)
+        given.tell(f"krabice has forgotten the sign-in for {bundle.name}. A krabice that runs keeps it until it stops.")
+
+
+def load_agent(key: str) -> bundles.Bundle:
+    if key not in (known := bundles.keys("agents")):
+        raise KrabiceError(f"There is no agent called “{key}”.{closest(key, known)} The agents are: {', '.join(known)}")
+    return bundles.load(key)
+
+
+def load_software(key: str) -> bundles.Bundle:
+    if key not in (known := bundles.keys("bundles")):
+        raise KrabiceError(f"There is no bundle called “{key}”.{closest(key, known)} The bundles are: {', '.join(known)}")
+    return bundles.load(key)
 
 
 def allow_folder(path: Path, given: Input) -> None:
@@ -200,17 +216,17 @@ def allow_folder(path: Path, given: Input) -> None:
         raise Declined()
 
 
-def allow_template(template: templates.Template, given: Input) -> str:
-    """Ask what a template needs from the owner. Returns the folder it uses, if any."""
-    if template.agree and not template.shared_folder.exists():
-        if not given.confirm(f"{template.agree}\nDo you accept it?"):
+def allow_bundle(bundle: bundles.Bundle, given: Input) -> str:
+    """Ask what a bundle needs from the owner. Returns the folder it uses, if any."""
+    if bundle.agree and not bundle.shared_folder.exists():
+        if not given.confirm(f"{bundle.agree}\nDo you accept it?"):
             raise Declined()
-        tools.fill(template, agreed=True)
-    if not template.folder:
+        tools.fill(bundle, agreed=True)
+    if not bundle.folder:
         return ""
-    place = given.ask(f"Folder for {template.name}", templates.find_folder(template) or "none")
+    place = given.ask(f"Folder for {bundle.name}", bundles.find_folder(bundle) or "none")
     if place == "none":
-        raise KrabiceError(template.folder.get("help", "This template needs a folder."))
+        raise KrabiceError(bundle.folder.get("help", "This bundle needs a folder."))
     return short(folders.check_folder(Path(place), system_too=True))
 
 
@@ -224,7 +240,7 @@ def proposal(name: str = "", folder: str = "") -> dict:
     usual = settings.defaults()
     return {
         "folder": folder, "name": name or suggest_name(folder), "agents": usual["agents"],
-        "templates": usual["tools"]["templates"],
+        "bundles": usual["software"]["bundles"],
         "network": usual["network"], "idle": usual["idle"],
         "git_name": usual["git"]["name"], "git_email": usual["git"]["email"],
     }
@@ -272,16 +288,19 @@ def create(answers: dict, given: Input) -> None:
     if answers["folder"] != "none":
         path = Path(answers["folder"]).expanduser()
         allow_folder(path, given)
-    chosen = [templates.load(key) for key in (*answers["agents"], *answers["templates"])]
-    places = {template.key: place for template in chosen if (place := allow_template(template, given))}
+    chosen = [bundles.load(key) for key in (*answers["agents"], *answers["bundles"])]
+    places = {bundle.key: place for bundle in chosen if (place := allow_bundle(bundle, given))}
     containers.create(name, path, answers["network"], answers["idle"], answers["git_name"] or f"{name} agent",
-                 answers["git_email"] or f"agent@{name}.invalid", answers["agents"], answers["templates"], places)
-    for template in chosen:
-        if template.agent and not template.secret.exists():  # the questions have offered it already
-            given.tell(f"{template.name} isn't signed in yet. Sign in once for all krabice with: krabice agents sign-in {template.key}")
+                 answers["git_email"] or f"agent@{name}.invalid", answers["agents"], answers["bundles"], places)
+    for bundle in chosen:
+        if bundle.agent and not bundle.secret.exists():  # the questions have offered it already
+            given.tell(f"{bundle.name} isn't signed in yet. Sign in once for all krabice with: krabice agents sign-in {bundle.key}")
     if answers["idle"] != "never":
         given.tell(f"It stops by itself after {settings.idle_text(answers['idle'])} without use. Change that with: krabice {name} idle <time>")
     given.tell(f"The krabice “{name}” is ready. Open it with: krabice {name} open")
+
+
+NEW_CONTAINER = "Every krabice gets a new container. What you changed yourself in its root shell is lost, except in the home folder."
 
 
 def command_update(given: Input) -> None:
@@ -290,11 +309,11 @@ def command_update(given: Input) -> None:
     ready()
     running = [row for row in containers.overview(disk=False) if row["kind"] not in ("stopped", "problem")]
     busy = [row["name"] for row in running if row["kind"] == "busy"]
-    if busy and not given.confirm(f"Agents are working or waiting for you in {', '.join(busy)}. The update stops them. Update anyway?"):
-        return
+    if busy and not given.confirm(f"Update everything, although agents are working or waiting for you?\nThe update stops those in {', '.join(busy)}. {NEW_CONTAINER}"):
+        raise Declined()
     if running and not busy and not given.confirm(
-            f"{', '.join(row['name'] for row in running)}: each running krabice restarts once. Update now?"):
-        return
+            f"Update everything?\nThese krabice restart: {', '.join(row['name'] for row in running)}. {NEW_CONTAINER}"):
+        raise Declined()
     if not update.update(given.tell, keep_old):
         raise KrabiceError("Not everything was updated. Nothing is lost, and you can run it again with: krabice update")
     given.tell("Everything is up to date.")
@@ -302,27 +321,29 @@ def command_update(given: Input) -> None:
 
 # ---------------------------------------------------------------- commands for one krabice
 
+def rows(given: Input, title: str, found: list[tuple], empty: str = "none") -> None:
+    """A title, and below it rows in columns."""
+    given.tell(title if found else f"{title}: {empty}")
+    widths = [max(len(str(row[column])) for row in found) for column in range(len(found[0]))] if found else []
+    for row in found:
+        given.tell("  " + "  ".join(str(cell).ljust(width) for cell, width in zip(row, widths)).rstrip())
+
+
 def show_one(name: str, given: Input) -> None:
     given.done(name)
     values = settings.load_working(name)
     row = next(row for row in containers.overview() if row["name"] == name)
     given.tell(f"{name}: {row['status']}, {size(row['disk'])} on disk" + (f", {row['address']}" if row["address"] else ""))
-    given.tell(f"  Network  {network.summary(values['network'])}")
-    for option, label in (("allowed", "Allowed"), ("blocked", "Blocked")):
-        if values["network"][option]:
-            given.tell(f"  {label}  {', '.join(values['network'][option])}")
-    for folder in values.folders:
-        given.tell(f"  Folder   {short(folder['path'])}  {'read-only' if folder['readonly'] else 'writable'}")
-    if values["agents"]:
-        given.tell(f"  Agents   {', '.join(values['agents'])}")
-    for kind, label in (("templates", "Tools"), ("apt", "Debian")):
-        if values["tools"][kind]:
-            given.tell(f"  {label:8} {', '.join(values['tools'][kind])}")
-    for port in values["ports"]:
-        given.tell(f"  Port     {port['krabice']} inside is http://localhost:{port['computer']}")
-    if ports := values["network"]["computer_ports"]:
-        given.tell(f"  Uses     port {', '.join(map(str, ports))} of your computer")
-    given.tell(f"  Settings {short(settings_file(name))}")
+    lines = [("Network", network.summary(values["network"]))]
+    lines += [(label, ", ".join(values["network"][option])) for option, label in (("allowed", "Allowed"), ("blocked", "Blocked"))]
+    lines += [("Folder", f"{short(folder['path'])}  {'read-only' if folder['readonly'] else 'writable'}") for folder in values.folders]
+    lines += [("Agents", ", ".join(values["agents"])), ("Bundles", ", ".join(values["software"]["bundles"])), ("Packages", ", ".join(values["software"]["apt"]))]
+    lines += [("Port", f"{port['krabice']} inside is http://localhost:{port['computer']}") for port in values["ports"]]
+    lines += [("Host port", str(port)) for port in values["network"]["host_ports"]]
+    lines += [("Settings", short(settings_file(name)))]
+    for label, value in lines:
+        if value:
+            given.tell(f"  {label:10} {value}")
 
 
 def open_krabice(name: str, given: Input) -> None:
@@ -333,36 +354,64 @@ def open_krabice(name: str, given: Input) -> None:
     given.visit(name, link)
 
 
+def start_krabice(name: str, given: Input) -> None:
+    given.done(f"{name} start")
+    link, problems = containers.open_krabice(name, link=False)
+    given.warn(problems)
+    given.tell(f"“{name}” is running. T3 is at {link}")
+
+
+def agents_at_work(count: int | None) -> str:
+    return f"{count} agent{'s are' if count > 1 else ' is'} working or waiting for you" if count else ""
+
+
 def stop_krabice(name: str, given: Input) -> None:
     given.done(f"{name} stop")
     info = podman.inspect(name)
     if info and info["State"]["Running"]:
-        agents = containers.busy_agents(name)
-        if agents and not given.confirm(f"{agents} agent{'s are' if agents > 1 else ' is'} working or waiting for you in {name}. Stop anyway?"):
-            return
-    given.tell(f"{name} is stopped." if containers.stop(name) else f"{name} wasn't running.")
+        agents = agents_at_work(containers.busy_agents(name))
+        if agents and not given.confirm(f"{agents} in “{name}”. Stop anyway?"):
+            raise Declined(f"“{name}” keeps running.")
+    given.tell(f"“{name}” is stopped." if containers.stop(name) else f"“{name}” wasn't running.")
+
+
+def restart(name: str, given: Input) -> None:
+    given.done(f"{name} restart")
+    info = podman.inspect(name)
+    if info and info["State"]["Running"]:
+        agents, recreate = agents_at_work(containers.busy_agents(name)), containers.needs_new_container(name)
+        text = f"{agents}. " if agents else ""
+        text += "Everything that runs in it ends, such as agents, web servers and terminals. Conversations and files stay."
+        if recreate:
+            text += ("\n\nA changed setting also needs a new container. What you changed yourself in the root shell is lost then, "
+                     "except in the home folder.")
+        if not given.confirm(f"Restart “{name}”?\n{text}"):
+            raise Declined(f"“{name}” keeps running.")
+        containers.stop(name)
+    link, problems = containers.open_krabice(name, link=False)
+    given.warn(problems)
+    given.tell(f"“{name}” is running again. T3 is at {link}")
 
 
 def shell(name: str, given: Input) -> None:
     given.done(f"{name} shell")
     if not containers.is_open(name, podman.inspect(name)):
-        raise KrabiceError(f"{name} isn't running. Start it first with: krabice {name} open")
+        raise KrabiceError(f"“{name}” isn't running. Start it first with: krabice {name} start")
     terminal = sys.stdin.isatty()
     command = [
         "podman", "exec", "--interactive", *(["--tty"] if terminal else []),
         "--user", "0", "--privileged", "--env", "HOME=/root", "--workdir", "/root", podman.container(name),
         *podman.REDUCED_RIGHTS, "bash", *(["--rcfile", "/etc/krabice/admin-shell"] if terminal else []),
     ]
-    podman.show_command(command, f"Open a terminal in {name}, as its administrator")
-    message = f"You are the administrator of {name}, not of your computer. Leave with: exit"
-    given.tell(f"\033[31m{message}\033[0m" if sys.stdout.isatty() and "NO_COLOR" not in os.environ else message)
+    podman.show_command(command, f"Open a root shell in “{name}”")
+    given.tell(f"Opening a root shell in “{name}”")
     subprocess.run(command)
 
 
 def edit(name: str, given: Input) -> None:
     given.done(f"{name} edit")
     command = [*shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "nano"), str(settings_file(name))]
-    podman.show_command(command, f"Open the settings of {name} in your editor")
+    podman.show_command(command, f"Open the settings of “{name}” in your editor")
     try:
         subprocess.run(command)
     except FileNotFoundError:
@@ -382,10 +431,9 @@ def delete(name: str, given: Input) -> None:
                                     ("not merged, the branch stays in your project", not copy["merged"]),
                                     (f"files that aren't in Git will be lost:\n{lost_files(copy) if copy['lost'] else ''}", copy["lost"])) if true))
     if not given.confirm(f"Delete the krabice “{name}” with its conversations and settings? Your project folders stay."):
-        given.tell("Nothing was deleted.")
-        return
+        raise Declined("Nothing was deleted.")
     containers.delete(name)
-    given.tell(f"{name} is deleted. Your project folders are untouched.")
+    given.tell(f"“{name}” is deleted. Your project folders are untouched.")
 
 
 def lost_files(copy: dict) -> str:
@@ -443,31 +491,41 @@ def clean(name: str, given: Input) -> None:
 
 
 def idle(name: str, given: Input) -> None:
-    usage = f"{name} idle <time>, for example 45m, 1h30m or never"
-    time = settings.idle_text(given.take(usage), short=True)
-    given.done(usage)
+    if not given.words:
+        given.done(f"{name} idle [time]")
+        limit = settings.load_working(name)["idle"]
+        row = next(row for row in containers.overview(disk=False) if row["name"] == name)
+        given.tell(f"“{name}” never stops by itself." if limit == "never" else f"“{name}” stops after {settings.idle_text(limit)} without use.")
+        given.tell(f"Now: {row['status']}")
+        return
+    time = settings.idle_text(given.words.pop(0), short=True)
+    given.done(f"{name} idle [time]")
     containers.set_option(name, "idle", time)
     given.warn(containers.sync(name))
-    given.tell(f"{name} never stops by itself now." if time == "never" else f"{name} now stops after {settings.idle_text(time)} without use.")
+    given.tell(f"“{name}” never stops by itself now." if time == "never" else f"“{name}” now stops after {settings.idle_text(time)} without use.")
 
 
 def folder(name: str, given: Input) -> None:
-    usage = f"{name} folder add|remove <folder> [--read-only]"
-    action, path = given.take(usage), Path(given.take(usage))
-    readonly = given.option("--read-only")
-    given.done(usage)
+    if not given.words:
+        given.done(f"{name} folder")
+        rows(given, f"Folders of “{name}”", [(short(entry["path"]), "read-only" if entry["readonly"] else "writable") for entry in settings.load_working(name).folders])
+        return
+    action, usage = given.choose(f"{name} folder", {"add": "<folder> [--read-only]", "remove": "<folder>"})
+    path = Path(given.take(usage))
     if action == "add":
+        readonly = given.option("--read-only")
+        folders.check_folder(path)
+        given.done(usage)
         if not readonly:
             allow_folder(path, given)
         shown = containers.add_folder(name, path, readonly)
         given.warn(containers.sync(name))
-        given.tell(f"{shown} is now in {name}, {'read-only' if readonly else 'writable'}.")
-    elif action == "remove":
+        given.tell(f"{shown} is now in “{name}”, {'read-only' if readonly else 'writable'}.")
+    else:
+        given.done(usage)
         shown = containers.remove_folder(name, path)
         given.warn(containers.sync(name))
-        given.tell(f"{shown} is no longer in {name}. A program that was already using it may keep it open until it ends.")
-    else:
-        raise KrabiceError(f"Use it like this: krabice {usage}")
+        given.tell(f"{shown} is no longer in “{name}”. A program that was already using it may keep it open until it ends.")
 
 
 def number(typed: str) -> int:
@@ -477,64 +535,88 @@ def number(typed: str) -> int:
 
 
 def port(name: str, given: Input) -> None:
-    usage = f"{name} port add|remove <number> [--as <number>] [--network]"
-    action, inside = given.take(usage), number(given.take(usage))
-    for_network, wanted = given.option("--network"), given.value("--as")
-    given.done(usage)
-    if action == "add":
-        known = {entry["krabice"]: entry["computer"] for entry in settings.load(name)["ports"]}
-        if wanted:
-            computer = number(wanted)
-        elif inside in known or inside == network.T3_PORT:
-            computer = known.get(inside, inside)
-        elif (computer := containers.suggest_port(name, inside)) != inside:
-            computer = number(given.ask(f"{inside} can't be used on your computer. Which number instead?", str(computer)))
-        if for_network and not containers.is_open(name, podman.inspect(name)):
-            raise KrabiceError(f"Other devices can only open a port while {name} runs. Start it with: krabice {name} open")
-        containers.add_port(name, inside, computer)
-        containers.share_port(name, inside, for_network)
-        problems = containers.sync(name, ports_too=True)
-        given.warn(problems)
-        if any(problem.startswith(f"Port {inside} ") for problem in problems):
-            return
-        given.tell(f"While {name} runs, its port {inside} is at http://localhost:{computer}")
-        given.tell("A small helper passes the traffic along until it stops. See all helpers with: systemctl --user list-units 'krabice-*'")
-        if for_network:
-            given.tell(f"Other devices in your network can open it at http://{network.address_in_network()}:{computer}\n"
-                       f"Everyone in that network can do that, until {name} stops. Some features of a phone, such as its camera, "
-                       "need https and don't work this way.")
-    elif action == "remove":
+    if not given.words:
+        given.done(f"{name} port")
+        shared = containers.shared_ports(name) if containers.is_open(name, podman.inspect(name)) else []
+        rows(given, f"Ports of “{name}” that are open on your computer", [
+            (entry["krabice"], f"http://localhost:{entry['computer']}",
+             f"and in your network: http://{network.address_in_network()}:{entry['computer']}" if entry["krabice"] in shared else "")
+            for entry in settings.load_working(name)["ports"]])
+        return
+    action, usage = given.choose(f"{name} port", {"add": "<port> [--as <port>] [--network]", "remove": "<port>"})
+    inside = number(given.take(usage))
+    if action == "remove":
+        given.done(usage)
         containers.share_port(name, inside, False)
         containers.remove_port(name, inside)
         given.warn(containers.sync(name))
-        given.tell(f"Port {inside} is closed.")
+        given.tell(f"Port {inside} of “{name}” is closed.")
+        return
+    for_network, wanted = given.option("--network"), given.value("--as")
+    computer = number(wanted) if wanted else 0
+    given.done(usage)
+    known = {entry["krabice"]: entry["computer"] for entry in settings.load(name)["ports"]}
+    if computer:
+        pass
+    elif inside in known or inside == network.T3_PORT:
+        computer = known.get(inside, inside)
+    elif (computer := containers.suggest_port(name, inside)) != inside:
+        computer = number(given.ask(f"{inside} is already taken on your computer. Which port instead?", str(computer)))
+    if for_network and not containers.is_open(name, podman.inspect(name)):
+        raise KrabiceError(f"Other devices can only open a port while “{name}” runs. Start it with: krabice {name} start")
+    containers.add_port(name, inside, computer)
+    containers.share_port(name, inside, for_network)
+    problems = containers.sync(name, ports_too=True)
+    given.warn(problems)
+    if any(problem.startswith(f"Port {inside} ") for problem in problems):
+        return
+    given.tell(f"While “{name}” runs, its port {inside} is at http://localhost:{computer}")
+    if for_network:
+        given.tell(f"Other devices in your network can open it at http://{network.address_in_network()}:{computer}\n"
+                   f"Everyone in that network can do that, until “{name}” stops. Some features of a phone, such as its camera, "
+                   "need https and don't work this way.")
+
+
+def host_port(name: str, given: Input) -> None:
+    if not given.words:
+        given.done(f"{name} host-port")
+        rows(given, f"Ports of your computer that “{name}” can use", [
+            (local, f"localhost:{local} inside") for local in settings.load_working(name)["network"]["host_ports"]])
+        return
+    action, usage = given.choose(f"{name} host-port", {"add": "<port>", "remove": "<port>"})
+    local = number(given.take(usage))
+    given.done(usage)
+    if action == "add":
+        if not given.confirm(f"Give “{name}” access to port {local} on this computer?"):
+            raise Declined()
+        containers.add_host_port(name, local)
     else:
-        raise KrabiceError(f"Use it like this: krabice {usage}")
+        containers.remove_host_port(name, local)
+    given.warn(containers.sync(name))
+    given.tell(f"“{name}” can now use port {local} of your computer, as localhost:{local}." if action == "add"
+               else f"“{name}” can no longer use port {local} of your computer.")
 
 
 def net(name: str, given: Input) -> None:
-    usage = (f"{name} net internet|computer|home on|off, or: krabice {name} net allowed|blocked add|remove <site>, "
-             f"or: krabice {name} net computer-port add|remove <number>")
-    what, action = given.take(usage), given.take(usage)
-    if what == "computer-port" and action in ("add", "remove"):
-        local = number(given.take(usage))
-        given.done(usage)
-        (containers.add_computer_port if action == "add" else containers.remove_computer_port)(name, local)
-        given.warn(containers.sync(name))
-        given.tell(f"Programs in {name} can {'now use' if action == 'add' else 'no longer use'} port {local} of your computer"
-                   + (f", as localhost:{local}." if action == "add" else "."))
+    if not given.words:
+        given.done(f"{name} net")
+        rules = settings.load_working(name)["network"]
+        rows(given, f"What “{name}” can reach", [(f"[{'x' if rules[tick] else ' '}] {tick}", network.addresses(tick)) for tick in network.TICKS])
+        for kind in ("allowed", "blocked"):
+            rows(given, f"Always {kind}", [(site,) for site in rules[kind]])
         return
-    if what in network.TICKS and action in ("on", "off"):
+    what, usage = given.choose(f"{name} net", {**dict.fromkeys(network.TICKS, "on|off"), **dict.fromkeys(("allowed", "blocked"), "add|remove <site>")})
+    if what in network.TICKS:
+        action, usage = given.choose(f"{name} net {what}", {"on": "", "off": ""})
         given.done(usage)
         containers.set_option(name, f"network.{what}", action == "on")
         given.warn(containers.sync(name))
-        given.tell(f"{name} can reach now: {network.summary(settings.load(name)['network'])}.")
+        given.tell(f"“{name}” can reach now: {network.summary(settings.load(name)['network'])}.")
         if (what, action) == ("computer", "on"):
             given.tell("Servers that listen only on 127.0.0.1, such as many databases, stay closed. "
-                       f"Allow one by its port with: krabice {name} net computer-port add 5432")
+                       f"Allow one by its port with: krabice {name} host-port add <port>")
         return
-    if what not in ("allowed", "blocked") or action not in ("add", "remove"):
-        raise KrabiceError(f"Use it like this: krabice {usage}")
+    action, usage = given.choose(f"{name} net {what}", {"add": "<site>", "remove": "<site>"})
     site, note = parse_site(given.take(usage))
     given.done(usage)
     if note:
@@ -552,7 +634,7 @@ def net(name: str, given: Input) -> None:
         entries.remove(site)
     containers.set_option(name, f"network.{what}", entries)
     given.warn(containers.sync(name))
-    given.tell(f"{site} is {'now' if action == 'add' else 'no longer'} always {what} in {name}.")
+    given.tell(f"{site} is {'now' if action == 'add' else 'no longer'} always {what} in “{name}”.")
     if what == "allowed" and action == "add" and any(covers(entry, site) for entry in before["blocked"]):
         given.tell("It is also in the list of what is always blocked, and blocking always wins.")
     if what == "blocked" and action == "add":
@@ -561,68 +643,108 @@ def net(name: str, given: Input) -> None:
                 given.tell(f"Careful: {why} needs {needed}, which is now blocked.")
 
 
-def install(name: str, given: Input) -> None:
-    usage = f"{name} install template|apt <name>"
-    kind, what = given.take(usage), given.take(usage)
-    given.done(usage)
-    if kind == "apt":
-        done = containers.add_package(name, what, lambda size: given.confirm(f"{what} needs {size}. Install it?"))
-    elif kind == "template":
-        template = templates.load(what)
-        place = allow_template(template, given)
-        if template.script and not template.shared:
-            given.tell(template.script_text)
-            if not given.confirm("This script runs as administrator inside the krabice, which can see its folders and logins. "
-                           "Run it?"):
-                raise Declined()
-        done = containers.add_template(name, what, lambda size: given.confirm(f"{template.name} needs {size}. Install it?"), place)
-        what = template.name
-    else:
-        raise KrabiceError(f"Use it like this: krabice {usage}")
-    if not done:
-        given.tell("Nothing was installed.")
+REMOVED = "It is really gone after the next restart, because “{}” then gets a new container without it."
+
+
+def bundle(name: str, given: Input) -> None:
+    if not given.words:
+        given.done(f"{name} bundle")
+        chosen, known = settings.load_working(name)["software"]["bundles"], bundles.software()
+        for title, found in ((f"Bundles in “{name}”", [one for one in known if one.key in chosen]),
+                             ("Others that you can install", [one for one in known if one.key not in chosen])):
+            rows(given, title, [(one.key, one.name, one.contents) for one in found])
         return
-    given.warn(containers.sync(name))
-    given.tell(f"{what} is installed in {name}.")
-
-
-def remove(name: str, given: Input) -> None:
-    usage = f"{name} remove template|apt <name>"
-    kind, what = given.take(usage), given.take(usage)
+    action, usage = given.choose(f"{name} bundle", {"install": "<bundle>", "remove": "<bundle>"})
+    key = given.take(usage)
+    if action == "remove":
+        given.done(usage)
+        if key in settings.load(name)["software"]["bundles"] and key in bundles.keys("bundles") and (warning := bundles.load(key).warning):
+            if not given.confirm(f"Remove {bundles.load(key).name}?\n{warning}"):
+                raise Declined()
+        containers.remove_software(name, "bundles", key)
+        given.warn(containers.sync(name))
+        given.tell(f"{key} is removed from “{name}”. {REMOVED.format(name)}")
+        return
+    chosen = load_software(key)
     given.done(usage)
-    if kind not in ("template", "apt"):
-        raise KrabiceError(f"Use it like this: krabice {usage}")
-    if kind == "template" and what in settings.load(name)["tools"]["templates"] and (warning := templates.load(what).warning):
-        if not given.confirm(f"Remove {templates.load(what).name}?\n{warning}"):
+    place = allow_bundle(chosen, given)
+    if chosen.script and not chosen.shared:
+        given.tell(chosen.script_text)
+        if not given.confirm("This script runs as root inside the krabice, which can see its folders and logins. Run it?"):
             raise Declined()
-    containers.remove_tool(name, "templates" if kind == "template" else "apt", what)
+    if not containers.add_bundle(name, key, lambda size: given.confirm(f"{chosen.name} needs {size}. Install it?"), place):
+        raise Declined("Nothing was installed.")
     given.warn(containers.sync(name))
-    given.tell(f"{what} is removed from the settings of {name}. The next open makes a new container without it.")
+    given.tell(f"{chosen.name} is installed in “{name}”.")
+
+
+def apt(name: str, given: Input) -> None:
+    if not given.words:
+        given.done(f"{name} apt")
+        rows(given, f"Debian packages in “{name}”", [(package,) for package in settings.load_working(name)["software"]["apt"]])
+        return
+    action, usage = given.choose(f"{name} apt", {"install": "<package>", "remove": "<package>"})
+    package = given.take(usage)
+    if not bundles.PACKAGE.fullmatch(package):
+        raise KrabiceError(f"“{package}” isn't a Debian package name. For example: gnuplot")
+    given.done(usage)
+    if action == "install":
+        if not containers.add_package(name, package, lambda size: given.confirm(f"{package} needs {size}. Install it?")):
+            raise Declined("Nothing was installed.")
+        given.warn(containers.sync(name))
+        given.tell(f"{package} is installed in “{name}”.")
+    else:
+        containers.remove_software(name, "apt", package)
+        given.warn(containers.sync(name))
+        given.tell(f"{package} is removed from “{name}”. {REMOVED.format(name)}")
 
 
 def agent(name: str, given: Input) -> None:
-    usage = f"{name} agent add|remove <agent>"
-    action, key = given.take(usage), given.take(usage)
+    if not given.words:
+        given.done(f"{name} agent")
+        chosen = settings.load_working(name)["agents"]
+        rows(given, f"Agents that “{name}” may use", [
+            (one.key, one.name, "signed in" if one.secret.exists() else "not signed in") for one in bundles.agents() if one.key in chosen])
+        return
+    action, usage = given.choose(f"{name} agent", {"add": "<agent>", "remove": "<agent>"})
+    chosen = load_agent(given.take(usage))
     given.done(usage)
-    template = templates.load(key)
     if action == "add":
-        containers.add_agent(name, key)
-        offer_sign_in(template, given)
+        containers.add_agent(name, chosen.key)
+        offer_sign_in(chosen, given)
         given.warn(containers.sync(name))
-        given.tell(f"{name} may use {template.name} now.")
-    elif action == "remove":
-        containers.remove_agent(name, key)
-        given.warn(containers.sync(name))
-        given.tell(f"{name} may not use {template.name} any more. You stay signed in for your other krabice.")
+        given.tell(f"“{name}” may use {chosen.name} now.")
     else:
-        raise KrabiceError(f"Use it like this: krabice {usage}")
+        containers.remove_agent(name, chosen.key)
+        given.warn(containers.sync(name))
+        given.tell(f"“{name}” may not use {chosen.name} any more. You stay signed in for your other krabice.")
+
+
+def backup(name: str, given: Input) -> None:
+    if not given.words:
+        given.done(f"{name} backup")
+        given.tell(f"Git backups of “{name}” are {'on' if settings.load_working(name)['backup'] else 'off'}.")
+        found = tools.backups(name, containers.state(name).get("backups", {}))
+        for project in dict.fromkeys(one["project"] for one in found):
+            rows(given, project, [(ago(one["time"]), size(one["size"]), short(one["file"])) for one in found if one["project"] == project])
+        if found:
+            given.tell("Get one back as a new folder:  git clone <file> <new folder>")
+        return
+    action, usage = given.choose(f"{name} backup", {"on": "", "off": ""})
+    given.done(usage)
+    containers.set_option(name, "backup", action == "on")
+    given.warn(containers.sync(name))
+    if action == "on":
+        given.warn(containers.back_up(name))
+        given.tell(f"Git backups are on. krabice saves the commits in the writable folders of “{name}” each time it starts.")
+    else:
+        given.tell("Git backups are off. Those that exist stay.")
 
 
 ACTIONS = {
-    "agent": agent,
-    "install": install, "remove": remove,
-    "open": open_krabice, "stop": stop_krabice, "shell": shell, "edit": edit, "delete": delete,
-    "folder": folder, "port": port, "net": net, "clean": clean, "idle": idle,
+    "open": open_krabice, "start": start_krabice, "stop": stop_krabice, "restart": restart, "shell": shell, "edit": edit, "clean": clean,
+    "delete": delete, "idle": idle, "folder": folder, "agent": agent, "bundle": bundle, "apt": apt, "net": net, "port": port,
+    "host-port": host_port, "backup": backup,
 }
 
 
@@ -632,8 +754,8 @@ def closest(word: str, choices) -> str:
 
 
 def dispatch(words: list[str], kind: type[Input] = Input) -> None:
-    if words[:2] == ["completion", "words"]:  # asked by the shell, so options in there aren't for us
-        print("\n".join(completion.words(words[2:])))
+    if words[:1] == ["__complete"]:  # asked by the shell, so options in there aren't for us
+        print("\n".join(completion.words(words[1:])))
         return
     if any(word in ("--help", "-h") for word in words) or words[:1] == ["help"]:
         asked = [word for word in words if not word.startswith("-")]
@@ -654,9 +776,9 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
     first = given.words.pop(0)
     if first in RESERVED:
         if first == "list":
-            given.warn(containers.sync_all())
+            given.before = containers.sync_all
         {"list": command_list, "new": command_new, "setup": command_setup, "update": command_update,
-         "completion": command_completion, "agents": command_agents}[first](given)
+         "agents": command_agents}[first](given)
         return
     names = settings.names()
     if first not in names:
@@ -668,14 +790,14 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
             from krabice import screen
             screen.run(first)
         else:
-            given.warn(containers.sync_all())
+            given.before = containers.sync_all
             show_one(first, given)
         return
     action = given.words.pop(0)
     if action not in ACTIONS:
         raise KrabiceError(f"A krabice can't do “{action}”.{closest(action, ACTIONS)} See all commands with: krabice help")
     if action != "delete":
-        given.warn(containers.sync_all())
+        given.before = containers.sync_all
     ACTIONS[action](first, given)
 
 

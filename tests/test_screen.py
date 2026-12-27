@@ -46,8 +46,12 @@ def test_tabs_and_changes(app):
         assert "/srv/docs" in text(app) and "read-only" in text(app)
         await press("enter", "enter")
         assert app.typed.pop() == ["touchpad", "folder", "add", "/srv/docs"]
-        await press("right", "right", "down", "down", "enter")
-        assert app.typed.pop() == ["touchpad", "net", "home", "on"]
+        await press("right")
+        assert "Claude Code" in text(app) and "Skills for all krabice" in text(app)
+        await press("right")
+        assert "npm, npx, pnpm" in text(app) and "Debian packages (apt)" in text(app)
+        await press("right", "down", "down", "enter")
+        assert app.typed.pop() == ["touchpad", "net", "local", "on"]
         await press("down", "enter")
         await press(*"github.com", "enter")
         assert app.typed.pop() == ["touchpad", "net", "allowed", "add", "github.com"]
@@ -55,6 +59,11 @@ def test_tabs_and_changes(app):
         assert "Which number on your computer?" in text(app)
         await press("enter")
         assert app.typed.pop() == ["touchpad", "port", "add", "5173", "--as", "5173"]
+        assert "touchpad → your computer" in text(app) and "Your computer → touchpad" in text(app)
+        await press("end", "enter", *"5432", "enter")
+        assert app.typed.pop() == ["touchpad", "host-port", "add", "5432"]
+        await press("right", "enter")
+        assert app.typed.pop() == ["touchpad", "backup", "on"]
         await press("right")
         assert "Open in another browser" in text(app) and "Save as default for new krabice" in text(app)
         await press("right")
@@ -69,7 +78,9 @@ def test_tabs_and_changes(app):
 CHANGES = {
     "overview": ("idle", "3h", "3 hours"),
     "folders": ("folders", [{"path": "/srv/newdocs", "access": "read"}], "newdocs"),
-    "tools": ("tools.templates", ["office"], "PDF and Office"),
+    "agents": ("agents", [], "+ Add an agent"),
+    "software": ("software.bundles", ["documents"], "poppler-utils"),
+    "backups": ("backup", True, "[✓] Save all commits"),
     "network": ("network.blocked", ["evil.example"], "evil.example"),
     "ports": ("ports", [{"krabice": 5173, "computer": 5173}], "5173"),
     "t3": ("t3.name", "Fresh name", "Fresh name"),
@@ -101,7 +112,7 @@ def test_merge_command_is_shown(app):
     async def steps(press, pilot):
         await press("down", "enter")
         await pilot.pause(0.5)
-        await press("end", "enter")
+        await press("end", "up", "enter")
         assert "git -C /home/anna/touchpad merge agent/hello" in text(app)
         await press("enter")
         assert "merge agent/hello" in app.clipboard
@@ -164,15 +175,18 @@ def test_one_thing_at_a_time(app, monkeypatch):
 
     async def steps(press, pilot):
         await press("o")
-        assert "Opening exams" in text(app) and "$ podman start" in text(app)
+        assert "Opening “exams”" in text(app) and "$ podman start" in text(app)
         await press("s")
         assert app.typed == [["exams", "open"]]
         await press("q")
         assert app.is_running
         done.set()
         await pilot.pause(0.4)
+        app.log_lines.append("word " * 40 + "end")
         await press("l")
-        assert "$ podman start" in text(app)
+        await pilot.pause(0.2)
+        shown = text(app)
+        assert "$ podman start" in shown and shown.count("word") == 40 and "end" in shown  # nothing is cut off
     drive(app, steps)
 
 
@@ -204,9 +218,78 @@ def test_values_stand_next_to_their_labels(app):
             assert 0 < line.rindex(value) - line.index(label) <= 24, line
         merged = next(line for line in shown if "merged project copies" in line)
         assert merged.split("copies")[1].split()[0] == "0"
-        order = [next(number for number, line in enumerate(shown) if line.strip("│ ").startswith(title)) for title in ("Status", "Settings", "Actions", "Branches")]
+        order = [next(number for number, line in enumerate(shown) if line.strip("│ ").startswith(title)) for title in ("Status", "Settings", "Actions", "Unmerged", "Danger")]
         assert order == sorted(order)
     drive(app, steps, size=(160, 40))
+
+
+def test_the_cursor_also_goes_to_rows_that_only_show_something(app):
+    async def steps(press, pilot):
+        await press("enter")
+        await pilot.pause(0.3)
+        menu = app.screen.query_one("OptionList")
+        at = menu.highlighted
+        assert "Stop when idle" in str(app.screen.rows[at][0])
+        await press("up")
+        assert "Disk" in str(app.screen.rows[menu.highlighted][0])
+        await press("enter")
+        assert isinstance(app.screen, screen.One) and not app.typed
+        await press("up")
+        assert "Memory" in str(app.screen.rows[menu.highlighted][0])
+        app.redraw()
+        await pilot.pause(0.2)
+        assert "Memory" in str(app.screen.rows[menu.highlighted][0])
+    drive(app, steps)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (60, 20), screen.SMALLEST])
+def test_every_tab_fits_the_window(app, size):
+    async def steps(press, pilot):
+        await press("enter")
+        for number, tab in enumerate(screen.TABS):
+            await pilot.pause(0.5)  # the tabs scroll
+            shown = text(app).splitlines()
+            line = next(line for line in shown if tab in line)
+            assert ("›" in line) == (size[0] < 80 and number < 5) or 0 < number < 8, line
+            assert ("‹" in line) == (size[0] < 80 and number > 4) or 0 < number < 8, line
+            assert any("↑↓" in line for line in shown) and "Esc" in "".join(shown[-6:]) and "command log" in "".join(shown[-3:])
+            await press("right")
+    drive(app, steps, size=size)
+
+
+def test_too_small_a_window(app):  # noqa: F811
+    async def steps(press, pilot):
+        await press("enter")
+        await pilot.resize_terminal(30, 10)
+        await pilot.pause(0.4)
+        assert isinstance(app.screen, screen.TooSmall) and "Please enlarge" in text(app) and "30×10" in text(app)
+        await press("enter", "s", "q")  # keys don't reach what is hidden
+        assert not app.typed and isinstance(app.screen, screen.TooSmall)
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause(0.4)
+        assert isinstance(app.screen, screen.One) and "Stop when idle" in text(app)
+    drive(app, steps)
+
+    async def small_from_the_start(press, pilot):
+        assert isinstance(app.screen, screen.TooSmall) and "30×10" in text(app) and "44×16" in text(app)
+    app = screen.KrabiceApp()
+    drive(app, small_from_the_start, size=(30, 10))
+
+
+def test_backups_can_be_got_back(app, tmp_path, monkeypatch):
+    monkeypatch.setattr(screen.tools, "BACKUPS", tmp_path)
+    (tmp_path / "exams").mkdir()
+    (tmp_path / "exams/website-123456-20261227-101500.bundle").write_text("x" * 5000)
+
+    async def steps(press, pilot):
+        await press("enter")
+        app.screen.query_one(Tabs).active = "backups"
+        await pilot.pause(0.3)
+        assert "website" in text(app) and "5.0 kB" in text(app)
+        await press("down", "enter")
+        await press("enter")
+        assert "git clone" in app.clipboard and "website-restored" in app.clipboard
+    drive(app, steps)
 
 
 def test_agents(app, tmp_path):
@@ -230,8 +313,8 @@ def test_agents(app, tmp_path):
 
 
 def test_a_second_agent_can_be_added(app, tmp_path, monkeypatch):
-    from krabice import templates
-    monkeypatch.setattr(templates, "PLACES", (tmp_path, templates.PLACES[1]))
+    from krabice import bundles
+    monkeypatch.setattr(bundles, "PLACES", (tmp_path, bundles.PLACES[1]))
     (tmp_path / "agents/other").mkdir(parents=True)
     (tmp_path / "agents/other/agent.toml").write_text("name = 'Other agent'\nlogin = { command = ['x'], variable = 'X', pattern = 'x' }")
 

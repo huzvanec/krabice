@@ -1,3 +1,0 @@
-name = "Java 21"
-packages = ["openjdk-21-jdk-headless"]
-sites = ["repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org", "services.gradle.org", "downloads.gradle.org", "github.com", "release-assets.githubusercontent.com"]

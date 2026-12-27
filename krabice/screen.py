@@ -3,47 +3,55 @@
 import time
 from collections import deque
 from concurrent.futures import CancelledError, Future
+from pathlib import Path
 
 from rich.table import Table
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
-from textual.screen import Screen
+from textual.containers import Horizontal, Vertical
+from textual.screen import ModalScreen, Screen
 from textual.widgets import OptionList, RichLog, Static, Tab, Tabs
 from textual.widgets.option_list import Option
 
-from krabice import cli, common, containers, network, podman, progress, settings, templates, tools
+from krabice import bundles, cli, common, containers, network, podman, progress, settings, tools
 from krabice.common import HOME, Declined, KrabiceError, short
 from krabice.questions import (
-    ACCESS, ALWAYS, BACK, KEY, Choose, Dialog, Folder, IdleTime, Message, Several, Write, add_your_own, keys_text, new_krabice, shown_name, yes_or_no,
+    ACCESS, ALWAYS, BACK, KEY, Choose, Dialog, Folder, IdleTime, Message, Several, Write, add_your_own, Keys, new_krabice, shown_name, with_contents, wrapped, yes_or_no,
 )
 
 DOTS = {"busy": ("●", "green"), "running": ("●", "cyan"), "idle": ("○", "yellow"), "stopped": (" ", "dim"), "problem": ("!", "red")}
+SMALLEST = (44, 16)  # columns and lines. Below that, a page shows too little to be of use
 THEMES = [("", "T3's own"), ("t3-chat", "T3 Chat"), ("grove", "Grove"), ("ocean", "Ocean"), ("ember", "Ember"), ("iris", "Iris")]
 
 STYLE = """
 Screen { background: $background; }
 #frame { border: round $primary-darken-1; border-title-color: $primary-darken-1; border-title-background: $background; height: 1fr; padding: 0 1; }
 #head { height: 1; color: $text-muted; }
-#keys { height: 1; padding: 0 1; }
+#keys { height: auto; padding: 0 1; }
+#note { height: auto; padding: 0 1; }
+#tabs { height: 2; margin-bottom: 1; }
+#tabs Tabs { width: 1fr; }
+.more { width: 2; color: $text-muted; }
+TooSmall { align: center middle; }
+#small { width: auto; height: auto; max-width: 100%; border: round $primary; padding: 0 1; }
 #activity { height: auto; max-height: 7; color: $text-muted; padding: 0 1; border-top: solid $surface-lighten-2; }
-Tabs { height: 2; margin-bottom: 1; }
+Tabs { height: 2; }
 OptionList { height: 1fr; border: none; background: transparent; padding: 0; scrollbar-size-vertical: 1; }
 OptionList:focus { border: none; }
 OptionList > .option-list--option-disabled { color: $text-muted; }
 SelectionList > .selection-list--button, SelectionList > .selection-list--button-highlighted { color: $panel; background: $panel; }
 SelectionList > .selection-list--button-selected, SelectionList > .selection-list--button-selected-highlighted { color: $success; background: $panel; }
 Dialog { align: center middle; background: $background 60%; }
-#dialog { width: 76; max-width: 100%; height: auto; max-height: 100%; border: round $primary; padding: 1 2; background: $surface; }
+#dialog { width: 76; max-width: 100%; height: auto; max-height: 100%; overflow-y: auto; scrollbar-size-vertical: 1; border: round $primary; padding: 1 2; background: $surface; }
 #dialog OptionList { height: auto; max-height: 13; }
 #dialog Input { margin: 0; }
 #question, #help { margin-bottom: 1; }
 #help { color: $text-muted; }
 #wrong { color: $error; height: auto; }
 #dialog #keys { margin-top: 1; padding: 0; }
-RichLog { background: transparent; }
+RichLog { background: transparent; scrollbar-gutter: stable; scrollbar-size-vertical: 1; }
 """
 
 
@@ -72,14 +80,14 @@ class Questions(cli.Input):
     def confirm(self, question: str, no: str = "No", yes: str = "Yes") -> bool:
         return self.app.wait_for(yes_or_no(question, no, yes)) is True
 
-    def sign_in(self, template) -> None:
-        self.app.call_from_thread(self.app.leave_for, lambda: super(Questions, self).sign_in(template))
+    def sign_in(self, bundle) -> None:
+        self.app.call_from_thread(self.app.leave_for, lambda: super(Questions, self).sign_in(bundle))
 
     def visit(self, name: str, link: str) -> None:
         if cli.browse(link):
             self.tell("T3 is open in your browser.")
         else:
-            self.app.wait_for(Message(f"{name} is running", f"Open this address in your browser:\n\n{link}"))
+            self.app.wait_for(Message(f"“{name}” is running", f"Open this address in your browser:\n\n{link}"))
 
 
 class Activity(Static):
@@ -98,7 +106,7 @@ class Activity(Static):
         elif app.result:
             lines += [Text(line, app.result_style) for line in app.result.splitlines()[-5:]]
         else:
-            lines.append(Text("krabice shows here what it runs, and why. L shows everything.", "dim"))
+            lines.append(Text("L", KEY).append(" command log", "dim"))
         if (new := [line.plain for line in lines]) != self.shown:
             self.shown = new
             for line in lines:
@@ -115,7 +123,7 @@ class Page(Screen):
         with Vertical(id="frame"):
             yield from self.top()
             yield OptionList()
-        yield Static(keys_text(self.KEYS), id="keys")
+        yield Keys(self.KEYS)
         yield Activity(id="activity")
 
     def top(self) -> ComposeResult:
@@ -132,14 +140,17 @@ class Page(Screen):
     def on_resize(self) -> None:
         self.draw()
 
-    def fill(self, rows: list[tuple], start: int = 0) -> None:
-        """Rows of (text, action). Rows without an action can't be chosen."""
+    def fill(self, rows: list[tuple]) -> None:
+        """Rows of (text, action). Titles have no action, and the cursor skips them. It starts at the first
+        row that does something, and can also go to those that only show something."""
         menu = self.query_one(OptionList)
-        at = menu.highlighted if menu.highlighted is not None else start
+        at = menu.highlighted
         self.rows = rows
         menu.clear_options()
         menu.add_options([Option(text, disabled=action is None) for text, action in rows])
         usable = [number for number, (_, action) in enumerate(rows) if action]
+        if at is None:
+            at = next((number for number in usable if rows[number][1] is not only_shown), 0)
         if usable:
             menu.highlighted = min(usable, key=lambda number: abs(number - at))
 
@@ -148,6 +159,10 @@ class Page(Screen):
             action()
 
     def draw(self) -> None: ...
+
+
+def only_shown() -> None:
+    """The action of a row that only shows something."""
 
 
 def line(label, value="", width: int = 20, style: str = "") -> Text:
@@ -162,8 +177,8 @@ def widest(labels, most: int = 44) -> int:
 
 class Home(Page):
     BINDINGS = [Binding("n", "new", "New"), Binding("o", "open", "Open"), Binding("s", "stop", "Stop"),
-                Binding("i", "stop_idle", "Stop idle"), Binding("a", "agents", "Agents"), Binding("q,escape", "quit", "Quit")]
-    KEYS = "Enter settings   N new   O open   S stop   I stop idle   A agents   Q quit"
+                Binding("r", "restart", "Restart"), Binding("i", "stop_idle", "Stop idle"), Binding("a", "agents", "Agents"), Binding("q,escape", "quit", "Quit")]
+    KEYS = "Enter edit   N new   O open   S stop   R restart   I stop idle   A agents   Q quit"
 
     def top(self) -> ComposeResult:
         yield Static(id="head")
@@ -180,13 +195,14 @@ class Home(Page):
             self.fill([(self.line(row), lambda row=row: self.app.push_screen(One(row["name"]))) for row in rows])
 
     def columns(self, *cells) -> Table:
-        rows, room = self.app.krabice, self.size.width - 25
-        name = min(widest([row["name"] for row in rows]) + 1, max(18, room - 45))
+        small = self.size.width < 64  # then the memory and disk space are only in the krabice's own page
+        rows, room = self.app.krabice, self.size.width - (7 if small else 25)
+        name = min(widest([row["name"] for row in rows]) + 1, max(14, room - 45))
         status = min(widest([row["status"] for row in rows], 60) + 2, room - name)
         table = Table.grid(padding=(0, 1, 0, 0))
-        for justify, width in (("left", name), ("left", status), ("right", 8), ("right", 8)):
+        for justify, width in (("left", name), ("left", status), ("right", 8), ("right", 8))[:2 if small else 4]:
             table.add_column(justify=justify, width=width, no_wrap=True, overflow="ellipsis")
-        table.add_row(*cells)
+        table.add_row(*cells[:2 if small else 4])
         return table
 
     def line(self, row: dict) -> Table:
@@ -206,11 +222,15 @@ class Home(Page):
 
     def action_open(self) -> None:
         if name := self.current():
-            self.app.command(f"Opening {name}", name, "open")
+            self.app.command(f"Opening “{name}”", name, "open")
 
     def action_stop(self) -> None:
         if name := self.current():
-            self.app.command(f"Stopping {name}", name, "stop")
+            self.app.command(f"Stopping “{name}”", name, "stop")
+
+    def action_restart(self) -> None:
+        if name := self.current():
+            self.app.command(f"Restarting “{name}”", name, "restart")
 
     def action_stop_idle(self) -> None:
         idle = [row["name"] for row in self.app.krabice or [] if row["kind"] == "idle"]
@@ -222,7 +242,7 @@ class Home(Page):
             for name in idle:
                 if name in {row["name"] for row in containers.overview(disk=False) if row["kind"] == "idle"}:  # still
                     containers.stop(name)
-                    given.tell(f"{name} is stopped.")
+                    given.tell(f"“{name}” is stopped.")
 
         self.app.do("Stopping all idle krabice", stop)
 
@@ -246,11 +266,9 @@ class Agents(Page):
                 self.app.pop_screen()
             return
         self.query_one("#frame").border_title = Text("Welcome to krabice" if self.first and self.welcome else "Setup" if self.welcome else "Agents", "bold white")
-        rows, found = [], [(agent, containers.used_by(agent.key)) for agent in templates.agents()]
+        rows, found = [], [(agent, containers.used_by(agent.key)) for agent in bundles.agents()]
         if self.welcome:
-            rows += [(Text("A krabice is a closed container on your computer. Agents work on a project in it, "
-                           "and see only the folders you choose. Your computer is ready for it.\n"), None),
-                     (line("Create your first krabice" if self.first else "Create a krabice", style="cyan"), self.action_new), One.heading("Agents")]
+            rows += [(line("Create your first krabice" if self.first else "Create a krabice", style="cyan"), self.action_new), One.heading("\nAgents")]
         shown = [(agent, uses) for agent, uses in found if len(found) == 1 or uses or agent.secret.exists()]
         width = widest([agent.name for agent, _ in shown]) + 1
         for agent, uses in shown:
@@ -261,7 +279,7 @@ class Agents(Page):
             rows.append((line("+ Add an agent", style="cyan"), lambda: self.app.push_screen(
                 Choose("Which agent do you want to sign in to?", [(agent.key, shown_name(agent)) for agent in more]),
                 lambda key: None if key is BACK else self.app.command("Signing in", "agents", "sign-in", key))))
-        self.fill(rows + [(Text("\nYou sign in once for all krabice. Which agents a krabice may use is chosen in each krabice, under Tools.\n" + add_your_own("agents"), "dim"), None)])
+        self.fill(rows + ([] if self.welcome else [(Text("\n" + add_your_own("agents"), "dim"), None)]))
 
     def on_screen_resume(self) -> None:
         super().on_screen_resume()
@@ -279,23 +297,37 @@ class Agents(Page):
         self.app.create_krabice()
 
 
-TABS = ["Overview", "Folders", "Tools", "Network", "Ports", "T3", "Git"]
+TABS = ["Overview", "Folders", "Agents", "Software", "Network", "Ports", "Backups", "T3", "Git"]
 
 
 class One(Page):
     BINDINGS = [Binding("left", "tab(-1)", "Left", priority=True), Binding("right", "tab(1)", "Right", priority=True),
-                Binding("escape,q", "back", "Back"), Binding("o", "run('open')", "Open"), Binding("s", "run('stop')", "Stop")]
-    KEYS = "←→ tabs   ↑↓ settings   Enter change   O open   S stop   Esc back"
+                Binding("escape,q", "back", "Back"), Binding("o", "run('open')", "Open"), Binding("s", "run('stop')", "Stop"),
+                Binding("r", "run('restart')", "Restart")]
+    KEYS = "←→ tabs   ↑↓ settings   Enter change   O open   S stop   R restart   Esc back"
 
     def __init__(self, name: str):
         super().__init__()
         self.krabice, self.branches, self.values, self.trouble = name, None, None, ""
 
     def top(self) -> ComposeResult:
-        yield Tabs(*(Tab(label, id=label.lower()) for label in TABS))
+        with Horizontal(id="tabs"):
+            yield Static(classes="more", id="before")
+            yield Tabs(*(Tab(label, id=label.lower()) for label in TABS))
+            yield Static(classes="more", id="after")
 
     def on_mount(self) -> None:
         self.query_one(Tabs).can_focus = False
+        scroll = self.query_one("#tabs-scroll")
+        for changes in ("scroll_x", "virtual_size", "size"):
+            self.watch(scroll, changes, self.show_arrows)
+
+    def show_arrows(self) -> None:
+        """Arrows where more tabs are hidden."""
+        scroll, tabs = self.query_one("#tabs-scroll"), self.query(Tab)
+        left, right = tabs.first().virtual_region.x + 1, tabs.last().virtual_region.right - 1  # without the empty cells
+        self.query_one("#before", Static).update("‹" if scroll.scroll_x > left else "")
+        self.query_one("#after", Static).update(" ›" if scroll.scroll_x + scroll.size.width < right else "")
 
     def on_tabs_tab_activated(self) -> None:
         self.query_one(OptionList).highlighted = None
@@ -312,8 +344,9 @@ class One(Page):
         self.run_command(action)
 
     def run_command(self, *words: str) -> None:
-        titles = {"open": "Opening", "stop": "Stopping", "delete": "Deleting", "clean": "Cleaning up", "install": "Installing in"}
-        self.app.command(f"{titles.get(words[0], 'Changing')} {self.krabice}", self.krabice, *words)
+        titles = {"open": "Opening", "stop": "Stopping", "restart": "Restarting", "delete": "Deleting", "clean": "Cleaning up"}
+        title = "Installing in" if "install" in words else titles.get(words[0], "Changing")
+        self.app.command(f"{title} “{self.krabice}”", self.krabice, *words)
 
     def change(self, option: str, value) -> None:
         def change(given):
@@ -321,7 +354,7 @@ class One(Page):
             given.warn(containers.sync(self.krabice))
             given.tell("Saved.")
 
-        self.app.do(f"Changing {self.krabice}", change)
+        self.app.do(f"Changing “{self.krabice}”", change)
 
     def ask(self, dialog: Dialog, use) -> None:
         self.app.push_screen(dialog, lambda answer: None if answer is BACK else use(answer))
@@ -349,12 +382,12 @@ class One(Page):
         self.fill(rows + getattr(self, f"tab_{tab}")(row or {"kind": "stopped", "status": "…", "memory": None, "disk": None, "address": ""}))
 
     @staticmethod
-    def pair(left, right="", action=None, style="", width: int = 20) -> tuple:
+    def pair(left, right="", action=only_shown, style="", width: int = 20) -> tuple:
         return line(left, right, width, style), action
 
     @staticmethod
-    def heading(text: str) -> tuple:
-        return Text(text, "bold"), None
+    def heading(text: str, style: str = "bold") -> tuple:
+        return Text(text, style), None
 
     def tab_overview(self, row: dict) -> list:
         running = row["kind"] not in ("stopped", "problem")
@@ -370,12 +403,12 @@ class One(Page):
             self.pair("Open T3" if running else "Open", Text("O", KEY), lambda: self.run_command("open")),
         ]
         if running:
-            rows.append(self.pair("Stop", Text("S", KEY), lambda: self.run_command("stop")))
+            rows += [self.pair("Stop", Text("S", KEY), lambda: self.run_command("stop")),
+                     self.pair("Restart", Text("R", KEY), lambda: self.run_command("restart"))]
         merged = sum(1 for copy in self.branches or [] if copy["path"] and copy["merged"])
         rows += [
             self.pair("Delete T3's merged project copies", str(merged) if running and self.branches is not None else "", lambda: self.run_command("clean"), width=34),
-            self.pair("Delete this krabice", "", lambda: self.run_command("delete")),
-            self.heading("Branches that aren't merged"),
+            self.heading("Unmerged agent branches"),
         ]
         if not running:
             rows.append(self.pair(Text("Open the krabice to see them", "dim")))
@@ -389,7 +422,7 @@ class One(Page):
                 numbers = [f"{copy[key]} {word if copy[key] != 1 else word[:-1]}" for key, word in (("commits", "commits"), ("files", "files")) if copy[key]]
                 notes = ", ".join(numbers + ["uncommitted changes"] * copy["unsaved"])
                 rows.append(self.pair(copy["branch"] or "no branch", notes, lambda copy=copy: self.show_merge(copy), width=width))
-        return rows
+        return rows + [self.heading("Danger zone", "bold red"), self.pair("Delete this krabice", "", lambda: self.run_command("delete"))]
 
     def show_merge(self, copy: dict) -> None:
         command = f"git -C {short(copy['project'])} merge {copy['branch']}"
@@ -400,12 +433,7 @@ class One(Page):
             self.app.push_screen(Message(copy["branch"] or "Working copy", "It has changes that aren't committed yet."))
             return
 
-        def use(answer):
-            if answer == "copy":
-                self.app.copy_to_clipboard(command)
-                self.app.say(f"Copied, if your terminal allows it: {command}")
-
-        self.ask(Choose(copy["branch"], [("copy", "Copy the command"), ("close", "Close")], help=text), use)
+        self.offer_command(copy["branch"], command, text)
 
     def tab_folders(self, row: dict) -> list:
         width = widest([short(folder["path"]) for folder in self.values.folders])
@@ -433,52 +461,67 @@ class One(Page):
         known = [folder["path"] for folder in self.values.folders]
         self.ask(Folder("Add a folder", common.expand(known[0]).parent if known else HOME), access)
 
-    def tab_tools(self, row: dict) -> list:
-        rows = [self.heading("Agents")]
+    def tab_agents(self, row: dict) -> list:
+        known = {agent.key: agent for agent in bundles.agents()}
+        rows = [self.heading("Agents it may use")]
         for key in self.values["agents"]:
-            rows.append(self.pair(self.tool_name(key), "", lambda key=key: self.ask(yes_or_no(f"Should {self.krabice} stop using {self.tool_name(key)}?"), (
+            state = "signed in" if key in known and known[key].secret.exists() else "not signed in"
+            rows.append(self.pair(self.name_of(key), state, lambda key=key: self.ask(yes_or_no(f"Should “{self.krabice}” stop using {self.name_of(key)}?"), (
                 lambda yes: self.run_command("agent", "remove", key) if yes else None))))
-        if more := [agent for agent in templates.agents() if agent.key not in self.values["agents"]]:
+        if more := [agent for agent in known.values() if agent.key not in self.values["agents"]]:
             rows.append(self.pair("+ Add an agent", "", lambda: self.ask(Choose("Which agent may it use?", [(agent.key, shown_name(agent)) for agent in more], help=add_your_own("agents")), (
                 lambda key: self.run_command("agent", "add", key))), "cyan"))
-        rows.append(self.heading("Tools"))
-        rows += [self.pair(self.tool_name(key), "", lambda key=key: self.remove_tool("template", key)) for key in self.values["tools"]["templates"]]
-        rows += [self.pair("+ Add a tool", "", self.add_template, "cyan"), self.heading("Debian packages")]
-        rows += [self.pair(package, "", lambda package=package: self.remove_tool("apt", package)) for package in self.values["tools"]["apt"]]
-        rows += [self.pair("+ Add a Debian package", "", lambda: self.ask(
+        return rows + [(Text(f"\nSkills for all krabice: {short(tools.SKILLS)}", "dim"), None)]
+
+    def tab_software(self, row: dict) -> list:
+        chosen = {key: self.contents_of(key) for key in self.values["software"]["bundles"]}
+        width = widest([self.name_of(key) for key in chosen])
+        rows = [self.heading("Bundles")]
+        rows += [(wrapped(self.name_of(key), contents, width, self.size.width - 6), lambda key=key: self.remove_software("bundle", key)) for key, contents in chosen.items()]
+        rows += [self.pair("+ Install a bundle", "", self.add_bundle, "cyan"), self.heading("Debian packages (apt)")]
+        rows += [self.pair(package, "", lambda package=package: self.remove_software("apt", package)) for package in self.values["software"]["apt"]]
+        rows += [self.pair("+ Install a Debian package", "", lambda: self.ask(
             Write("Which Debian package?", example="gnuplot", help="krabice shows its size and asks before installing."),
-            lambda name: self.run_command("install", "apt", name)), "cyan")]
+            lambda name: self.run_command("apt", "install", name)), "cyan")]
         return rows + [(Text(f"\n{ALWAYS}", "dim"), None)]
 
     @staticmethod
-    def tool_name(key: str) -> str:
+    def name_of(key: str) -> str:
         try:
-            return templates.load(key).name
+            return bundles.load(key).name
         except KrabiceError:
-            return f"{key} (its template is missing)"
-
-    def add_template(self) -> None:
-        found = [(tool.key, shown_name(tool)) for tool in templates.tools() if tool.key not in self.values["tools"]["templates"]]
-        self.ask(Choose("Add a tool", found, help=add_your_own("templates")), lambda key: self.run_command("install", "template", key)) if found else \
-            self.app.say("All tools are in this krabice already.")
-
-    def remove_tool(self, kind: str, name: str) -> None:
-        if kind == "template" and self.tool_warns(name):
-            self.run_command("remove", kind, name)  # it asks by itself
-            return
-        self.ask(yes_or_no(f"Remove {name if kind == 'apt' else self.tool_name(name)}?"), lambda yes: self.run_command("remove", kind, name) if yes else None)
+            return key
 
     @staticmethod
-    def tool_warns(key: str) -> bool:
+    def contents_of(key: str) -> str:
         try:
-            return bool(templates.load(key).warning)
+            return bundles.load(key).contents
+        except KrabiceError:
+            return "its description is missing"
+
+    def add_bundle(self) -> None:
+        found = [bundle for bundle in bundles.software() if bundle.key not in self.values["software"]["bundles"]]
+        self.ask(Choose("Which bundle?", with_contents(found), help=add_your_own("bundles")), lambda key: self.run_command("bundle", "install", key)) if found else \
+            self.app.say("All bundles are in this krabice already.")
+
+    def remove_software(self, kind: str, name: str) -> None:
+        if kind == "bundle" and self.warns(name):
+            self.run_command("bundle", "remove", name)  # it asks by itself
+            return
+        self.ask(yes_or_no(f"Remove {name if kind == 'apt' else self.name_of(name)}?"), lambda yes: self.run_command(kind, "remove", name) if yes else None)
+
+    @staticmethod
+    def warns(key: str) -> bool:
+        try:
+            return bool(bundles.load(key).warning)
         except KrabiceError:
             return False
 
     def tab_network(self, row: dict) -> list:
         rules = self.values["network"]
-        rows = [self.heading("What it can reach")] + [self.pair(f"[{'✓' if rules[tick] else ' '}] {label}", Text(what, "dim"), lambda tick=tick: self.run_command("net", tick, "off" if rules[tick] else "on"))
-                for tick, (label, what) in network.TICKS.items()]
+        rows = [self.heading("What it can reach")]
+        rows += [(wrapped(f"[{'✓' if rules[tick] else ' '}] {label}", network.addresses(tick), 18, self.size.width - 6),
+                  lambda tick=tick: self.run_command("net", tick, "off" if rules[tick] else "on")) for tick, label in network.TICKS.items()]
         for kind, title, add in (("allowed", "Always allowed", "+ Allow a site or address"), ("blocked", "Always blocked, which wins over everything", "+ Block a site or address")):
             rows.append(self.heading(title))
             rows += [self.pair(site, "", lambda kind=kind, site=site: self.ask(yes_or_no(f"Remove {site} from this list?"), lambda yes: (
@@ -489,25 +532,50 @@ class One(Page):
             rows.append(self.pair(add, "", lambda kind=kind, add=add: self.ask(
                 Write(add[2:], example="github.com", help="A site covers its subdomains. IPv4 addresses and ranges work too."),
                 lambda site: self.run_command("net", kind, "add", site)), "cyan"))
-        rows.append(self.heading("Single ports of your computer"))
-        rows += [self.pair(port, f"localhost:{port} inside", lambda port=port: self.ask(yes_or_no(f"Stop {self.krabice} from using port {port} of your computer?"), lambda yes: (
-            self.run_command("net", "computer-port", "remove", str(port)) if yes else None))) for port in rules["computer_ports"]]
-        rows.append(self.pair("+ Allow a port", "", lambda: self.ask(
-            Write("Which port of your computer?", example="5432", check=lambda typed: str(cli.number(typed)),
-                  help="For servers that listen only on 127.0.0.1, as many databases do. Programs inside use localhost with the same number."),
-            lambda port: self.run_command("net", "computer-port", "add", port)), "cyan"))
         return rows
 
     def tab_ports(self, row: dict) -> list:
         running = row["kind"] not in ("stopped", "problem")
         shared = containers.shared_ports(self.krabice) if running else []
-        rows = [self.heading("Ports your computer can open")] + [self.pair(f"{entry['krabice']} inside", f"http://localhost:{entry['computer']}", lambda entry=entry: self.edit_port(entry, running, shared))
-                for entry in self.values["ports"]]
+        rows = [self.heading(f"{self.krabice} → your computer")]
         for entry in self.values["ports"]:
+            rows.append(self.pair(f"{entry['krabice']} inside", f"http://localhost:{entry['computer']}", lambda entry=entry: self.edit_port(entry, running, shared)))
             if entry["krabice"] in shared:
-                rows.append((Text(f"Devices in your network open {entry['krabice']} at http://{network.address_in_network()}:{entry['computer']}", "yellow"), None))
-        rows.append(self.pair("+ Open a port", "", self.add_port, "cyan"))
-        return rows + [(Text("\nA small helper passes the traffic along until this krabice stops.", "dim"), None)]
+                rows.append(self.pair("  in your network", Text(f"http://{network.address_in_network()}:{entry['computer']}", "yellow")))
+        rows += [self.pair("+ Open a port", "", self.add_port, "cyan"), self.heading(f"Your computer → {self.krabice}")]
+        rows += [self.pair(port, f"localhost:{port} inside", lambda port=port: self.ask(yes_or_no(f"Stop “{self.krabice}” from using port {port} of your computer?"), lambda yes: (
+            self.run_command("host-port", "remove", str(port)) if yes else None))) for port in self.values["network"]["host_ports"]]
+        rows.append(self.pair("+ Give access to a port", "", lambda: self.ask(
+            Write("Which port of your computer?", example="5432", check=lambda typed: str(cli.number(typed)),
+                  help="For servers that listen only on 127.0.0.1, as many databases do. Programs inside use localhost with the same number."),
+            lambda port: self.run_command("host-port", "add", port)), "cyan", width=26))
+        return rows
+
+    def tab_backups(self, row: dict) -> list:
+        on = self.values["backup"]
+        rows = [self.heading("Git backups"),
+                self.pair(f"[{'✓' if on else ' '}] Save all commits at every start", "", lambda: self.run_command("backup", "off" if on else "on"), width=36)]
+        found = tools.backups(self.krabice, containers.state(self.krabice).get("backups", {}))
+        for project in dict.fromkeys(one["project"] for one in found):
+            rows.append(self.heading(project))
+            rows += [self.pair(common.ago(one["time"]), common.size(one["size"]), lambda one=one: self.show_backup(one)) for one in found if one["project"] == project]
+        if saved := tools.t3_backups(self.krabice):
+            rows.append(self.heading("T3's conversations, saved before an update"))
+            rows += [self.pair(common.ago(one["time"]), common.size(one["size"])) for one in saved]
+        return rows
+
+    def show_backup(self, one: dict) -> None:
+        command = f"git clone {short(one['file'])} {Path(one['project']).name}-restored"
+        self.offer_command(f"{one['project']}, {common.ago(one['time'])}", command,
+                           f"All branches and commits from that moment. This puts them into a new folder:\n\n{command}")
+
+    def offer_command(self, title: str, command: str, text: str) -> None:
+        def use(answer):
+            if answer == "copy":
+                self.app.copy_to_clipboard(command)
+                self.app.say(f"Copied, if your terminal allows it: {command}")
+
+        self.ask(Choose(title, [("copy", "Copy the command"), ("close", "Close")], help=text), use)
 
     def add_port(self) -> None:
         def ask_computer(inside: str) -> None:
@@ -578,15 +646,40 @@ class Log(Screen):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="frame") as frame:
-            frame.border_title = "What krabice did on this computer"
-            yield RichLog(wrap=True)
-        yield Static(keys_text("↑↓ scroll   Esc back").append("   Looking at the status isn't listed, because it changes nothing.", "dim"), id="keys")
+            frame.border_title = "Command log"
+            yield RichLog(wrap=True, min_width=20)
+        yield Static(Text("Looking at the status isn't listed, because it changes nothing.", "dim"), id="note")
+        yield Keys("↑↓ scroll   Esc back")
 
     def on_mount(self) -> None:
         log = self.query_one(RichLog)
         for line in self.app.log_lines or ["Nothing yet."]:
             log.write(Text(line))
         log.focus()
+
+
+class TooSmall(ModalScreen):
+    """Covers everything while the window is too small, and goes away by itself."""
+
+    def compose(self) -> ComposeResult:
+        yield Static(id="small")
+
+    def on_mount(self) -> None:
+        self.check()
+
+    def on_resize(self) -> None:
+        self.check()
+
+    def on_screen_resume(self) -> None:
+        self.check()
+
+    def check(self) -> None:
+        if not self.app.too_small():
+            if self.app.screen is self:
+                self.app.pop_screen()
+            return
+        now, least = "×".join(map(str, self.app.size)), "×".join(map(str, SMALLEST))
+        self.query_one("#small", Static).update(Text(f"Please enlarge this window\nIt is {now}, krabice needs {least}", justify="center"))
 
 
 class KrabiceApp(App):
@@ -610,6 +703,7 @@ class KrabiceApp(App):
         self.theme = "textual-dark"
         if self.only_ask:
             self.ask_only()
+            self.call_after_refresh(self.check_size)
             return
         common.listener = self.log_lines.append
         self.push_screen(Home())
@@ -617,8 +711,20 @@ class KrabiceApp(App):
             self.push_screen(One(self.first))
         elif self.welcome or not settings.names():
             self.push_screen(Agents(welcome=True))
+        self.call_after_refresh(self.check_size)
         self.set_interval(4, self.refresh_now)
         self.do("Checking the settings files", lambda given: given.warn(containers.sync_all()))
+
+    def too_small(self) -> bool:
+        return self.size.width < SMALLEST[0] or self.size.height < SMALLEST[1]
+
+    def on_resize(self) -> None:
+        if len(self.screen_stack) > 1:  # otherwise the first page would cover the box
+            self.check_size()
+
+    def check_size(self) -> None:
+        if self.too_small() and not any(isinstance(screen, TooSmall) for screen in self.screen_stack):
+            self.push_screen(TooSmall())
 
     def on_unmount(self) -> None:
         common.listener = None
@@ -730,7 +836,7 @@ class KrabiceApp(App):
         if self.job:
             self.say(f"Wait until this is finished: {self.job}")
         elif answers := await new_krabice(self, cli.proposal()):
-            self.do(f"Creating {answers['name']}", lambda given: cli.create(answers, given))
+            self.do(f"Creating “{answers['name']}”", lambda given: cli.create(answers, given))
 
     @work
     async def ask_only(self) -> None:

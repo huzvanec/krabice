@@ -1,4 +1,5 @@
-name = "Python (uv)"
+name = "Python"
+contents = "uv"
 script = "install.sh"
 shared = "read"
 path = ["{shared}/bin"]

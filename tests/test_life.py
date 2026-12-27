@@ -84,7 +84,7 @@ def test_rights(world, name):
 def test_admin_shell(world, name):
     result = world.admin(name, "id -u; apt-get update -qq && apt-get install -y -qq hello >/dev/null 2>&1; hello; "
                                "mount -t tmpfs x /mnt && echo MOUNTED; grep CapEff /proc/self/status")
-    assert "administrator of " + name + ", not of your computer" in result.stdout
+    assert f"Opening a root shell in “{name}”" in result.stdout
     assert result.stdout.splitlines()[1] == "0" and "Hello, world!" in result.stdout
     assert "MOUNTED" not in result.stdout
 
@@ -201,3 +201,32 @@ def test_half_started_krabice_is_stopped(world, name):
     assert "runs only halfway" in world.krabice("list").stderr and not world.running(name)
     world.krabice(name, "open")
     assert "halfway" not in world.krabice("list").stderr and world.running(name)
+
+
+def container_id(name):
+    return run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout
+
+
+def test_start_and_restart(world, name):
+    world.krabice(name, "stop")
+    result = world.krabice(name, "start")
+    assert "token" not in result.text and f"http://{name}.localhost:" in result.stdout and t3(world, name) == "200"
+    before = container_id(name)
+    run("podman", "exec", "-d", f"krabice-{name}", "sleep", "777")
+    world.agent(name, "echo kept > /tmp/kept")
+    refused = world.krabice(name, "restart", ok=False).text  # it asks, because something may run
+    assert "Conversations and files stay" in refused and "new container" not in refused and world.running(name)
+    world.krabice(name, "restart", "--yes")
+    assert container_id(name) == before and t3(world, name) == "200"
+    assert world.agent(name, "cat /tmp/kept; pgrep -f 'sleep 777'").stdout == "kept\n"
+
+
+def test_restart_says_when_it_needs_a_new_container(world, name):
+    path, before = world.settings(name), container_id(name)
+    port = int(re.search(r"port = (\d+)", path.read_text())[1])
+    path.write_text(path.read_text().replace(f"port = {port}", f"port = {port + 7}"))
+    refused = world.krabice(name, "restart", ok=False).text
+    assert "needs a new container" in refused and "root shell is lost" in refused and container_id(name) == before
+    world.krabice(name, "restart", "--yes")
+    assert container_id(name) != before and t3(world, name) == "200"
+    assert "needs a new container" not in world.krabice(name, "restart", ok=False).text

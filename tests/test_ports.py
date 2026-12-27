@@ -50,18 +50,18 @@ def services(name):
     return {line.split()[0]: line.split(None, 4)[4] for line in result.stdout.splitlines()}
 
 
-def test_the_helper_is_a_named_service(world, name):
+def test_the_forwarder_is_a_named_service(world, name):
     port = base(world)
     unit = f"krabice-{name}-port-{port}.service"
-    assert services(name) == {unit: f"krabice: opens port {port} of {name} at localhost"}
+    assert services(name) == {unit: f"krabice: opens port {port} of “{name}” at localhost"}
     before = run("systemctl", "--user", "show", "--property=MainPID", unit).stdout
     text = world.krabice(name, "port", "add", str(port)).text  # the same again changes nothing
-    assert f"http://localhost:{port}" in text and "small helper" in text
+    assert f"http://localhost:{port}" in text
     world.krabice(name, "idle", "2h")
     assert run("systemctl", "--user", "show", "--property=MainPID", unit).stdout == before
     run("systemctl", "--user", "stop", unit)
     assert get(port) == "" and not services(name)
-    assert get(port) == "" and "small helper" in world.krabice(name, "port", "add", str(port)).text  # opens it again
+    assert get(port) == "" and "port forwarder" in world.krabice(name, "port", "add", str(port)).stderr  # opens it again
     assert get(port) == "from the krabice" and list(services(name)) == [unit]
 
 
@@ -97,7 +97,7 @@ def test_a_port_that_gets_taken(world, name):
 
 def test_t3_has_no_port_of_its_own_here(world, name):
     own = re.search(r"port = (\d+)", world.settings(name).read_text())[1]
-    for words in (["port", "add", "3773"], ["port", "add", "3773", "--network"], ["net", "computer-port", "add", own]):
+    for words in (["port", "add", "3773"], ["port", "add", "3773", "--network"], ["host-port", "add", own, "--yes"]):
         assert "T3" in world.krabice(name, *words, ok=False).text
     assert "3773" not in world.settings(name).read_text()
 
@@ -124,14 +124,14 @@ def test_a_server_that_listens_only_on_the_computer(world, name):
         world.krabice(name, "net", "computer", "on")
         assert inside() == inside("169.254.1.2") == ""  # the tick isn't enough for 127.0.0.1
         world.krabice(name, "net", "computer", "off")
-        world.krabice(name, "net", "computer-port", "add", str(port))
+        world.krabice(name, "host-port", "add", str(port), "--yes")
         assert inside() == "only on the computer" and inside("169.254.1.2") == ""
-        assert services(name)[f"krabice-{name}-computer-{port}.service"] == f"krabice: lets {name} use port {port} of this computer"
-        world.krabice(name, "net", "computer-port", "remove", str(port))
+        assert services(name)[f"krabice-{name}-host-{port}.service"] == f"krabice: lets “{name}” use port {port} of this computer"
+        world.krabice(name, "host-port", "remove", str(port))
         assert inside() == ""
         # a number that a program inside uses already
-        assert "uses the same number already" in world.krabice(name, "net", "computer-port", "add", str(base(world))).text
-        world.krabice(name, "net", "computer-port", "remove", str(base(world)))
+        assert "uses the same number already" in world.krabice(name, "host-port", "add", str(base(world)), "--yes").text
+        world.krabice(name, "host-port", "remove", str(base(world)))
         server.shutdown(socket.SHUT_RDWR)
 
 

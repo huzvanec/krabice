@@ -1,13 +1,21 @@
-name = "Android"
-packages = ["openjdk-21-jdk-headless"]
+name = "Android SDK"
+contents = "temurin-21-jdk, shared android-sdk"
+packages = ["temurin-21-jdk"]
 script = "install.sh"
 # Gradle runs on Java 25 only from version 9.1, so Android projects start with 21, also next to Java 25.
-path = ["/usr/lib/jvm/java-21-openjdk-amd64/bin"]
+path = ["/usr/lib/jvm/temurin-21-jdk-amd64/bin"]
 shared = "write"
 agree = "Gradle downloads the Android SDK, so you need to accept its licence: https://developer.android.com/studio/terms"
 sites = ["dl.google.com", "maven.google.com", "repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org", "services.gradle.org", "downloads.gradle.org", "github.com", "release-assets.githubusercontent.com"]
 
 [env]
-JAVA_HOME = "/usr/lib/jvm/java-21-openjdk-amd64"
+JAVA_HOME = "/usr/lib/jvm/temurin-21-jdk-amd64"
 ANDROID_HOME = "{shared}/sdk"
 ANDROID_USER_HOME = "{shared}/user"
+
+# Adoptium's own Debian packages. The key is from https://packages.adoptium.net/artifactory/api/gpg/key/public
+# Fingerprint: 3B04 D753 C905 0D9A 5D34 3F39 843C 48A5 65F8 F04B
+[source]
+url = "https://packages.adoptium.net/artifactory/deb"
+suite = "trixie"
+key = "adoptium.asc"

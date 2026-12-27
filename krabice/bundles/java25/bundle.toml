@@ -1,0 +1,11 @@
+name = "Java 25"
+contents = "temurin-25-jdk"
+packages = ["temurin-25-jdk"]
+sites = ["repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org", "services.gradle.org", "downloads.gradle.org", "github.com", "release-assets.githubusercontent.com"]
+
+# Adoptium's own Debian packages. The key is from https://packages.adoptium.net/artifactory/api/gpg/key/public
+# Fingerprint: 3B04 D753 C905 0D9A 5D34 3F39 843C 48A5 65F8 F04B
+[source]
+url = "https://packages.adoptium.net/artifactory/deb"
+suite = "trixie"
+key = "adoptium.asc"

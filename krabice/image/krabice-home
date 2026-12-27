@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -I
-"""Put links and files of templates into the home, from {path: {"link": target} or {"text": text}}.
+"""Put links and files of bundles into the home, from {path: {"link": target} or {"text": text}}.
 Runs as the agent. Files that somebody wrote by hand stay."""
 import json
 import os
