@@ -125,12 +125,17 @@ ONE = {
         "makes it available on your computer. A small program passes the traffic along while the krabice runs.",
         [("<name> port add 5173", "port 5173 inside is then at http://localhost:5173")]),
     "net": Command(
-        ["<name> net mode selected|internet|everything", "<name> net whitelist|blacklist add|remove <site>"], "what it can reach in the network",
-        "internet (at first) is the public internet, but not your computer or other devices at home. selected is only\n"
-        "the whitelist, and what its tools need. everything has no limits except the blacklist. A site covers all its\n"
-        "subdomains, and the blacklist always wins.",
-        [("<name> net mode selected", "only sites on the whitelist"),
-         ("<name> net whitelist add github.com", "allow github.com and its subdomains")]),
+        ["<name> net internet|computer|home on|off", "<name> net allowed|blocked add|remove <site>"], "what it can reach in the network",
+        "Three ticks say what this krabice can reach. “internet” is all public addresses, and is on at first.\n"
+        "“computer” is servers on your own computer. “home” is your router, printer and other devices.\n\n"
+        "Two lists make exceptions, with sites, IPv4 addresses and ranges. What is always blocked wins, then what is\n"
+        "always allowed, then the ticks. A site covers its subdomains. With all three off, only the allowed list and\n"
+        "what the chosen agents and tools need stay open.\n\n"
+        "Blocking a name isn't watertight, because a program that already knows the address still gets through.\n"
+        "Blocking a range is.",
+        [("<name> net home on", "allow your router, printer and other devices"),
+         ("<name> net allowed add 192.168.1.20", "allow only this device, without the rest of your home network"),
+         ("<name> net blocked add example.com", "never example.com or its subdomains")]),
 }
 
 

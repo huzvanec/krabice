@@ -13,7 +13,6 @@ from krabice.sites import parse_site
 
 VERSION = 1
 SHORTEST_IDLE = 5 * 60
-MODES = ("selected", "internet", "everything")
 
 DEFAULTS = {
     "version": VERSION,
@@ -21,17 +20,24 @@ DEFAULTS = {
     "agents": ["claude"],
     "t3": {"name": "", "theme": "", "port": 0},
     "git": {"name": "", "email": ""},
-    "network": {"mode": "internet", "whitelist": [], "blacklist": []},
+    "network": {"internet": True, "computer": False, "home": False, "allowed": [], "blocked": []},
     "tools": {"templates": ["python", "web"], "apt": [], "folders": {}},
     "folders": [],
     "ports": [],
+}
+COMMENTS = {
+    "network.internet": "all public addresses",
+    "network.computer": "servers on this computer",
+    "network.home": "router, printer and other devices",
+    "network.allowed": "always, whatever is true or false above",
+    "network.blocked": "always, this wins over everything",
 }
 ENTRIES = {
     "folders": {"path": "", "access": "write"},
     "ports": {"krabice": 0, "computer": 0},
 }
-CHOICES = {"network.mode": MODES, "folders.access": ("write", "read")}
-KINDS = {str: "text in quotes", int: "a whole number", list: "a list", dict: "a section"}
+CHOICES = {"folders.access": ("write", "read")}
+KINDS = {bool: "true or false", str: "text in quotes", int: "a whole number", list: "a list", dict: "a section"}
 
 
 def idle_seconds(text: str) -> int:
@@ -87,7 +93,7 @@ def check(document, where: str) -> tuple[dict, list[str]]:
 
     def value(option, given_value, default):
         kind = type(default)
-        if not isinstance(given_value, kind) or isinstance(given_value, bool):
+        if type(given_value) is not kind:
             fail(option, f"this must be {KINDS[kind]}.")
         if option in CHOICES and given_value not in CHOICES[option]:
             fail(option, f"“{given_value}” isn't possible. Choose one of: {', '.join(CHOICES[option])}.")
@@ -129,7 +135,7 @@ def check(document, where: str) -> tuple[dict, list[str]]:
     except KrabiceError as error:
         fail("idle", str(error))
 
-    for option in ("whitelist", "blacklist"):
+    for option in ("allowed", "blocked"):
         entries = []
         for entry in result["network"][option]:
             try:
@@ -279,9 +285,13 @@ def new_document(values: dict) -> str:
     document["agents"] = values["agents"]
     for section in ("t3", "git", "network", "tools"):
         table = tomlkit.table()
-        table.update({key: value for key, value in values[section].items() if value != {}})
+        for key, value in values[section].items():
+            if value != {}:
+                item = tomlkit.item(value)
+                if comment := COMMENTS.get(f"{section}.{key}"):
+                    item.comment(comment)
+                table[key] = item
         document[section] = table
-    document["network"]["mode"].comment("selected, internet or everything")
     for kind in ("folders", "ports"):
         for entry in values[kind]:
             add_entry(document, kind, entry)

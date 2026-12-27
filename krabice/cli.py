@@ -9,7 +9,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from krabice import completion, containers, folders, help, podman, setup, settings, templates, tools, update
+from krabice import completion, containers, folders, help, network, podman, setup, settings, templates, tools, update
 from krabice.common import RESERVED, KrabiceError, check_name, settings_file, short, size
 from krabice.pick import pick
 from krabice.sites import covers, parse_site
@@ -207,7 +207,7 @@ def proposal(name: str = "", folder: str = "") -> dict:
     return {
         "folder": folder, "name": name or suggest_name(folder), "agents": usual["agents"],
         "templates": usual["tools"]["templates"],
-        "mode": usual["network"]["mode"], "idle": usual["idle"],
+        "network": usual["network"], "idle": usual["idle"],
         "git_name": usual["git"]["name"], "git_email": usual["git"]["email"],
     }
 
@@ -253,7 +253,7 @@ def create(answers: dict, given: Input) -> None:
         allow_folder(path, given)
     chosen = [templates.load(key) for key in (*answers["agents"], *answers["templates"])]
     places = {template.key: place for template in chosen if (place := allow_template(template, given))}
-    containers.create(name, path, answers["mode"], answers["idle"], answers["git_name"] or f"{name} agent",
+    containers.create(name, path, answers["network"], answers["idle"], answers["git_name"] or f"{name} agent",
                  answers["git_email"] or f"agent@{name}.invalid", answers["agents"], answers["templates"], places)
     for template in chosen:
         if template.agent:
@@ -286,8 +286,8 @@ def show_one(name: str, given: Input) -> None:
     values = settings.load_working(name)
     row = next(row for row in containers.overview() if row["name"] == name)
     given.tell(f"{name}: {row['status']}, {size(row['disk'])} on disk" + (f", {row['address']}" if row["address"] else ""))
-    given.tell(f"  Network  {values['network']['mode']}")
-    for option, label in (("whitelist", "Allowed"), ("blacklist", "Blocked")):
+    given.tell(f"  Network  {network.summary(values['network'])}")
+    for option, label in (("allowed", "Allowed"), ("blocked", "Blocked")):
         if values["network"][option]:
             given.tell(f"  {label}  {', '.join(values['network'][option])}")
     for folder in values.folders:
@@ -431,44 +431,40 @@ def port(name: str, given: Input) -> None:
 
 
 def net(name: str, given: Input) -> None:
-    usage = f"{name} net mode <mode>, or: krabice {name} net whitelist|blacklist add|remove <site>"
-    what = given.take(usage)
-    if what == "mode":
-        mode = given.take(f"{name} net mode {'|'.join(settings.MODES)}")
+    usage = f"{name} net internet|computer|home on|off, or: krabice {name} net allowed|blocked add|remove <site>"
+    what, action = given.take(usage), given.take(usage)
+    if what in network.TICKS and action in ("on", "off"):
         given.done(usage)
-        containers.set_option(name, "network.mode", mode)
+        containers.set_option(name, f"network.{what}", action == "on")
         given.warn(containers.sync(name))
-        given.tell(f"{name} now uses the network mode “{mode}”.")
+        given.tell(f"{name} can reach now: {network.summary(settings.load(name)['network'])}.")
         return
-    action = given.take(usage)
-    if what not in ("whitelist", "blacklist") or action not in ("add", "remove"):
+    if what not in ("allowed", "blocked") or action not in ("add", "remove"):
         raise KrabiceError(f"Use it like this: krabice {usage}")
     site, note = parse_site(given.take(usage))
     given.done(usage)
     if note:
         given.tell(note)
-    network = settings.load(name)["network"]
-    entries = list(network[what])
+    before = settings.load(name)["network"]
+    entries = list(before[what])
     if action == "add":
         for entry in entries:
             if covers(entry, site):
-                raise KrabiceError(f"{site} is already in the {what}" + ("." if entry == site else f", because {entry} covers it."))
+                raise KrabiceError(f"{site} is already always {what}" + ("." if entry == site else f", because {entry} covers it."))
         entries.append(site)
     elif site not in entries:
-        raise KrabiceError(f"{site} isn't in the {what}.")
+        raise KrabiceError(f"{site} isn't in the list of what is always {what}.")
     else:
         entries.remove(site)
     containers.set_option(name, f"network.{what}", entries)
     given.warn(containers.sync(name))
-    given.tell(f"{site} is {'now' if action == 'add' else 'no longer'} in the {what} of {name}.")
-    if what == "whitelist" and action == "add":
-        if network["mode"] != "selected":
-            given.tell(f"It has no effect in the mode “{network['mode']}”. Only “selected” uses the whitelist.")
-        if any(covers(entry, site) for entry in network["blacklist"]):
-            given.tell("The blacklist blocks it, and the blacklist always wins.")
-    if what == "blacklist" and action == "add":
-        if needed := [needs for needs in tools.sites(settings.load(name)) if covers(site, needs)]:
-            given.tell(f"Careful: the tools of this krabice need {', '.join(needed)}, which is now blocked.")
+    given.tell(f"{site} is {'now' if action == 'add' else 'no longer'} always {what} in {name}.")
+    if what == "allowed" and action == "add" and any(covers(entry, site) for entry in before["blocked"]):
+        given.tell("It is also in the list of what is always blocked, and blocking always wins.")
+    if what == "blocked" and action == "add":
+        for needed, why in tools.needed_sites(settings.load(name)).items():
+            if covers(site, needed):
+                given.tell(f"Careful: {why} needs {needed}, which is now blocked.")
 
 
 def install(name: str, given: Input) -> None:

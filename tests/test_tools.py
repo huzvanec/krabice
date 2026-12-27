@@ -86,14 +86,14 @@ def test_impossible_package_in_the_file(world, name):
     path.write_text(good)
 
 
-def test_selected_mode_allows_debian_only_while_installing(world, name):
-    world.krabice(name, "net", "mode", "selected")
+def test_debian_is_open_only_while_installing(world, name):
+    world.krabice(name, "net", "internet", "off")
     probe = "curl -s -m 5 -o /dev/null http://deb.debian.org/"
     assert world.agent(name, probe).returncode != 0
     world.krabice(name, "install", "template", "inside", "--yes")
     assert world.agent(name, "hello").returncode == 0
     assert world.agent(name, probe).returncode != 0
-    world.krabice(name, "net", "mode", "internet")
+    world.krabice(name, "net", "internet", "on")
 
 
 def test_script_in_a_new_container_sees_nothing(world, name):

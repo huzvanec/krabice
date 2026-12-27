@@ -199,7 +199,7 @@ def ports_in_use(except_for: str = "") -> set[int]:
     return taken
 
 
-def create(name: str, folder: Path | None, mode: str, idle: str, git_name: str, git_email: str,
+def create(name: str, folder: Path | None, network_options: dict, idle: str, git_name: str, git_email: str,
            agents: list[str] = (), chosen: list[str] = (), places: dict | None = None) -> None:
     check_name(name)
     with lock("all"):
@@ -212,7 +212,7 @@ def create(name: str, folder: Path | None, mode: str, idle: str, git_name: str, 
             )
         values = settings.defaults()
         values["idle"] = idle
-        values["network"]["mode"] = mode
+        values["network"].update(network_options)
         values["git"] = {"name": git_name, "email": git_email}
         values["agents"] = list(agents)
         values["tools"].update(templates=list(chosen), folders=places or {})

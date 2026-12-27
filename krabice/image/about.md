@@ -11,6 +11,6 @@ This is a container made by `krabice` for this project. You are an ordinary user
   - any Debian package: `krabice NAME install apt PACKAGE`
 - The project's own libraries install normally. Keep using the package tool the project already uses (npm, pnpm, uv, pip with a venv, Gradle). Downloads are shared between all krabice.
 - If `pnpm add` fails with `ERR_PNPM_UNEXPECTED_STORE`, run `pnpm install` first.
-- The network may be limited. If a site you need is blocked, ask the owner to run: `krabice NAME net whitelist add SITE`
+- The network may be limited. If a site you need is blocked, ask the owner to run: `krabice NAME net allowed add SITE`
 - The owner opens a web server that you start here in their browser with: `krabice NAME port add PORT`
 - `.git/hooks` is read-only.

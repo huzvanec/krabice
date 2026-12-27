@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from textual.widgets import Tabs
 
-from krabice import containers, cli, common, folders, screen, settings, templates
+from krabice import cli, common, containers, folders, network, screen, settings, templates
 from krabice.common import KrabiceError
 from krabice.questions import Choose, Dialog, Folder, Message
 
@@ -93,10 +93,11 @@ def test_tabs_and_changes(app):
         assert "/srv/docs" in text(app) and "read-only" in text(app)
         await press("enter", "enter")
         assert app.typed.pop() == ["touchpad", "folder", "add", "/srv/docs"]
-        await press("right", "right", "enter", "down", "enter")
-        assert app.typed.pop() == ["touchpad", "net", "mode", "selected"]
-        await press("down", "enter", *"github.com", "enter")
-        assert app.typed.pop() == ["touchpad", "net", "whitelist", "add", "github.com"]
+        await press("right", "right", "down", "down", "enter")
+        assert app.typed.pop() == ["touchpad", "net", "home", "on"]
+        await press("down", "enter")
+        await press(*"github.com", "enter")
+        assert app.typed.pop() == ["touchpad", "net", "allowed", "add", "github.com"]
         await press("right", "enter", *"5173", "enter")
         assert app.typed.pop() == ["touchpad", "port", "add", "5173"]
         await press("right")
@@ -114,7 +115,7 @@ CHANGES = {
     "overview": ("idle", "3h", "3 hours"),
     "folders": ("folders", [{"path": "/srv/newdocs", "access": "read"}], "newdocs"),
     "tools": ("tools.templates", ["office"], "PDF and Office"),
-    "network": ("network.blacklist", ["evil.example"], "evil.example"),
+    "network": ("network.blocked", ["evil.example"], "evil.example"),
     "ports": ("ports", [{"krabice": 5173, "computer": 5173}], "5173"),
     "t3": ("t3.name", "Fresh name", "Fresh name"),
     "git": ("git.name", "Fresh agent", "Fresh agent"),
@@ -206,7 +207,7 @@ def test_new_krabice_with_only_enter(app, tmp_path, monkeypatch):
         assert isinstance(app.screen, Folder)
         for _ in range(8):
             await press("enter")
-        assert created == [{"folder": str(project), "name": "my-project", "agents": ["claude"], "templates": ["python", "web"], "mode": "internet", "idle": "1h",
+        assert created == [{"folder": str(project), "name": "my-project", "agents": ["claude"], "templates": ["python", "web"], "network": network.PUBLIC_ONLY, "idle": "1h",
                             "git_name": "my-project agent", "git_email": "agent@my-project.invalid"}]
     drive(app, steps)
 
@@ -224,10 +225,10 @@ def test_new_krabice_with_other_answers(app, tmp_path, monkeypatch):
         assert "exists already" in text(app)
         await press("escape")  # back to the folder
         assert isinstance(app.screen, Folder)
-        await press("enter", "enter", "space", "enter", "down", "space", "down", "space", "enter", "down", "enter", "up", "enter", "enter", "enter")
+        await press("enter", "enter", "space", "enter", "down", "space", "down", "space", "enter", "space", "enter", "up", "enter", "enter", "enter")
         answers = created[0]
         assert answers["name"] == "bluetooth" and answers["agents"] == [] and answers["templates"] == ["python", "android"]
-        assert answers["mode"] == "selected" and answers["idle"] == "30m"
+        assert answers["network"] == {**network.PUBLIC_ONLY, "internet": False} and answers["idle"] == "30m"
     drive(app, steps)
 
 

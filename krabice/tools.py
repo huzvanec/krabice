@@ -145,7 +145,7 @@ def workshop(mounts: list[tuple[Path, Path, bool]], environment: dict, why: str)
         why=f"{why}, in a short-lived container that sees none of your projects",
         check="A container for the installation couldn't be started.")
     try:
-        set_network(name, {"mode": "internet", "whitelist": [], "blacklist": []})
+        set_network(name, network.PUBLIC_ONLY)
         yield name
     finally:
         run("podman", "rm", "--force", "--time", "0", container(name), why="The short-lived container isn't needed any more")

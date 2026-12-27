@@ -118,9 +118,9 @@ def test_edited_file_is_noticed(world, name):
     path.write_text(good + f'\n[[folders]]\npath = "{docs}"\naccess = "read"\n')
     world.krabice("list")
     assert world.agent(name, f"cat {docs}/file").stdout == "docs"
-    path.write_text(good.replace('mode = "internet"', 'mode = "intrenet"'))
+    path.write_text(good.replace('internet = true', 'internet = "yes"'))
     result = world.krabice("list")
-    assert "network.mode" in result.text and "intrenet" in result.text
+    assert "network.internet" in result.text and "true or false" in result.text
     assert world.agent(name, f"cat {docs}/file").stdout == "docs"  # nothing changed
     world.krabice(name, "port", "add", "5000", ok=False)
     world.krabice(name, "stop")

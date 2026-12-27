@@ -28,7 +28,7 @@ class Template:
     shared: str = ""        # a folder for all krabice: "read" or "write"
     env: dict = field(default_factory=dict)
     path: list[str] = field(default_factory=list)      # folders with programs
-    sites: list[str] = field(default_factory=list)     # needed in the network mode "selected"
+    sites: list[str] = field(default_factory=list)     # open even without the tick for the internet
     home: dict = field(default_factory=dict)  # files in the krabice's home: "skills", "about" or a file of the template
     agree: str = ""         # what the owner has to accept
     warning: str = ""       # what no longer works without it

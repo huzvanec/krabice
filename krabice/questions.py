@@ -11,15 +11,10 @@ from textual.widgets import Input, OptionList, SelectionList, Static
 from textual.widgets.option_list import Option
 from textual.widgets.selection_list import Selection
 
-from krabice import cli, folders, settings, templates
+from krabice import cli, folders, network, settings, templates
 from krabice.common import HOME, KrabiceError, short
 
 BACK = object()  # what a dialog returns after Esc
-NETWORK = [
-    ("internet", "Internet", "Public sites, but not this computer or other devices at home"),
-    ("selected", "Selected sites", "Only your whitelist and what the tools need"),
-    ("everything", "Everything", "No limits, also this computer and your home network"),
-]
 IDLE = ["10m", "30m", "1h", "2h", "3h", "12h", "never"]
 
 
@@ -231,7 +226,8 @@ async def new_krabice(app, answers: dict) -> dict | None:
                                    help="You sign in once for all krabice. A tick only means that this one may use the agent.")),
         ("templates", lambda: Several("Which tools does it need?", [(tool.key, tool.name) for tool in templates.tools()],
                                       answers["templates"], help=f"{ALWAYS} You can add and remove tools at any time.")),
-        ("mode", lambda: Choose("What may it reach in the network?", NETWORK, answers["mode"])),
+        ("network", lambda: Several("What may it reach in the network?", [(tick, f"{label}: {what}") for tick, (label, what) in network.TICKS.items()],
+                                    [tick for tick in network.TICKS if answers["network"][tick]])),
         ("idle", lambda: IdleTime("When should it stop by itself?", answers["idle"],
                                   help="Only when no agent works or waits, T3 is closed, and nobody uses an opened port.")),
         ("git_name", lambda: Write("The agent's name in Git", answers["git_name"] or f"{answers['name']} agent",
@@ -252,6 +248,8 @@ async def new_krabice(app, answers: dict) -> dict | None:
             continue
         if key == "folder" and not named:
             answers["name"] = cli.suggest_name(answer)
+        if key == "network":
+            answer = {**answers["network"], **{tick: tick in answer for tick in network.TICKS}}
         answers[key] = answer
         step += 1
     return answers

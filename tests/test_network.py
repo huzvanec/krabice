@@ -1,5 +1,8 @@
 """What a krabice can reach. Every target is first reached from outside, else a block proves nothing."""
 
+import itertools
+import json
+import os
 import re
 import socket
 import threading
@@ -66,57 +69,115 @@ def test_computer_is_blocked(world, name, server):
         assert world.agent(name, fetch(address, server)).stdout == "", address
 
 
-def test_internet_mode(world, name):
-    assert reaches(world, name, "github.com") and reaches(world, name, "example.com")
-    gateway = run("bash", "-c", "ip route | awk '/default/ {print $3; exit}'").stdout.strip()
-    result = world.agent(name, f"""
-        for port in 53 80 443; do timeout 4 bash -c "echo > /dev/tcp/{gateway}/$port" 2>&1 && echo OPEN; done
-        timeout 4 bash -c 'echo > /dev/tcp/8.8.8.8/53' && echo OPEN
-        timeout 4 bash -c 'echo > /dev/tcp/169.254.1.1/53' && echo OPEN""")
-    assert "OPEN" not in result.stdout
-
-
-def test_blacklist(world, name):
-    world.krabice(name, "net", "blacklist", "add", "https://example.com/some/page")
-    assert not reaches(world, name, "example.com") and not reaches(world, name, "www.example.com")
-    assert reaches(world, name, "github.com")
-    world.krabice(name, "net", "mode", "everything")
-    assert not reaches(world, name, "example.com") and reaches(world, name, "github.com")
-    world.krabice(name, "net", "blacklist", "add", "1.1.1.1")
-    assert not reaches(world, name, "1.1.1.1") and reaches(world, name, "1.0.0.1")
-    world.krabice(name, "net", "blacklist", "remove", "1.1.1.1")
-    assert reaches(world, name, "1.1.1.1")
-    world.krabice(name, "net", "blacklist", "remove", "example.com")
-    assert reaches(world, name, "example.com")
-
-
-def test_everything_mode_reaches_the_computer(world, name, server):
-    world.krabice(name, "net", "mode", "everything")
+def test_ticks_as_commands(world, name, server):
+    """Internet is on at first, the other two are off."""
+    assert reaches(world, name, "github.com") and world.agent(name, fetch("169.254.1.2", server)).stdout == ""
+    assert "Internet, This computer." in world.krabice(name, "net", "computer", "on").text
     assert world.agent(name, fetch("169.254.1.2", server)).stdout == "computer"
-    world.krabice(name, "net", "mode", "internet")
+    world.krabice(name, "net", "internet", "off")
+    assert not reaches(world, name, "github.com") and world.agent(name, fetch("169.254.1.2", server)).stdout == "computer"
+    world.krabice(name, "net", "blocked", "add", "169.254.1.2")  # blocking wins over a tick
     assert world.agent(name, fetch("169.254.1.2", server)).stdout == ""
+    world.krabice(name, "net", "blocked", "remove", "169.254.1.2")
+    world.krabice(name, "net", "computer", "off")
+    assert "only allowed sites" in world.krabice(name).text
+    world.krabice(name, "net", "internet", "on")
+    assert reaches(world, name, "github.com")
 
 
-def test_selected_mode(world, name):
-    world.krabice(name, "net", "mode", "selected")
-    assert not reaches(world, name, "github.com") and not reaches(world, name, "1.1.1.1")
-    world.krabice(name, "net", "whitelist", "add", "github.com")
-    assert reaches(world, name, "github.com") and reaches(world, name, "api.github.com")
-    assert not reaches(world, name, "example.com")
+def test_lists_as_commands(world, name):
+    world.krabice(name, "net", "blocked", "add", "https://example.com/some/page")
+    assert not reaches(world, name, "example.com") and not reaches(world, name, "www.example.com")
+    assert "blocking always wins" in world.krabice(name, "net", "allowed", "add", "www.example.com").text
+    assert not reaches(world, name, "www.example.com")
+    world.krabice(name, "net", "blocked", "add", "1.1.1.0/24")
+    assert not reaches(world, name, "1.1.1.1") and reaches(world, name, "1.0.0.1")
+    assert "1.1.1.0/24 covers it" in world.krabice(name, "net", "blocked", "add", "1.1.1.1", ok=False).text
+    for site in ("example.com", "1.1.1.0/24"):
+        world.krabice(name, "net", "blocked", "remove", site)
+    assert reaches(world, name, "1.1.1.1") and reaches(world, name, "example.com")
+    world.krabice(name, "net", "allowed", "remove", "www.example.com")
+
+
+def test_only_allowed_sites(world, name):
+    world.krabice(name, "net", "internet", "off")
+    world.krabice(name, "net", "allowed", "add", "github.com")
+    assert reaches(world, name, "github.com") and reaches(world, name, "api.github.com") and not reaches(world, name, "example.com")
     # by address: known from outside, never asked in the krabice
     address = socket.gethostbyname("example.com")
     assert run("curl", "-s", "-m", "10", "-o", "/dev/null", f"http://{address}/").returncode == 0
     assert world.agent(name, f"curl -s -m 5 http://{address}/").returncode != 0
-    world.krabice(name, "net", "whitelist", "add", "1.1.1.1")
-    assert reaches(world, name, "1.1.1.1")
-    # the blacklist wins, also inside a whitelisted site
-    world.krabice(name, "net", "blacklist", "add", "example.net")
-    world.krabice(name, "net", "blacklist", "add", "api.github.com")
+    world.krabice(name, "net", "blocked", "add", "api.github.com")  # inside an allowed site
     assert reaches(world, name, "github.com") and not reaches(world, name, "api.github.com")
-    assert "blacklist always wins" in world.krabice(name, "net", "whitelist", "add", "raw.example.net").text
-    world.krabice(name, "net", "whitelist", "remove", "github.com")
+    # what the chosen tools need stays open
+    assert not reaches(world, name, "registry.npmjs.org")
+    path = world.settings(name)
+    path.write_text(path.read_text().replace("templates = []", 'templates = ["latex", "agent"]'))
+    folder = world.root / "config/krabice/templates/agent"
+    folder.mkdir(parents=True)
+    (folder / "template.toml").write_text('sites = ["registry.npmjs.org"]\n')
+    world.krabice("list")
+    assert reaches(world, name, "registry.npmjs.org")
+    path.write_text(path.read_text().replace('templates = ["latex", "agent"]', "templates = []"))
+    for what, site in (("allowed", "github.com"), ("blocked", "api.github.com")):
+        world.krabice(name, "net", what, "remove", site)
     assert not reaches(world, name, "github.com")
-    world.krabice(name, "net", "mode", "internet")
+    world.krabice(name, "net", "internet", "on")
+
+
+# Stand-ins for devices at home: 10.77.0.2 to .4, each with a web server that answers "device". The first one is
+# also a DNS server that knows every name, and answers at an IPv6 address that looks public.
+DEVICE6 = "[2001:db8:77::2]"
+ASK_DEVICE = "dig +short +time=2 +tries=1 @10.77.0.2 example.com"
+LISTS = {"allowed": ["10.77.0.2", "github.com"], "blocked": ["10.77.0.3", "example.org"]}
+
+
+def answers(command):
+    return run("bash", "-c", command).stdout.strip()
+
+
+@pytest.mark.skipif("KRABICE_TEST_HOME" not in os.environ, reason="needs the devices described above, and KRABICE_TEST_HOME=1")
+def test_all_combinations(world, name, server):
+    """Three ticks make eight combinations, each with something allowed and something blocked."""
+    own = computer_addresses()
+    assert "10.77.0.1" in own
+    # First: everything can be reached from outside, and without rules also from inside a container.
+    for target in ("10.77.0.2", "10.77.0.3", "10.77.0.4", DEVICE6):
+        assert answers(fetch(target, 80)) == "device", target
+    for site in ("github.com", "example.org", "example.com", "1.1.1.1"):
+        assert answers(f"curl -s -m 10 -o /dev/null -w '%{{http_code}}' https://{site}/") not in ("", "000"), site
+    assert answers(ASK_DEVICE) == "10.77.0.4"
+    image = run("podman", "container", "inspect", "-f", "{{.Image}}", f"krabice-{name}").stdout.strip()
+    free = run("podman", "run", "--rm", "--label", "krabice.test=1", "--network=pasta", "--entrypoint", "bash", image, "-c",
+               f"{fetch(DEVICE6, 80)}; {fetch('10.77.0.4', 80)}; {fetch('169.254.1.2', server)}")
+    assert free.stdout == "devicedevicecomputer", free.stderr
+
+    path = world.settings(name)
+    good = path.read_text()
+    probes = {
+        "allowed device": fetch("10.77.0.2", 80), "blocked device": fetch("10.77.0.3", 80), "home": fetch("10.77.0.4", 80),
+        "computer": fetch("169.254.1.2", server), "ipv6": fetch(DEVICE6, 80),
+        **{label: f"curl -s -m 6 -o /dev/null -w '%{{http_code}}' https://{site}/ | grep -v 000" for label, site in (
+            ("allowed site", "github.com"), ("blocked site", "example.org"), ("internet", "example.com"), ("address", "1.1.1.1"))},
+        "other dns": "python3 -c \"import socket; s = socket.create_connection(('10.77.0.2', 53), 2)\" 2>&1 | grep -o refused | head -1 | sed 's/refused//'",
+        "other dns, udp": "python3 - <<'E'\nimport socket\ns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.settimeout(2)\n"
+                          "s.sendto(bytes.fromhex('123401000001000000000000076578616d706c6503636f6d0000010001'), ('10.77.0.2', 53))\n"
+                          "print(s.recv(99) and 'answered')\nE",
+    }
+    wrong = []
+    for internet, computer, home in itertools.product((False, True), repeat=3):
+        ticks = {"internet": internet, "computer": computer, "home": home}
+        values = "\n".join(f"{key} = {json.dumps(value)}" for key, value in {**ticks, **LISTS}.items())
+        path.write_text(re.sub(r"\[network\]\n.*?\n\n", f"[network]\n{values}\n\n", good, flags=re.S))
+        assert "unknown" not in world.krabice("list").text
+        script = "\n".join(f"( r=$({command}\n); [ -n \"$r\" ] && echo '{label}' ) 2>/dev/null &" for label, command in probes.items())
+        reached = set(world.agent(name, f"{script}\nwait").stdout.splitlines())
+        expected = {"allowed device", "allowed site"} | {tick for tick, on in ticks.items() if on} | ({"address"} if internet else set())
+        if reached != expected:
+            wrong.append((ticks, "too much:", reached - expected, "missing:", expected - reached))
+    path.write_text(good)
+    world.krabice("list")
+    assert not wrong, wrong
 
 
 def test_agent_cannot_change_the_rules(world, name):

@@ -1,4 +1,4 @@
-"""Entries of the whitelist and the blacklist."""
+"""Entries of the lists of sites that are always allowed or always blocked."""
 
 import ipaddress
 import re

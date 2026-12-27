@@ -14,10 +14,10 @@ from textual.screen import Screen
 from textual.widgets import OptionList, RichLog, Static, Tab, Tabs
 from textual.widgets.option_list import Option
 
-from krabice import containers, cli, common, podman, progress, settings, templates
+from krabice import cli, common, containers, network, podman, progress, settings, templates, tools
 from krabice.common import HOME, KrabiceError, short
 from krabice.questions import (
-    ACCESS, ALWAYS, BACK, NETWORK, Choose, Dialog, Folder, IdleTime, Message, Write, new_krabice, yes_or_no,
+    ACCESS, ALWAYS, BACK, Choose, Dialog, Folder, IdleTime, Message, Write, new_krabice, yes_or_no,
 )
 
 DOTS = {"busy": ("●", "green"), "running": ("●", "cyan"), "idle": ("○", "yellow"), "stopped": (" ", "dim"), "problem": ("!", "red")}
@@ -403,14 +403,16 @@ class One(Page):
             return False
 
     def tab_network(self, row: dict) -> list:
-        mode = self.values["network"]["mode"]
-        rows = [self.pair("The krabice can reach", {value: label for value, label, _ in NETWORK}[mode], lambda: self.ask(
-            Choose("What may it reach in the network?", NETWORK, mode), lambda new: self.run_command("net", "mode", new)))]
-        for kind, title, add in (("whitelist", "Whitelist" + ("" if mode == "selected" else ", only used with “Selected sites”"), "+ Allow a site"),
-                                 ("blacklist", "Blacklist, always wins", "+ Block a site")):
+        rules = self.values["network"]
+        rows = [self.pair(f"{'✓' if rules[tick] else ' '} {label}", what, lambda tick=tick: self.run_command("net", tick, "off" if rules[tick] else "on"))
+                for tick, (label, what) in network.TICKS.items()]
+        for kind, title, add in (("allowed", "Always allowed", "+ Allow a site or address"), ("blocked", "Always blocked, wins over everything", "+ Block a site or address")):
             rows.append(self.heading(f"\n{title}"))
-            rows += [self.pair(site, "", lambda kind=kind, site=site: self.ask(yes_or_no(f"Remove {site} from the {kind}?"), lambda yes: (
-                self.run_command("net", kind, "remove", site) if yes else None))) for site in self.values["network"][kind]]
+            rows += [self.pair(site, "", lambda kind=kind, site=site: self.ask(yes_or_no(f"Remove {site} from this list?"), lambda yes: (
+                self.run_command("net", kind, "remove", site) if yes else None))) for site in rules[kind]]
+            if kind == "allowed" and not rules["internet"]:
+                rows += [(columns((Text(site, "dim"), "left"), (Text(f"needed by {why}", "dim"), "right"), widths=[None, 34]), None)
+                         for site, why in tools.needed_sites(self.values).items()]
             rows.append(self.pair(add, "", lambda kind=kind, add=add: self.ask(
                 Write(add[2:], example="github.com", help="A site covers its subdomains. IPv4 addresses and ranges work too."),
                 lambda site: self.run_command("net", kind, "add", site)), "cyan"))

@@ -1,6 +1,6 @@
 """Completing commands with the Tab key."""
 
-from krabice import help, settings, templates
+from krabice import help, network, settings, templates
 from krabice.common import KrabiceError
 
 # The shell asks `krabice completion words …` for the words that fit. “<folder>” lets it complete folders itself.
@@ -70,9 +70,9 @@ def _for_action(action: str, rest: list[str], values: settings.Settings) -> list
         case "agent", 1:
             return [agent.key for agent in templates.agents() if (agent.key in values["agents"]) != adding]
         case "net", 0:
-            return ["mode", "whitelist", "blacklist"]
+            return [*network.TICKS, "allowed", "blocked"]
         case "net", 1:
-            return list(settings.MODES) if rest == ["mode"] else ["add", "remove"]
-        case "net", 2 if rest[1] == "remove" and rest[0] in ("whitelist", "blacklist"):
+            return ["on", "off"] if rest[0] in network.TICKS else ["add", "remove"]
+        case "net", 2 if rest[1] == "remove" and rest[0] in ("allowed", "blocked"):
             return values["network"][rest[0]]
     return []

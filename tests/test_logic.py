@@ -70,34 +70,35 @@ def test_refused_names(name):
         common.check_name(name)
 
 
-def rules(mode, white=(), black=(), computer=("8.8.4.4",)):
-    return network.firewall({"mode": mode, "whitelist": list(white), "blacklist": list(black)}, list(computer))
+def rules(*ticks, allowed=(), blocked=(), computer=("8.8.4.4",)):
+    return network.firewall({**{tick: tick in ticks for tick in network.TICKS}, "allowed": list(allowed), "blocked": list(blocked)}, list(computer))
 
 
 def test_firewall_is_valid():
-    for mode in settings.MODES:
-        text = rules(mode, ["github.com", "203.0.113.7"], ["example.com", "1.1.1.0/24"])
+    for number in range(4):
+        text = rules(*list(network.TICKS)[:number], allowed=["github.com", "203.0.113.7"], blocked=["example.com", "1.1.1.0/24"])
         result = subprocess.run(
             ["unshare", "-rn", "/usr/sbin/nft", "-f", "-"], input=text, capture_output=True, text=True)
         assert result.returncode == 0, result.stderr
 
 
 def test_firewall_order():
-    text = rules("internet", black=["1.2.3.4"])
+    text = rules("internet", "home", blocked=["1.2.3.4"])
     assert text.index("@blocked") < text.index("established")  # blocking cuts open connections too
-    assert text.index("@private reject") < text.rindex("accept\n  }\n  chain in")
+    order = ["@blocked reject", "ipv6 reject", "dport 53 reject", "@allowed accept", "@names accept", "@computer reject", "@home accept", "@never reject", "    accept\n  }"]
+    assert sorted(order, key=text.index) == order
     assert "8.8.4.4" in text
-    text = rules("selected", ["10.1.2.3", "github.com"], ["10.0.0.0/8"])
-    assert "10.1.2.3" not in text  # the blacklist wins
+    text = rules(allowed=["10.1.2.3", "github.com"], blocked=["10.0.0.0/8"])
+    assert "10.1.2.3" not in text and "    reject\n  }" in text  # what is blocked wins
 
 
 def test_resolver():
-    chosen = {"mode": "selected", "whitelist": ["github.com", "bad.org", "1.2.3.4"], "blacklist": ["bad.org", "x.github.com"]}
+    chosen = {**network.PUBLIC_ONLY, "internet": False, "allowed": ["github.com", "bad.org", "1.2.3.4"], "blocked": ["bad.org", "x.github.com"]}
     text = network.resolver(chosen)
     assert "server=/github.com/169.254.1.1" in text and "nftset=/github.com/4#inet#krabice#names" in text
     assert "address=/x.github.com/" in text and "server=/bad.org" not in text and "1.2.3.4" not in text
     assert "\nserver=169" not in text
-    assert "server=169.254.1.1" in network.resolver({**chosen, "mode": "internet"})
+    assert "server=169.254.1.1" in network.resolver({**chosen, "internet": True}) and "filter-AAAA" in text
 
 
 FILE = """# my notes
@@ -107,7 +108,7 @@ version = 1
 port = 4101  # do not move
 
 [network]
-mode = "internet"
+internet = true
 """
 
 
@@ -130,12 +131,12 @@ def test_missing_options_and_comments(file, own_home):
     assert values["idle"] == "1h" and values["t3"]["name"] == "touchpad" and values["folders"] == []
     settings.change("touchpad", lambda d: settings.add_entry(d, "folders", {"path": "~/code/touchpad", "access": "read"}))
     settings.change("touchpad", lambda d: settings.add_entry(d, "ports", {"krabice": 5173, "computer": 5173}))
-    values = settings.change("touchpad", lambda d: settings.set_option(d, "network.mode", "selected"))
+    values = settings.change("touchpad", lambda d: settings.set_option(d, "network.home", True))
     assert values.folders == [{"path": str(own_home / "code/touchpad"), "readonly": True}]
     text = path.read_text()
     assert "# my notes" in text and "# do not move" in text and "[[folders]]" in text
     values = settings.change("touchpad", lambda d: settings.remove_entry(d, "folders", lambda e: True))
-    assert values["folders"] == [] and values["ports"] and values["network"]["mode"] == "selected"
+    assert values["folders"] == [] and values["ports"] and values["network"]["home"] is True
     settings.change("touchpad", lambda d: settings.add_entry(d, "folders", {"path": "~/code/touchpad", "access": "read"}))
 
 
@@ -157,7 +158,7 @@ def test_unknown_option_is_kept(file):
     ("folders = [{ path = '~/../bob' }]", "folders.path"), ("folders = [{ path = '~/a', access = 'all' }]", "folders.access"),
     ("ports = [{ krabice = 0, computer = 5000 }]", "ports.krabice"), ("ports = [{ krabice = 80, computer = 80 }]", "1024"),
     ("ports = [{ krabice = 1, computer = 4101 }]", "4101"), ("network = 3\nidle='1h'", "network"),
-    ("git = { name = \"a\\nb\" }", "git.name"), ("network = { whitelist = ['*'] }", "network.whitelist"),
+    ("git = { name = \"a\\nb\" }", "git.name"), ("network = { allowed = ['*'] }", "network.allowed"), ("network = { home = 'yes' }", "true or false"),
 ])
 def test_bad_files(file, wrong, told):
     text = FILE.replace("version = 1\n", "") if "version" in wrong else FILE
@@ -260,13 +261,13 @@ def test_help_after_every_command(monkeypatch, capsys):
     for command in filter(None, help.GENERAL):
         assert shown(command, "--help").startswith(f"krabice {command}")
         assert command in common.RESERVED
-    assert "touchpad" not in shown("help") and "blacklist" in shown("website", "net", "add", "x", "--help")
+    assert "touchpad" not in shown("help") and "Two lists" in shown("website", "net", "add", "x", "--help")
     with pytest.raises(KrabiceError, match="Did you mean “net”"):
         cli.dispatch(["nett", "--help"])
 
 
 def test_completion(monkeypatch, file, capsys):
-    file(FILE + "blacklist = ['bad.example']\n[tools]\ntemplates = ['java21']\n")
+    file(FILE + "blocked = ['bad.example']\n[tools]\ntemplates = ['java21']\n")
     monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
 
     def fits(*typed):
@@ -277,7 +278,7 @@ def test_completion(monkeypatch, file, capsys):
     assert fits("touchpad", "st") == ["stop"] and fits("touchpad", "open", "--") == ["--sign-in", "--help"]
     assert "latex" in fits("touchpad", "install", "template", "") and "java21" not in fits("touchpad", "install", "template", "") and "claude" not in fits("touchpad", "install", "template", "")
     assert fits("touchpad", "remove", "template", "") == ["java21"]
-    assert fits("touchpad", "net", "blacklist", "remove", "") == ["bad.example"]
+    assert fits("touchpad", "net", "blocked", "remove", "") == ["bad.example"]
     assert fits("touchpad", "folder", "add", "~/co") == ["<folder>"] == fits("new", "name", "")
     assert fits("nobody", "") == [] and fits("help", "id") == ["idle"]
 
