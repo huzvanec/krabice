@@ -117,7 +117,7 @@ def test_merge_command_is_shown(app):
         await press("down", "enter")
         await pilot.pause(0.5)
         await press("end", "up", "enter")
-        assert "git -C /home/anna/touchpad merge agent/hello" in text(app)
+        assert "git -C /srv/touchpad merge agent/hello" in text(app)
         await press("enter")
         assert "merge agent/hello" in app.clipboard
     drive(app, steps)

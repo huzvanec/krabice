@@ -81,6 +81,6 @@ def test_ended_command_leaves_nothing_behind(world, signal):
         pytest.fail("It still runs:\n" + run("ps", "-eo", "pid,ppid,etimes,stat,wchan:22,args").stdout)
     assert process.returncode == (130 if signal == 1 else -9)
     if signal == 9:
-        assert workshop() and "was killed" in world.krabice("list").stderr
-    assert not workshop() and not world.running(name)
+        world.krabice("list")  # or a command of a test that runs at the same time has done it already
+    assert wait_until(lambda: not workshop()) and not world.running(name)
     assert not (world.root / "data/krabice/shared" / f"slow{signal}").exists()

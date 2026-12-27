@@ -10,7 +10,7 @@ ROWS = [
     {"name": "exams", "kind": "idle", "status": "idle for 20 min, stops in 40 min", "memory": 310e6, "address": "", "disk": 4e8},
     {"name": "touchpad", "kind": "busy", "status": "1 agent busy", "memory": 9e8, "address": "", "disk": 1.2e9},
 ]
-WORK = {"project": "/home/anna/touchpad", "branch": "agent/hello", "path": "/x", "merged": False, "unsaved": False, "busy": False, "commits": 2, "files": 1}
+WORK = {"project": "/srv/touchpad", "branch": "agent/hello", "path": "/x", "merged": False, "unsaved": False, "busy": False, "commits": 2, "files": 1}
 
 
 @pytest.fixture

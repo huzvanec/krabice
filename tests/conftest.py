@@ -17,6 +17,7 @@ import pytest
 
 SOURCE = Path(os.environ.get("KRABICE_TEST_SOURCE") or Path(__file__).resolve().parent.parent)  # an installed one is in /usr/share/krabice
 sys.path.insert(0, str(SOURCE))
+os.environ["PYTHONPATH"] = str(SOURCE)  # for programs that the tests start
 MARKER = "PRIVATE-MARKER-7f3a"
 os.environ["PATH"] += ":/usr/sbin"
 
