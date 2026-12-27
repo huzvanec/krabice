@@ -36,7 +36,7 @@ def make(folder: Path, why: str) -> Path:
 
 
 def chosen(values) -> list[Template]:
-    return [templates.load(key) for key in dict.fromkeys(values["tools"]["templates"])]
+    return [templates.load(key) for key in dict.fromkeys([*values["agents"], *values["tools"]["templates"]])]
 
 
 def wanted(values) -> dict:
@@ -45,9 +45,17 @@ def wanted(values) -> dict:
     return {"packages": sorted(set(packages)), "scripts": [t.key for t in chosen(values) if t.script and not t.shared]}
 
 
+def needed_sites(values) -> dict[str, str]:
+    """The sites that the chosen agents and tools can't work without, and which of them needs it."""
+    found: dict[str, list[str]] = {}
+    for template in chosen(values):
+        for site in template.sites:
+            found.setdefault(site, []).append(template.name.partition(" (")[0])
+    return {site: ", ".join(names) for site, names in found.items()}
+
+
 def sites(values) -> list[str]:
-    """What the templates need in the network mode “selected”."""
-    return list(dict.fromkeys(site for t in chosen(values) for site in t.sites))
+    return list(needed_sites(values))
 
 
 def owner_folder(template: Template, values) -> Path:
@@ -89,7 +97,7 @@ def variables(name: str, values) -> tuple[dict, list[str]]:
         found |= {key: template.fill(value, places) for key, value in template.env.items()}
         programs += [template.fill(path, places) for path in template.path]
         if template.login and not template.secret.exists():
-            warnings.append(f"{template.name} isn't signed in. Sign in with: krabice setup")
+            warnings.append(f"{template.name} isn't signed in. Sign in with: krabice agents sign-in {template.key}")
         elif template.login:
             found[template.login["variable"]] = template.secret.read_text().strip()
     found["PATH"] = ":".join([*programs, "/usr/local/bin:/usr/bin:/bin"])
@@ -234,9 +242,14 @@ def sign_in(template: Template) -> None:
         podman.show_command(command, f"{template.name}'s own sign-in. krabice keeps the token it prints at the end")
         secret = _read_secret(command, template.login["pattern"])
     if not secret:
-        raise KrabiceError(f"{template.name} wasn't signed in. Try again with: krabice setup")
+        raise KrabiceError(f"{template.name} wasn't signed in. Try again with: krabice agents sign-in {template.key}")
     make(template.secret.parent, f"Only your user can open this folder. It holds the sign-in for {template.name}")
     write_file(template.secret, secret, f"Store the token of {template.name} for all krabice that may use it")
+
+
+def sign_out(template: Template) -> None:
+    show(f"Forget the sign-in for {template.name}", f"> delete {short(template.secret)}")
+    template.secret.unlink()
 
 
 def _read_secret(command: list[str], pattern: str) -> str:

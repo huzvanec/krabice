@@ -210,10 +210,7 @@ class Folder(Dialog):
         self.answer_with(Write("Type a path", f"{short(self.place)}/", check=check))
 
 
-def template_label(template: templates.Template) -> str:
-    where = "shared by all krabice" if template.shared == "read" else "your own folder" if template.folder else (
-        "in the krabice, and a shared folder" if template.shared else "installed in the krabice")
-    return f"{template.name}  ({where})"
+ALWAYS = "Always included: bash, git, ripgrep, jq, curl, plain Python and other small tools."
 
 
 async def new_krabice(app, answers: dict) -> dict | None:
@@ -230,8 +227,10 @@ async def new_krabice(app, answers: dict) -> dict | None:
         ("folder", folder),
         ("name", lambda: Write("What is the krabice called?", answers["name"], check=cli.new_name,
                                help="Lowercase letters, digits and hyphens. T3's address contains the name.")),
-        ("templates", lambda: Several("Which tools does it need?", [(key, template_label(templates.load(key))) for key in templates.keys()],
-                                      answers["templates"], help="You can add and remove tools at any time.")),
+        ("agents", lambda: Several("Which agents may it use?", [(agent.key, agent.name) for agent in templates.agents()], answers["agents"],
+                                   help="You sign in once for all krabice. A tick only means that this one may use the agent.")),
+        ("templates", lambda: Several("Which tools does it need?", [(tool.key, tool.name) for tool in templates.tools()],
+                                      answers["templates"], help=f"{ALWAYS} You can add and remove tools at any time.")),
         ("mode", lambda: Choose("What may it reach in the network?", NETWORK, answers["mode"])),
         ("idle", lambda: IdleTime("When should it stop by itself?", answers["idle"],
                                   help="Only when no agent works or waits, T3 is closed, and nobody uses an opened port.")),

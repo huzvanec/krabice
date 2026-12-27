@@ -49,6 +49,10 @@ class World:
         for name in ("DISPLAY", "WAYLAND_DISPLAY"):
             self.env.pop(name, None)
         self.names = []
+        # Only the tests that need agents and tools download them.
+        defaults = self.root / "config/krabice/config.toml"
+        defaults.parent.mkdir(parents=True)
+        defaults.write_text("agents = []\n[tools]\ntemplates = []\n")
 
     def folder(self, name, **files):
         path = self.work / name

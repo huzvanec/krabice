@@ -38,7 +38,8 @@ def _fitting(given: list[str], options: bool) -> list[str]:
     if first not in names:
         if options:
             return {"update": ["--keep-old", "--yes"]}.get(first, []) + ["--help"]
-        return {("help", 0): [word for word in (*help.GENERAL, *help.ONE) if word], ("completion", 0): ["bash"],
+        return {("help", 0): [word for word in (*help.GENERAL, *help.ONE) if word], ("completion", 0): ["bash"], ("agents", 0): ["sign-in", "sign-out"],
+                ("agents", 1): [template.key for template in templates.agents()],
                 ("new", 1): FOLDER}.get((first, len(rest)), [])
     if not rest:
         return ["--help"] if options else [action for action in help.ONE if action]
@@ -54,7 +55,7 @@ def _for_action(action: str, rest: list[str], values: settings.Settings) -> list
     match action, len(rest):
         case "idle", 0:
             return ["30m", "1h", "2h", "3h", "12h", "never"]
-        case ("folder" | "port"), 0:
+        case ("folder" | "port" | "agent"), 0:
             return ["add", "remove"]
         case "folder", 1:
             return FOLDER if adding else [folder["path"] for folder in values.folders]
@@ -63,9 +64,11 @@ def _for_action(action: str, rest: list[str], values: settings.Settings) -> list
         case ("install" | "remove"), 0:
             return ["template", "apt"]
         case "install", 1 if rest == ["template"]:
-            return [key for key in templates.keys() if key not in values["tools"]["templates"]]
+            return [tool.key for tool in templates.tools() if tool.key not in values["tools"]["templates"]]
         case "remove", 1 if rest[0] in ("template", "apt"):
             return values["tools"]["templates" if rest == ["template"] else "apt"]
+        case "agent", 1:
+            return [agent.key for agent in templates.agents() if (agent.key in values["agents"]) != adding]
         case "net", 0:
             return ["mode", "whitelist", "blacklist"]
         case "net", 1:

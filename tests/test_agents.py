@@ -9,15 +9,29 @@ from conftest import SOURCE, run, wait_until
 
 def test_real_agents(world):
     """The real programs install, start and can't be changed. Signing in needs the owner."""
+    defaults = world.root / "config/krabice/config.toml"
+    before = defaults.read_text()
+    defaults.unlink()  # what a new user gets
     name = world.new("agents", world.folder("alpha"))
-    world.krabice(name, "install", "template", "claude", "--yes")
-    world.krabice(name, "stop")
-    assert "Claude Code isn't signed in" in world.krabice(name, "open").text
+    defaults.write_text(before)
+    assert "Claude Code isn't signed in" in world.krabice(name, "agent", "remove", "claude").text + world.krabice(name, "agent", "add", "claude").text
+    assert world.agent(name, ". /run/krabice/env; node --version && npm --version && pnpm --version && uv --version && npx --version").returncode == 0
+    assert world.agent(name, ". /run/krabice/env; npm install -g cowsay").returncode != 0
     result = world.agent(name, """
         . /run/krabice/env; claude --version; echo $DISABLE_TELEMETRY
         readlink ~/.claude/skills ~/.claude/CLAUDE.md; rm -rf "$(dirname "$(readlink -f "$(command -v claude)")")" 2>/dev/null; claude --version""")
     assert result.stdout.count("(Claude Code)") == 2 and "/opt/krabice/skills" in result.stdout, result.stdout + result.stderr
     assert "/etc/krabice/about.md" in result.stdout
+
+
+def test_without_node_and_uv(world):
+    """T3, Claude Code and krabice's own programs work without the two tools that are ticked at first."""
+    name = world.new("bare", world.folder("bare"))
+    world.krabice(name, "agent", "add", "claude")
+    world.krabice(name, "stop")
+    world.krabice(name, "open")
+    result = world.agent(name, ". /run/krabice/env; t3 --version; claude --version; python3 -m venv /tmp/v && echo venv; command -v node npm uv")
+    assert "(Claude Code)" in result.stdout and result.stdout.endswith("venv\n"), result.stdout + result.stderr
 
 
 def test_two_krabice_prepare_the_same_shared_folder(world):

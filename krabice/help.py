@@ -40,6 +40,12 @@ GENERAL = {
         ["setup"], "check this computer, sign in, create the first krabice",
         "Checks whether everything krabice needs is installed, and says what to do if not. Then you can sign in to\n"
         "agents. You can run it again at any time, for example to sign in with another account."),
+    "agents": Command(
+        ["agents", "agents sign-in <agent>", "agents sign-out <agent>"], "your sign-ins for agents such as Claude Code",
+        "You sign in to an agent once, for all krabice. Each krabice then has a tick that says whether it may use this\n"
+        "agent. Without more words this lists the agents, whether you are signed in, and which krabice may use them.",
+        [("agents sign-in claude", "sign in, or switch to another account"),
+         ("agents sign-out claude", "forget the sign-in")]),
     "completion": Command(
         ["completion bash"], "let the Tab key complete krabice commands",
         "Prints a small script for bash. Load it from your ~/.bashrc, and the Tab key completes commands, names,\n"
@@ -96,6 +102,12 @@ ONE = {
         "they can change and delete everything in them. Removing a folder here never deletes it.",
         [("<name> folder add ~/code/docs --read-only", "the agents can read it, but not change it"),
          ("<name> folder remove ~/code/docs", "the agents don't see it any more")]),
+    "agent": Command(
+        ["<name> agent add <agent>", "<name> agent remove <agent>"], "which agents it may use",
+        "You sign in to an agent once, for all krabice. This only says whether this krabice may use it. If you\n"
+        "aren't signed in yet, krabice asks.",
+        [("<name> agent add claude", "this krabice may use Claude Code"),
+         ("<name> agent remove claude", "it may not. You stay signed in for the others")]),
     "install": Command(
         ["<name> install template <name of the tool>", "<name> install apt <Debian package>"], "add a tool",
         "Agents can't install programs themselves, so you decide what they get. A template is a ready-made set, such\n"

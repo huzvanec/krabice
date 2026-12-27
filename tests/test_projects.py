@@ -23,7 +23,10 @@ def name(world):
     repository(project)
     (project / "nested").mkdir()
     repository(project / "nested")
-    return world.new("git", project)
+    name = world.new("git", project)
+    for tool in ("web", "python"):  # into a running one
+        world.krabice(name, "install", "template", tool)
+    return name
 
 
 def test_no_hook_reaches_the_computer(world, name):
@@ -72,7 +75,11 @@ def test_backup(world, name):
 
 
 def test_shared_downloads(world, name):
-    other = world.new("second", world.folder("beta"))
+    other = world.new("second", world.folder("beta"), opened=False)
+    for tool in ("web", "python"):
+        assert "Downloading" not in world.krabice(other, "install", "template", tool).text  # Node.js and uv are stored once
+    world.krabice(other, "open")
+    assert len(list((world.root / "data").rglob("bin/node"))) == 1
     cache = world.root / "data/krabice/shared/cache"
     for krabice, folder in ((name, "alpha"), (other, "beta")):
         result = world.agent(krabice, f"""

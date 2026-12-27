@@ -1,0 +1,8 @@
+name = "Web development (Node.js, npm, pnpm)"
+script = "install.sh"
+shared = "read"
+path = ["{shared}/bin"]
+sites = ["registry.npmjs.org", "nodejs.org"]
+
+[env]
+NPM_CONFIG_UPDATE_NOTIFIER = "false"

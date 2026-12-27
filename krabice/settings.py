@@ -18,10 +18,11 @@ MODES = ("selected", "internet", "everything")
 DEFAULTS = {
     "version": VERSION,
     "idle": "1h",
+    "agents": ["claude"],
     "t3": {"name": "", "theme": "", "port": 0},
     "git": {"name": "", "email": ""},
     "network": {"mode": "internet", "whitelist": [], "blacklist": []},
-    "tools": {"templates": [], "apt": [], "folders": {}},
+    "tools": {"templates": ["python", "web"], "apt": [], "folders": {}},
     "folders": [],
     "ports": [],
 }
@@ -275,6 +276,7 @@ def new_document(values: dict) -> str:
     document["version"] = VERSION
     document["idle"] = values["idle"]
     document["idle"].comment("such as 45m, 1h30m or never")
+    document["agents"] = values["agents"]
     for section in ("t3", "git", "network", "tools"):
         table = tomlkit.table()
         table.update({key: value for key, value in values[section].items() if value != {}})

@@ -64,7 +64,7 @@ CONFIG = _xdg("XDG_CONFIG_HOME", ".config") / "krabice"
 DATA = _xdg("XDG_DATA_HOME", ".local/share") / "krabice"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "krabice"
 
-RESERVED = {"new", "list", "update", "setup", "completion", "help"}
+RESERVED = {"new", "list", "update", "setup", "agents", "completion", "help"}
 
 
 def check_name(name: str) -> str:

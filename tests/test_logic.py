@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, folders, help, network, podman, settings
+from krabice import cli, common, folders, help, network, podman, settings, templates, tools
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -266,7 +266,7 @@ def test_help_after_every_command(monkeypatch, capsys):
 
 
 def test_completion(monkeypatch, file, capsys):
-    file(FILE + "blacklist = ['bad.example']\n[tools]\ntemplates = ['java']\n")
+    file(FILE + "blacklist = ['bad.example']\n[tools]\ntemplates = ['java21']\n")
     monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
 
     def fits(*typed):
@@ -275,11 +275,21 @@ def test_completion(monkeypatch, file, capsys):
 
     assert "touchpad" in fits("") and "new" in fits("") and fits("to") == ["touchpad"] and fits("up") == ["update"]
     assert fits("touchpad", "st") == ["stop"] and fits("touchpad", "open", "--") == ["--sign-in", "--help"]
-    assert "latex" in fits("touchpad", "install", "template", "") and "java" not in fits("touchpad", "install", "template", "")
-    assert fits("touchpad", "remove", "template", "") == ["java"]
+    assert "latex" in fits("touchpad", "install", "template", "") and "java21" not in fits("touchpad", "install", "template", "") and "claude" not in fits("touchpad", "install", "template", "")
+    assert fits("touchpad", "remove", "template", "") == ["java21"]
     assert fits("touchpad", "net", "blacklist", "remove", "") == ["bad.example"]
     assert fits("touchpad", "folder", "add", "~/co") == ["<folder>"] == fits("new", "name", "")
     assert fits("nobody", "") == [] and fits("help", "id") == ["idle"]
+
+
+def test_agents_and_tools_are_separate():
+    usual = settings.defaults()
+    assert usual["agents"] == ["claude"] and usual["tools"]["templates"] == ["python", "web"]
+    assert [agent.key for agent in templates.agents()] == ["claude"]
+    names = [tool.key for tool in templates.tools()]
+    assert names[:2] == ["python", "web"] and {"java21", "java25", "android"} < set(names) and "claude" not in names
+    needed = tools.needed_sites(settings.Settings("x", usual))
+    assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == "Web development" and needed["pypi.org"] == "Python"
 
 
 def test_a_new_base_is_always_the_newest():

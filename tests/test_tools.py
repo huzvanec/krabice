@@ -106,7 +106,7 @@ def test_script_in_a_new_container_sees_nothing(world, name):
 
 
 def test_agent_template_and_login(world, name):
-    result = world.krabice(name, "install", "template", "agent")
+    result = world.krabice(name, "agent", "add", "agent")
     assert "restart" in result.text
     # Sign in, in a real terminal: decline every other agent
     outer, inner = pty.openpty()

@@ -204,9 +204,9 @@ def test_new_krabice_with_only_enter(app, tmp_path, monkeypatch):
     async def steps(press, pilot):
         await press("n")
         assert isinstance(app.screen, Folder)
-        for _ in range(7):
+        for _ in range(8):
             await press("enter")
-        assert created == [{"folder": str(project), "name": "my-project", "templates": [], "mode": "internet", "idle": "1h",
+        assert created == [{"folder": str(project), "name": "my-project", "agents": ["claude"], "templates": ["python", "web"], "mode": "internet", "idle": "1h",
                             "git_name": "my-project agent", "git_email": "agent@my-project.invalid"}]
     drive(app, steps)
 
@@ -224,9 +224,9 @@ def test_new_krabice_with_other_answers(app, tmp_path, monkeypatch):
         assert "exists already" in text(app)
         await press("escape")  # back to the folder
         assert isinstance(app.screen, Folder)
-        await press("enter", "enter", "space", "enter", "down", "enter", "up", "enter", "enter", "enter")
+        await press("enter", "enter", "space", "enter", "down", "space", "down", "space", "enter", "down", "enter", "up", "enter", "enter", "enter")
         answers = created[0]
-        assert answers["name"] == "bluetooth" and answers["templates"] == ["android"]
+        assert answers["name"] == "bluetooth" and answers["agents"] == [] and answers["templates"] == ["python", "android"]
         assert answers["mode"] == "selected" and answers["idle"] == "30m"
     drive(app, steps)
 
@@ -253,5 +253,5 @@ def test_a_typed_folder(app, tmp_path, monkeypatch):
         await press("end", *"nothing", "enter")
         assert "spelling" in text(app)
         await press(*["backspace"] * 7, *"deep/project", "enter")
-        assert "New krabice, 2 of 7" in text(app) and app.screen.query_one("Input").value == "project"
+        assert "New krabice, 2 of 8" in text(app) and app.screen.query_one("Input").value == "project"
     drive(app, steps)

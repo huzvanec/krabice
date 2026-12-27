@@ -31,6 +31,7 @@ class Template:
     sites: list[str] = field(default_factory=list)     # needed in the network mode "selected"
     home: dict = field(default_factory=dict)  # files in the krabice's home: "skills", "about" or a file of the template
     agree: str = ""         # what the owner has to accept
+    warning: str = ""       # what no longer works without it
     folder: dict = field(default_factory=dict)  # a folder the owner already has: places and help
     login: dict = field(default_factory=dict)   # command, the variable for the token, and its pattern
 
@@ -41,6 +42,11 @@ class Template:
     @property
     def inside(self) -> Path:
         return INSIDE / self.key
+
+    @property
+    def agent(self) -> bool:
+        """Agents are chosen on their own, because they need a sign-in."""
+        return bool(self.login)
 
     @property
     def script_text(self) -> str:
@@ -58,7 +64,7 @@ class Template:
 
 
 KINDS = {"packages": list, "path": list, "sites": list, "env": dict, "home": dict, "folder": dict,
-         "login": dict, "name": str, "script": str, "shared": str, "agree": str}
+         "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str}
 
 
 def load(key: str) -> Template:
@@ -105,6 +111,16 @@ def load(key: str) -> Template:
 
 def keys() -> list[str]:
     return sorted({path.parent.name for base in (BUILT_IN, OWN) for path in base.glob("*/template.toml")})
+
+
+def agents() -> list[Template]:
+    return [template for key in keys() if (template := load(key)).agent]
+
+
+def tools() -> list[Template]:
+    """Those that are ticked at first come first."""
+    found = [template for key in keys() if not (template := load(key)).agent]
+    return sorted(found, key=lambda template: template.key not in settings.DEFAULTS["tools"]["templates"])
 
 
 def find_folder(template: Template) -> str:

@@ -200,7 +200,7 @@ def ports_in_use(except_for: str = "") -> set[int]:
 
 
 def create(name: str, folder: Path | None, mode: str, idle: str, git_name: str, git_email: str,
-           chosen: list[str] = (), places: dict | None = None) -> None:
+           agents: list[str] = (), chosen: list[str] = (), places: dict | None = None) -> None:
     check_name(name)
     with lock("all"):
         if name in settings.names():
@@ -214,6 +214,7 @@ def create(name: str, folder: Path | None, mode: str, idle: str, git_name: str, 
         values["idle"] = idle
         values["network"]["mode"] = mode
         values["git"] = {"name": git_name, "email": git_email}
+        values["agents"] = list(agents)
         values["tools"].update(templates=list(chosen), folders=places or {})
         values["t3"].update(name=name, port=free_port(FIRST_PORT, ports_in_use()))
         values["ports"] = []
@@ -783,18 +784,21 @@ def add_package(name: str, package: str, confirm) -> bool:
         raise KrabiceError(f"“{package}” isn't a Debian package name. For example: gnuplot")
     if package in settings.load(name)["tools"]["apt"]:
         raise KrabiceError(f"{package} is already installed in {name}.")
-    return install_tool(name, [package], [], confirm, lambda: _change_tools(name, "apt", add=package))
+    return install_tool(name, [package], [], confirm, lambda: _change_list(name, "tools.apt", add=package))
 
 
 def add_template(name: str, key: str, confirm, place: str = "") -> bool:
     template = templates.load(key)
+    if template.agent:
+        raise KrabiceError(f"{template.name} is an agent. Add it with: krabice {name} agent add {key}")
     if key in settings.load(name)["tools"]["templates"]:
         raise KrabiceError(f"{template.name} is already in {name}.")
+    tools.fill(template)
 
     def save():
         if place:
             settings.change(name, lambda document: settings.set_option(document, f"tools.folders.{key}", place))
-        _change_tools(name, "templates", add=key)
+        _change_list(name, "tools.templates", add=key)
 
     scripts = [key] if template.script and not template.shared else []
     if not template.packages and not scripts:
@@ -806,12 +810,43 @@ def add_template(name: str, key: str, confirm, place: str = "") -> bool:
 def remove_tool(name: str, kind: str, item: str) -> None:
     if item not in settings.load(name)["tools"][kind]:
         raise KrabiceError(f"{item} isn't installed in {name}. See its tools with: krabice {name}")
-    _change_tools(name, kind, remove=item)
+    _change_list(name, f"tools.{kind}", remove=item)
 
 
-def _change_tools(name: str, kind: str, add: str = "", remove: str = "") -> None:
-    items = [item for item in settings.load(name)["tools"][kind] if item != remove] + ([add] if add else [])
-    settings.change(name, lambda document: settings.set_option(document, f"tools.{kind}", items))
+def add_agent(name: str, key: str) -> None:
+    template = templates.load(key)
+    if not template.agent:
+        raise KrabiceError(f"{template.name} is a tool. Add it with: krabice {name} install template {key}")
+    if key in settings.load(name)["agents"]:
+        raise KrabiceError(f"{name} may already use {template.name}.")
+    tools.fill(template)
+    _change_list(name, "agents", add=key)
+
+
+def remove_agent(name: str, key: str) -> None:
+    if key not in settings.load(name)["agents"]:
+        raise KrabiceError(f"{name} doesn't use {key}. See its agents with: krabice {name}")
+    _change_list(name, "agents", remove=key)
+
+
+def _change_list(name: str, option: str, add: str = "", remove: str = "") -> None:
+    items = settings.load(name).values
+    for part in option.split("."):
+        items = items[part]
+    items = [item for item in items if item != remove] + ([add] if add else [])
+    settings.change(name, lambda document: settings.set_option(document, option, items))
+
+
+def used_by(key: str) -> list[str]:
+    """Which krabice may use an agent."""
+    found = []
+    for name in settings.names():
+        try:
+            if key in settings.load_working(name)["agents"]:
+                found.append(name)
+        except KrabiceError:
+            continue
+    return found
 
 
 # ---------------------------------------------------------------- stopping and deleting

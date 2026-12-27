@@ -17,7 +17,7 @@ from textual.widgets.option_list import Option
 from krabice import containers, cli, common, podman, progress, settings, templates
 from krabice.common import HOME, KrabiceError, short
 from krabice.questions import (
-    ACCESS, BACK, NETWORK, Choose, Dialog, Folder, IdleTime, Message, Write, new_krabice, template_label, yes_or_no,
+    ACCESS, ALWAYS, BACK, NETWORK, Choose, Dialog, Folder, IdleTime, Message, Write, new_krabice, yes_or_no,
 )
 
 DOTS = {"busy": ("●", "green"), "running": ("●", "cyan"), "idle": ("○", "yellow"), "stopped": (" ", "dim"), "problem": ("!", "red")}
@@ -362,30 +362,45 @@ class One(Page):
         self.ask(Folder("Add a folder", common.expand(known[0]).parent if known else HOME), access)
 
     def tab_tools(self, row: dict) -> list:
-        inside, shared, chosen = [], [], self.values["tools"]["templates"]
-        for key in chosen:
-            try:
-                template = templates.load(key)
-            except KrabiceError:
-                shared.append(self.pair(key, "this template is missing", lambda key=key: self.remove_tool("template", key)))
-                continue
-            line = self.pair(template.name, "template", lambda key=key: self.remove_tool("template", key))
-            (shared if template.shared or template.folder else inside).append(line)
-        inside += [self.pair(package, "Debian package", lambda package=package: self.remove_tool("apt", package))
-                   for package in self.values["tools"]["apt"]]
-        rows = [self.heading("Installed in this krabice"), *(inside or [self.pair("Nothing yet")])]
-        rows += [self.heading("\nFrom a shared folder"), *(shared or [self.pair("Nothing yet")]), self.heading("")]
-        return rows + [self.pair("+ Add a template", "", self.add_template, "cyan"), self.pair("+ Add a Debian package", "", lambda: self.ask(
+        rows = [self.heading("Agents")]
+        for key in self.values["agents"]:
+            rows.append(self.pair(self.tool_name(key), "", lambda key=key: self.ask(yes_or_no(f"Should {self.krabice} stop using {self.tool_name(key)}?"), (
+                lambda yes: self.run_command("agent", "remove", key) if yes else None))))
+        if more := [agent for agent in templates.agents() if agent.key not in self.values["agents"]]:
+            rows.append(self.pair("+ Add an agent", "", lambda: self.ask(Choose("Which agent may it use?", [(agent.key, agent.name) for agent in more]), (
+                lambda key: self.run_command("agent", "add", key))), "cyan"))
+        rows.append(self.heading("\nTools"))
+        rows += [self.pair(self.tool_name(key), "", lambda key=key: self.remove_tool("template", key)) for key in self.values["tools"]["templates"]]
+        rows += [self.pair(package, "Debian package", lambda package=package: self.remove_tool("apt", package)) for package in self.values["tools"]["apt"]]
+        rows += [self.pair("+ Add a tool", "", self.add_template, "cyan"), self.pair("+ Add a Debian package", "", lambda: self.ask(
             Write("Which Debian package?", example="gnuplot", help="krabice shows its size and asks before installing."),
             lambda name: self.run_command("install", "apt", name)), "cyan")]
+        return rows + [(Text(f"\n{ALWAYS}"), None)]
+
+    @staticmethod
+    def tool_name(key: str) -> str:
+        try:
+            return templates.load(key).name
+        except KrabiceError:
+            return f"{key} (its template is missing)"
 
     def add_template(self) -> None:
-        found = [(key, template_label(templates.load(key))) for key in templates.keys() if key not in self.values["tools"]["templates"]]
-        self.ask(Choose("Add a template", found), lambda key: self.run_command("install", "template", key)) if found else \
-            self.app.say("All templates are in this krabice already.")
+        found = [(tool.key, tool.name) for tool in templates.tools() if tool.key not in self.values["tools"]["templates"]]
+        self.ask(Choose("Add a tool", found), lambda key: self.run_command("install", "template", key)) if found else \
+            self.app.say("All tools are in this krabice already.")
 
     def remove_tool(self, kind: str, name: str) -> None:
-        self.ask(yes_or_no(f"Remove {name} from this krabice?"), lambda yes: self.run_command("remove", kind, name) if yes else None)
+        if kind == "template" and self.tool_warns(name):
+            self.run_command("remove", kind, name)  # it asks by itself
+            return
+        self.ask(yes_or_no(f"Remove {name if kind == 'apt' else self.tool_name(name)}?"), lambda yes: self.run_command("remove", kind, name) if yes else None)
+
+    @staticmethod
+    def tool_warns(key: str) -> bool:
+        try:
+            return bool(templates.load(key).warning)
+        except KrabiceError:
+            return False
 
     def tab_network(self, row: dict) -> list:
         mode = self.values["network"]["mode"]

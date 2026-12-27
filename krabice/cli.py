@@ -127,19 +127,51 @@ def command_setup(given: Input) -> None:
     given.done("setup")
     ready()
     podman.base_image()
-    for key in templates.keys():
-        template = templates.load(key)
-        if not template.login:
-            continue
+    for template in templates.agents():
         signed_in = template.secret.exists()
         question = f"{template.name} is signed in. Sign in again?" if signed_in else f"Do you want to use {template.name}?"
         if given.interactive and given.confirm(question):
             given.sign_in(template)
-            given.tell(f"{template.name} is signed in for all krabice that use it.")
+            given.tell(f"{template.name} is signed in, once for all krabice that may use it.")
     if not settings.names() and given.interactive and given.confirm("Everything is ready. Create your first krabice now?"):
         command_new(given)
     else:
         given.tell("Everything is ready. Create a krabice with: krabice new")
+
+
+def offer_sign_in(template: templates.Template, given: Input) -> None:
+    """Signing in is once for all. A single krabice only gets permission to use an agent."""
+    if template.secret.exists():
+        return
+    if given.interactive and given.confirm(f"{template.name} isn't signed in. Sign in now? Once is enough for all krabice."):
+        given.sign_in(template)
+    else:
+        given.tell(f"{template.name} isn't signed in yet. Sign in with: krabice agents sign-in {template.key}")
+
+
+def command_agents(given: Input) -> None:
+    usage = "agents [sign-in|sign-out <agent>]"
+    if not given.words:
+        given.done(usage)
+        for template in templates.agents():
+            uses = containers.used_by(template.key)
+            given.tell(f"{template.name}  {'signed in' if template.secret.exists() else 'not signed in'}, "
+                       + (f"used by {', '.join(uses)}" if uses else "not used by any krabice"))
+        return
+    action, key = given.take(usage), given.take(usage)
+    given.done(usage)
+    template = templates.load(key)
+    if action not in ("sign-in", "sign-out") or not template.agent:
+        raise KrabiceError(f"Use it like this: krabice {usage}")
+    if action == "sign-in":
+        given.sign_in(template)
+        given.tell(f"{template.name} is signed in, once for all krabice that may use it. Those that run get the sign-in after a stop and open.")
+        return
+    if not template.secret.exists():
+        raise KrabiceError(f"{template.name} isn't signed in.")
+    if given.confirm(f"Sign out of {template.name}? No krabice can use it then, until you sign in again."):
+        tools.sign_out(template)
+        given.tell(f"krabice has forgotten the sign-in for {template.name}. A krabice that runs keeps it until it stops.")
 
 
 def allow_folder(path: Path, given: Input) -> None:
@@ -172,9 +204,9 @@ def proposal(name: str = "", folder: str = "") -> dict:
         except KrabiceError:
             folder = "none"
     usual = settings.defaults()
-    ready_to_use = [key for key in templates.keys() if (t := templates.load(key)).login and t.secret.exists()]
     return {
-        "folder": folder, "name": name or suggest_name(folder), "templates": usual["tools"]["templates"] or ready_to_use,
+        "folder": folder, "name": name or suggest_name(folder), "agents": usual["agents"],
+        "templates": usual["tools"]["templates"],
         "mode": usual["network"]["mode"], "idle": usual["idle"],
         "git_name": usual["git"]["name"], "git_email": usual["git"]["email"],
     }
@@ -219,16 +251,13 @@ def create(answers: dict, given: Input) -> None:
     if answers["folder"] != "none":
         path = Path(answers["folder"]).expanduser()
         allow_folder(path, given)
-    chosen = [templates.load(key) for key in answers["templates"]]
+    chosen = [templates.load(key) for key in (*answers["agents"], *answers["templates"])]
     places = {template.key: place for template in chosen if (place := allow_template(template, given))}
     containers.create(name, path, answers["mode"], answers["idle"], answers["git_name"] or f"{name} agent",
-                 answers["git_email"] or f"agent@{name}.invalid", answers["templates"], places)
+                 answers["git_email"] or f"agent@{name}.invalid", answers["agents"], answers["templates"], places)
     for template in chosen:
-        if template.login and not template.secret.exists():
-            if given.interactive and given.confirm(f"{template.name} isn't signed in. Sign in now, once for all krabice?"):
-                given.sign_in(template)
-            else:
-                given.tell(f"{template.name} isn't signed in yet. Sign in with: krabice setup")
+        if template.agent:
+            offer_sign_in(template, given)
     if answers["idle"] != "never":
         given.tell(f"It stops by itself after {settings.idle_text(answers['idle'])} without use. Change that with: krabice {name} idle <time>")
     given.tell(f"The krabice “{name}” is ready. Open it with: krabice {name} open")
@@ -263,6 +292,8 @@ def show_one(name: str, given: Input) -> None:
             given.tell(f"  {label}  {', '.join(values['network'][option])}")
     for folder in values.folders:
         given.tell(f"  Folder   {short(folder['path'])}  {'read-only' if folder['readonly'] else 'writable'}")
+    if values["agents"]:
+        given.tell(f"  Agents   {', '.join(values['agents'])}")
     for kind, label in (("templates", "Tools"), ("apt", "Debian")):
         if values["tools"][kind]:
             given.tell(f"  {label:8} {', '.join(values['tools'][kind])}")
@@ -471,12 +502,34 @@ def remove(name: str, given: Input) -> None:
     given.done(usage)
     if kind not in ("template", "apt"):
         raise KrabiceError(f"Use it like this: krabice {usage}")
+    if kind == "template" and what in settings.load(name)["tools"]["templates"] and (warning := templates.load(what).warning):
+        if not given.confirm(f"Remove {templates.load(what).name}?\n{warning}"):
+            raise KrabiceError("Nothing was changed.")
     containers.remove_tool(name, "templates" if kind == "template" else "apt", what)
     given.warn(containers.sync(name))
     given.tell(f"{what} is removed from the settings of {name}. The next open makes a new container without it.")
 
 
+def agent(name: str, given: Input) -> None:
+    usage = f"{name} agent add|remove <agent>"
+    action, key = given.take(usage), given.take(usage)
+    given.done(usage)
+    template = templates.load(key)
+    if action == "add":
+        containers.add_agent(name, key)
+        offer_sign_in(template, given)
+        given.warn(containers.sync(name))
+        given.tell(f"{name} may use {template.name} now.")
+    elif action == "remove":
+        containers.remove_agent(name, key)
+        given.warn(containers.sync(name))
+        given.tell(f"{name} may not use {template.name} any more. You stay signed in for your other krabice.")
+    else:
+        raise KrabiceError(f"Use it like this: krabice {usage}")
+
+
 ACTIONS = {
+    "agent": agent,
     "install": install, "remove": remove,
     "open": open_krabice, "stop": stop_krabice, "shell": shell, "edit": edit, "delete": delete,
     "folder": folder, "port": port, "net": net, "clean": clean, "idle": idle,
@@ -512,7 +565,7 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
         if first == "list":
             given.warn(containers.sync_all())
         {"list": command_list, "new": command_new, "setup": command_setup, "update": command_update,
-         "completion": command_completion}[first](given)
+         "completion": command_completion, "agents": command_agents}[first](given)
         return
     names = settings.names()
     if first not in names:

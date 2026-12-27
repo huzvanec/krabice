@@ -8,30 +8,16 @@ RUN set -e; \
       ca-certificates curl wget git ripgrep tree gawk patch jq less file zip unzip xz-utils \
       procps python3 dnsmasq-base nftables libatomic1 python3-venv; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/*.log /var/log/apt /usr/share/doc/* /usr/share/man/*; \
-    mkdir -p /usr/share/man/man1 /usr/share/man/man7  # Java's package needs these folders
+    mkdir -p /usr/share/man/man1 /usr/share/man/man7  # Java's package needs these folders, and Node.js needs libatomic1
 
-# T3 Code 0.1.18, Node.js 26.15.1, npm 12.2.3, pnpm 12.31.0 and uv 0.14.0
-RUN set -e; mkdir /build; cd /build; \
-    get() { echo "Downloading ${3##*/}"; curl -fsSL --retry 3 -o "$2" "$3"; echo "$1  $2" | "sha$4sum" -c --quiet; }; \
-    get f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2 t3.tgz \
-      https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-linux-x64.tar.gz 256; \
-    get 382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae node.txz \
-      https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz 256; \
-    get a2f98d4517bbe89bdca7513a88e78f43a1fd66be1730eaea81f69e18d86d46f3f75d29762e8fdaf42d4de7f8d194b2ebb2a09e9bfa268067591e96796baca7d5 npm.tgz https://registry.npmjs.org/npm/-/npm-12.2.3.tgz 512; \
-    get 90cdfee8c65ef9820815252693b0ca14d16bb15283fb5729d82b37dc33c46f69a0dc2539c0cca8a7f737a5a1e20a351d630611ce0809504f824daa7e36f4b9d0 pnpm.tgz https://registry.npmjs.org/pnpm/-/pnpm-12.31.0.tgz 512; \
-    get 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 uv.tgz \
-      https://github.com/astral-sh/uv/releases/download/0.14.0/uv-x86_64-unknown-linux-gnu.tar.gz 256; \
-    echo "Unpacking T3 Code, Node.js and uv"; \
-    mkdir /opt/t3; tar xzf t3.tgz -C /opt/t3 --strip-components=1; ln -s /opt/t3/t3 /usr/local/bin/t3; \
-    tar xJf node.txz -C /usr/local --strip-components=1 --exclude='*/share' --exclude='*/include' \
-      --exclude='*/*.md' --exclude='*/LICENSE'; \
-    tar xzf uv.tgz -C /usr/local/bin --strip-components=1; \
-    echo "Installing npm and pnpm"; \
-    npm install -g --silent ./npm.tgz; \
-    npm install -g --silent --allow-scripts=pnpm ./pnpm.tgz; \
-    cd /; rm -rf /build /root/.npm /tmp/*; \
-    chown -R root:root /opt/t3 /usr/local; \
-    t3 --version; node --version; npm --version; pnpm --version; uv --version
+# T3 Code 0.1.18
+RUN set -e; mkdir /build /opt/t3; cd /build; \
+    echo "Downloading T3 Code"; \
+    curl -fsSL --retry 3 -o t3.tgz https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-linux-x64.tar.gz; \
+    echo "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2  t3.tgz" | sha256sum -c --quiet; \
+    tar xzf t3.tgz -C /opt/t3 --strip-components=1; ln -s /opt/t3/t3 /usr/local/bin/t3; \
+    cd /; rm -rf /build /tmp/*; chown -R root:root /opt/t3 /usr/local; \
+    t3 --version
 
 COPY policy.json /etc/t3code/policy.json
 COPY about.md /etc/krabice/about.md
@@ -40,7 +26,6 @@ COPY admin-shell /etc/krabice/admin-shell
 COPY --chmod=755 krabice-init krabice-dns krabice-start krabice-install krabice-home krabice-stop krabice-t3-settings /usr/local/bin/
 COPY --chmod=755 krabice_idle.py /usr/local/bin/krabice-idle
 
-ENV LANG=C.UTF-8 NPM_CONFIG_UPDATE_NOTIFIER=false \
-    DO_NOT_TRACK=1 T3CODE_TELEMETRY_ENABLED=false T3CODE_TELEMETRY_TIER=off \
+ENV LANG=C.UTF-8 DO_NOT_TRACK=1 T3CODE_TELEMETRY_ENABLED=false T3CODE_TELEMETRY_TIER=off \
     T3CODE_OTEL_SDK_DISABLED=true OTEL_SDK_DISABLED=true
 CMD ["/usr/local/bin/krabice-init"]

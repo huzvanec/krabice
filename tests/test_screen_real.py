@@ -23,7 +23,7 @@ async def main():
         await wait(pilot, lambda: free() and app.krabice == [])
         await pilot.press("enter")
         await pilot.pause(0.5)
-        await pilot.press("enter", "home", *["delete"] * 9, *{name!r}, "enter", *["enter"] * 5)
+        await pilot.press("enter", "home", *["delete"] * 9, *{name!r}, "enter", *["enter"] * 6)
         await wait(pilot, lambda: free() and app.krabice and isinstance(app.screen, screen.Message))
         await pilot.press("enter")
         await wait(pilot, lambda: isinstance(app.screen, screen.Home))
