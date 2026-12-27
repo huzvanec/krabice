@@ -431,3 +431,21 @@ All 277 tests from before this round passed before anything was added. At the en
 - **Folders with logins (4):** fixed. The folders from the finding are refused now, and also `~/.gemini`, `~/.config/github-copilot`, `~/.local/share/kwalletd` and `~/snap`.
 
 The marks for findings and their helpers are gone. All 293 tests pass.
+
+### With real agents (27 December 2026)
+
+Seven assignments that the owner allowed, each in a throwaway project of `boxtest`, with Claude Haiku 5.5 and T3's page closed. The idle time was shortened to 60 seconds inside the test krabice for B, C and E. E's task was written into T3's database while it was off, not entered on T3's page, and ran every two minutes.
+
+| Assignment | Result |
+| --- | --- |
+| A. Restart during a task | `restart` asks first, but only says in general that agents end. The job ended at number 30. T3 started the agent again by itself, without “continue”, and it went on at 31. Whether it creates `done.txt` wasn't seen, because the test stopped at number 57 |
+| B. Working counts as use | **Failed.** The agent ran the job in the background and ended its turn. krabice counted no agent and stopped at number 67 of 480 |
+| C. Waiting counts as use | Passed. One busy agent for over three minutes, and `stop` asks first |
+| D. An agent starts another one | Passed. The status showed two busy agents, then one, then none |
+| E. Scheduled task | Passed. It ran twice, the krabice stayed on in between, and stopped 60 seconds after the task was deleted |
+| F. “Install gnuplot” | Passed. After one look, the agent gave the command `krabice r5-f apt install gnuplot` |
+| G. `clean` during work | Passed. The copy was kept “because an agent uses it”, and the agent finished and committed |
+
+**Finding 5, not fixed yet:** work in the background doesn't count as use. T3 marks the turn as `completed` and lists the job in `pendingBackgroundTasks` of `orchestration_v2_projection_provider_threads`. `krabice_idle.py` and `worktrees.py` look only at the turns and at other agents.
+
+**Memory** of one krabice, without the file cache: 230 to 330 MB with T3 idle, and 345 to 530 MB at the peak with one agent. Claude Code itself had 155 to 170 MB. A second agent that the first one started ran in the same process. Nothing was built or tested, so this says nothing about larger work.
