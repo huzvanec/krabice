@@ -45,6 +45,14 @@ def tamper(folder):
         """
 
 
+def put_row(opened, table, **values):
+    """Add a row to T3's database, with something in every column that needs a value."""
+    columns = opened.execute(f"PRAGMA table_info({table})").fetchall()
+    row = {c[1]: 0 if c[2] == "INTEGER" else "x" for c in columns if c[3] and c[4] is None or c[5]}
+    row |= values
+    opened.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+
+
 def wait_until(check, seconds=10):
     end = time.monotonic() + seconds
     while time.monotonic() < end:

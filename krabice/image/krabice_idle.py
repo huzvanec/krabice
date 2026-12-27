@@ -13,23 +13,29 @@ from pathlib import Path
 
 RULES = "/run/krabice/idle"
 T3_PORT = 3773
-BUSY = ("preparing", "queued", "starting", "running", "waiting")
+# Conversations with an agent that works or waits for an answer, also those started by other agents, or that waits for
+# work in the background. A server that an agent left running doesn't count, the same as in T3's own check that keeps a
+# computer awake. T3 clears old background work when it starts, but not in deleted conversations.
+BUSY_THREADS = """
+    SELECT thread_id FROM orchestration_v2_projection_runs WHERE status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+    UNION SELECT coalesce(child_thread_id, thread_id) FROM orchestration_v2_projection_subagents
+    WHERE status IN ('pending', 'running', 'waiting')
+    UNION SELECT thread_id FROM orchestration_v2_projection_provider_threads AS agent
+    WHERE EXISTS (SELECT 1 FROM json_each(agent.payload_json, '$.pendingBackgroundTasks') AS task
+                  WHERE json_extract(task.value, '$.awaited') = 1 OR json_extract(task.value, '$.kind') IN ('subagent', 'background_task'))
+    AND thread_id NOT IN (SELECT thread_id FROM orchestration_v2_projection_threads WHERE deleted_at IS NOT NULL)"""
 
 
-def query(database, command, values=()):
+def query(database, command):
     connection = sqlite3.connect(f"{Path(database).as_uri()}?mode=ro", uri=True, timeout=2)
     try:
-        return connection.execute(command, values).fetchone()[0]
+        return connection.execute(command).fetchone()[0]
     finally:
         connection.close()
 
 
 def busy_agents(database):
-    """Conversations with an agent that works or waits for an answer, also those started by other agents."""
-    return query(database, f"""SELECT count(*) FROM (
-        SELECT thread_id FROM orchestration_v2_projection_runs WHERE status IN ({', '.join('?' * len(BUSY))})
-        UNION SELECT coalesce(child_thread_id, thread_id) FROM orchestration_v2_projection_subagents
-        WHERE status IN ('pending', 'running', 'waiting'))""", BUSY)
+    return query(database, f"SELECT count(*) FROM ({BUSY_THREADS})")
 
 
 def check(database):

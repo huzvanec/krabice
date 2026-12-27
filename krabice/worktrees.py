@@ -17,15 +17,13 @@ def git(folder, *command):
     return result.stdout if result.returncode == 0 else None
 
 
-def in_use(database):
+def in_use(database, busy_threads):
     """What T3 stores about conversations with a busy agent, or None if that isn't clear."""
     if not os.path.exists(database):
         return ""
     try:
         connection = sqlite3.connect(f"{Path(database).as_uri()}?mode=ro", uri=True, timeout=5)
-        rows = connection.execute("""SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id IN
-            (SELECT thread_id FROM orchestration_v2_projection_runs
-             WHERE status IN ('preparing', 'queued', 'starting', 'running', 'waiting'))""").fetchall()
+        rows = connection.execute(f"SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id IN ({busy_threads})").fetchall()
         return "\n".join(row[0] for row in rows)
     except sqlite3.Error:
         return None
@@ -90,8 +88,8 @@ def details(copy):
     copy.update(size=bytes_of(files_in(path)), used=max(times, default=0), lost=lost)
 
 
-def look(copies, projects, database, email, measure):
-    found, busy = [], in_use(database)
+def look(copies, projects, database, busy_threads, email, measure):
+    found, busy = [], in_use(database, busy_threads)
     for project in projects:
         with_copy = set()
         for block in (git(project, "worktree", "list", "--porcelain") or "").strip().split("\n\n"):
@@ -118,7 +116,7 @@ def look(copies, projects, database, email, measure):
 
 
 def main(request):
-    found = look(request["copies"], request["projects"], request["database"], request["email"], request["measure"])
+    found = look(request["copies"], request["projects"], request["database"], request["busy_threads"], request["email"], request["measure"])
     removed = []
     for copy in found:
         # `remove` has the files that the owner agreed to lose. A new one since then keeps the copy.

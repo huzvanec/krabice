@@ -1,13 +1,15 @@
 """T3's merged project copies."""
 
+import json
 import os
 import pty
 import re
 import select
+import sqlite3
 import subprocess
 
 import pytest
-from conftest import run
+from conftest import put_row, run
 
 
 @pytest.fixture(scope="module")
@@ -74,3 +76,21 @@ def test_clean(world, name):
     text = clean_by_hand(world, name, ("Delete it", "\x1b[B\r"))
     assert "Deleted T3's copy “agent/secret”" in text and "secret" not in left() and not world.running(name)
     assert "agent/secret" in run("git", "-C", project, "branch").stdout
+
+
+def test_copy_with_background_work_is_kept(world, name):
+    """The agent ended its turn, but waits for a job that runs in the copy."""
+    project, copies = world.work / "project", world.data(name) / "t3/worktrees/project"
+    world.krabice(name, "open")
+    done = world.agent(name, f"cd {project} && git worktree add -q -b agent/job {copies}/job")
+    assert done.returncode == 0, done.stderr
+    world.krabice(name, "stop")
+    providers, threads = "orchestration_v2_projection_provider_threads", "orchestration_v2_projection_threads"
+    with sqlite3.connect(world.data(name) / "t3/userdata/statev2.sqlite", timeout=10) as opened:
+        put_row(opened, threads, thread_id="one", payload_json=json.dumps({"worktreePath": str(copies / "job")}))
+        put_row(opened, providers, thread_id="one", payload_json=json.dumps({"pendingBackgroundTasks": [{"taskId": "a", "kind": "command", "awaited": True}]}))
+    assert "because an agent uses it" in world.krabice(name, "clean", "--yes").text and (copies / "job").is_dir()
+    with sqlite3.connect(world.data(name) / "t3/userdata/statev2.sqlite", timeout=10) as opened:
+        opened.execute(f"DELETE FROM {providers}")
+        opened.execute(f"DELETE FROM {threads}")
+    assert "Deleted T3's copy “agent/job”" in world.krabice(name, "clean", "--yes").text

@@ -51,7 +51,7 @@ After a crash or a killed command, the next command tidies up what was left behi
 
 `krabice website open` starts the krabice if needed and shows T3 in your browser. `start` does the same without the browser.
 
-A krabice stops by itself after an hour without use. Change that with `krabice website idle 3h`, `1h30m` or `never`. The shortest time is 5 minutes. It counts as used while an agent works or waits for your answer, T3 is open in a browser, something is connected to an opened port, or T3 has an active scheduled task. If you leave T3 open in a tab, the krabice keeps running.
+A krabice stops by itself after an hour without use. Change that with `krabice website idle 3h`, `1h30m` or `never`. The shortest time is 5 minutes. It counts as used while an agent works, or waits for your answer or for its own work in the background, T3 is open in a browser, something is connected to an opened port, or T3 has an active scheduled task. If you leave T3 open in a tab, the krabice keeps running. A server that an agent only left running in the background doesn't count.
 
 A krabice can't be called like a command, such as `list`. If a later version has a new command with the name of one of your krabice, two dashes reach it: `krabice -- website open`.
 

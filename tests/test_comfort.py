@@ -7,7 +7,7 @@ import sqlite3
 import time
 
 import pytest
-from conftest import run, wait_until
+from conftest import put_row, run, wait_until
 
 
 @pytest.fixture(scope="module")
@@ -82,10 +82,7 @@ def test_agents_and_tasks_keep_it_running(world, name):
     """Rows as T3 writes them, so no real agent is needed."""
     def put(table, **values):
         with database(world, name) as opened:
-            columns = opened.execute(f"PRAGMA table_info({table})").fetchall()
-            row = {c[1]: 0 if c[2] == "INTEGER" else "x" for c in columns if c[3] and c[4] is None or c[5]}
-            row |= values
-            opened.execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+            put_row(opened, table, **values)
 
     def clear(table):
         with database(world, name) as opened:
@@ -100,6 +97,21 @@ def test_agents_and_tasks_keep_it_running(world, name):
     clear(run_table)
     stays(world, name, "agent")  # only the agent that another agent started
     clear(subagents)
+    # An agent that ended its turn and waits for its work in the background. A server left running doesn't count.
+    providers, threads = "orchestration_v2_projection_provider_threads", "orchestration_v2_projection_threads"
+    put(providers, thread_id="one", payload_json=json.dumps({"pendingBackgroundTasks": [{"taskId": "a", "kind": "command"}]}))
+    rules(name, 0)
+    assert wait_until(lambda: note(world, name).get("busy") == "", 10), note(world, name)
+    for task in ({"kind": "command", "awaited": True}, {"kind": "background_task"}, {"kind": "subagent"}):
+        clear(providers)
+        put(providers, thread_id="one", payload_json=json.dumps({"pendingBackgroundTasks": [{"taskId": "a", "kind": "command"}, {"taskId": "b", **task}]}))
+        assert "1 agent busy" in world.krabice("list").stdout, task
+    stays(world, name, "agent")
+    assert "1 agent is working or waiting" in world.krabice(name, "stop", ok=False).text and world.running(name)
+    put(threads, thread_id="one", deleted_at="2026-12-27")  # T3 never clears the work of a deleted conversation
+    assert "busy" not in world.krabice("list").stdout
+    clear(threads)
+    clear(providers)
     put("scheduled_tasks", enabled=1)
     stays(world, name, "task")
     assert "scheduled task" in world.krabice("list").stdout

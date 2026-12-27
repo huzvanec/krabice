@@ -73,7 +73,8 @@ import http.server, os, sqlite3
 folder = os.environ["T3CODE_HOME"] + "/userdata"
 os.makedirs(folder)
 for table in ("orchestration_v2_projection_runs (thread_id, status)", "orchestration_v2_projection_subagents (child_thread_id, thread_id, status)",
-              "scheduled_tasks (enabled)", "orchestration_v2_projection_threads (thread_id, payload_json)"):
+              "scheduled_tasks (enabled)", "orchestration_v2_projection_threads (thread_id, deleted_at, payload_json)",
+              "orchestration_v2_projection_provider_threads (thread_id, payload_json)"):
     sqlite3.connect(folder + "/statev2.sqlite").execute("CREATE TABLE " + table.replace("status", COLUMN))
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self): self.send_response(200); self.end_headers()

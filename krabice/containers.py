@@ -1065,6 +1065,7 @@ def branches(name: str, remove: dict[str, list[str]] | None = None, measure: boo
     values = settings.load_working(name)
     request = {
         "copies": str(t3_data(name) / "worktrees"), "database": str(t3_data(name) / "userdata/statev2.sqlite"),
+        "busy_threads": krabice_idle.BUSY_THREADS,
         "projects": [folder["path"] for folder in values.folders if not folder["readonly"]],
         "email": agent(name, values)[1], "remove": remove or {}, "measure": measure or bool(remove),
     }
