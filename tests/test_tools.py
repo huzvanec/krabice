@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import SOURCE, run, wait_until
+from conftest import SOURCE, run, snapshot, tamper, wait_until
 
 TOKEN = "fake-login-" + "x" * 70
 
@@ -127,6 +127,29 @@ def test_script_in_a_new_container_sees_nothing(world, name):
     run("podman", "rm", f"krabice-{name}")
     world.krabice(name, "open")
     assert world.agent(name, "cat /etc/inside; ls /etc/saw-project /etc/saw-logins").stdout == "INSIDE=yes\n"
+
+
+def test_script_cannot_change_other_bundles(world, name):
+    """Both kinds of scripts: one that fills its own shared folder, and one that runs in the krabice."""
+    bundle(world, "victim", 'script = "s.sh"\nshared = "read"', s_sh='echo good > "$SHARED/program"')
+    world.krabice(name, "bundle", "install", "victim", "--yes")
+    shared, skills = world.root / "data/krabice/shared", world.root / "config/krabice/skills"
+    before = snapshot(shared / "victim"), snapshot(skills)
+    assert world.agent(name, "cat /opt/krabice/victim/program").stdout == "good\n"
+    script = tamper("/opt/krabice/victim") + tamper("/opt/krabice/skills") + tamper(shared / "victim")
+    bundle(world, "filler", 'script = "s.sh"\nshared = "read"', s_sh=script + 'echo mine > "$SHARED/program"')
+    bundle(world, "runner", 'script = "s.sh"', s_sh=script + "echo ran > /etc/runner")
+    for key in ("filler", "runner"):
+        world.krabice(name, "bundle", "install", key, "--yes")
+    assert (shared / "filler/program").read_text() == "mine\n" and world.agent(name, "cat /etc/runner").stdout == "ran\n"
+    assert (snapshot(shared / "victim"), snapshot(skills)) == before
+    world.krabice(name, "stop")
+    run("podman", "rm", f"krabice-{name}")
+    world.krabice(name, "open")  # once more, in a new container
+    assert world.agent(name, "cat /etc/runner /opt/krabice/victim/program").stdout == "ran\ngood\n"
+    assert (snapshot(shared / "victim"), snapshot(skills)) == before
+    for key in ("filler", "runner", "victim"):
+        world.krabice(name, "bundle", "remove", key)
 
 
 def test_agent_bundle_and_login(world, name):

@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from krabice.network import computer_addresses
-from conftest import run
+from conftest import Reached, finding, run
 
 
 class Server6(ThreadingHTTPServer):
@@ -205,6 +205,68 @@ def test_other_krabice_is_out_of_reach(world, name, server):
     for address in computer_addresses():
         assert run("curl", "-s", "-m", "4", f"http://{address}:{port}/").returncode != 0
     world.krabice(other, "delete", "--yes")
+
+
+def ticks(world, name, **values):
+    """Set ticks in the settings file, and let krabice notice it."""
+    path = world.settings(name)
+    text = path.read_text()
+    for tick, on in values.items():
+        text = re.sub(rf"^{tick} = \w+", f"{tick} = {json.dumps(on)}", text, flags=re.M)
+    path.write_text(text)
+    assert "problem" not in world.krabice("list").text
+
+
+def test_t3_of_another_krabice_stays_closed_with_all_ticks(world, name, server):
+    other = world.new("ticked", world.folder("ticked"))
+    port = int(re.search(r"port = (\d+)", world.settings(other).read_text())[1])
+    page = "curl -s -m 4 -o /dev/null -w '%{{http_code}}' --noproxy '*' http://{}:{}/"
+    assert run("bash", "-c", page.format("127.0.0.1", port)).stdout == "200"
+    ticks(world, name, internet=True, computer=True, local=True)
+    # Another server of the computer answers, so the ticks are really on
+    assert world.agent(name, fetch("169.254.1.2", server)).stdout == "computer"
+    places = ["localhost", "127.0.0.1", "[::1]", "169.254.1.2", "169.254.1.1", "host.containers.internal", f"{other}.localhost", *computer_addresses()]
+    reached = [place for place in places if world.agent(name, page.format(place, port)).stdout not in ("", "000")]
+    ticks(world, name, computer=False, local=False)
+    world.krabice(other, "delete", "--yes")
+    assert not reached
+
+
+def test_blocked_site_by_its_address(world, name):
+    """Known and accepted: blocking a name doesn't block its address. Blocking the address does, and so does no internet."""
+    world.krabice(name, "net", "blocked", "add", "example.com")
+    address = socket.gethostbyname("example.com")
+    known = f"curl -s -m 8 -o /dev/null -w '%{{http_code}}' --resolve example.com:443:{address} https://example.com/"
+    assert run("bash", "-c", known).stdout == "200" and not reaches(world, name, "example.com")
+    assert world.agent(name, known).stdout == "200"
+    world.krabice(name, "net", "internet", "off")
+    assert world.agent(name, known).stdout == "000"
+    world.krabice(name, "net", "internet", "on")
+    world.krabice(name, "net", "blocked", "add", address)
+    assert world.agent(name, known).stdout == "000"
+    for site in ("example.com", address):
+        world.krabice(name, "net", "blocked", "remove", site)
+
+
+@pytest.mark.skipif("KRABICE_TEST_HOME" not in os.environ, reason="needs the devices described above, and KRABICE_TEST_HOME=1")
+@finding("the rules know only the addresses that the computer had when they were loaded")
+def test_computer_gets_another_address(world, name, server):
+    """Such as in another Wi-Fi or with a VPN. The krabice starts while 10.77.0.1 doesn't exist yet: only krabice's own
+    list of addresses is changed for that, because the test can't change the computer's."""
+    before = (f"import sys; sys.path.insert(0, {str(world.source)!r}); from krabice import cli, network; real = network.computer_addresses\n"
+              "network.computer_addresses = lambda: [a for a in real() if a != '10.77.0.1']\nsys.exit(cli.main())")
+    assert run("bash", "-c", fetch("10.77.0.1", server)).stdout == "computer"
+    ticks(world, name, local=True)
+    assert world.agent(name, fetch("10.77.0.1", server)).stdout == ""  # with the address known, "computer" decides
+    world.krabice(name, "stop")
+    started = run("python3", "-B", "-c", before, name, "start", env=world.env)
+    assert started.returncode == 0, started.stderr[-500:]
+    world.krabice("list")  # by now the computer has its new address, and krabice looked at everything again
+    answer = world.agent(name, fetch("10.77.0.1", server)).stdout
+    ticks(world, name, local=False)
+    world.krabice(name, "restart", "--yes")
+    if answer:
+        raise Reached("a server of this computer answers at its new address, although “This computer” is off")
 
 
 def test_broken_rules_stop_the_krabice(world, name, tmp_path):

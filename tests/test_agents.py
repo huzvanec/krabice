@@ -5,7 +5,7 @@ import sys
 import time
 
 import pytest
-from conftest import SOURCE, run, wait_until
+from conftest import SOURCE, run, snapshot, tamper, wait_until
 
 
 def test_real_agents(world):
@@ -23,6 +23,14 @@ def test_real_agents(world):
         readlink ~/.claude/skills ~/.claude/CLAUDE.md; rm -rf "$(dirname "$(readlink -f "$(command -v claude)")")" 2>/dev/null; claude --version""")
     assert result.stdout.count("(Claude Code)") == 2 and "/opt/krabice/skills" in result.stdout, result.stdout + result.stderr
     assert "/etc/krabice/about.md" in result.stdout
+    # nothing that an agent or the root shell tries changes the program that all krabice share
+    shared = world.root / "data/krabice/shared/claude"
+    before = snapshot(shared)
+    assert str(shared / "bin/claude") in before
+    assert world.agent(name, tamper("/opt/krabice/claude")).stdout == "tried\n"
+    world.admin(name, tamper("/opt/krabice/claude"))
+    assert snapshot(shared) == before
+    assert "(Claude Code)" in world.agent(name, ". /run/krabice/env; claude --version").stdout
 
 
 def test_without_node_and_uv(world):

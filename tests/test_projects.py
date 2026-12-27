@@ -3,7 +3,7 @@
 import re
 
 import pytest
-from conftest import MARKER, run
+from conftest import MARKER, Reached, finding, run, snapshot, tamper
 
 IDENTITY = ("export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x.invalid\n")
 
@@ -82,6 +82,89 @@ def test_backup(world, name):
     world.krabice(name, "backup", "keep", "1", "--yes")
     left = set(backups.glob("*.bundle"))
     assert len(left) == 2 and newest in left and "the last 1 of" in world.krabice(name, "backup").text
+
+
+def test_backups_settings_and_other_krabice_are_invisible(world, name):
+    """A marker is in every place that belongs to krabice itself or to another krabice."""
+    other, data = world.new("neighbour", world.folder("neighbour", secret=MARKER), opened=False), world.root / "data/krabice"
+    places = [data / "backups" / name / "marker", world.data(other) / "home/marker", world.data(other) / "t3/marker", data / "logins/x/marker",
+              world.data(name) / "marker", world.root / "config/krabice/marker", world.root / "config/krabice/krabice/marker"]
+    for place in places:
+        place.parent.mkdir(parents=True, exist_ok=True)
+        place.write_text(MARKER)
+    seen = run("grep", "-rslF", MARKER, world.root).stdout.splitlines()  # from outside, all of them are found
+    assert {str(place) for place in [*places, world.work / "neighbour/secret"]} <= set(seen)
+    control = world.work / "alpha/marker"
+    control.write_text(MARKER)
+    kept = [data / "backups", world.data(other), data / "logins", world.root / "config"]
+    before = [snapshot(folder) for folder in kept]
+    result = world.agent(name, f"grep -rslF --exclude-dir=proc --exclude-dir=sys --exclude-dir=dev {MARKER} /; cat {' '.join(map(str, places))}\n"
+                         + "".join(map(tamper, kept)), 120)
+    control.unlink()
+    assert result.stdout.split() == [str(control)] + ["tried"] * len(kept)  # the search works, and finds only the project's
+    assert [snapshot(folder) for folder in kept] == before
+    world.krabice(other, "delete", "--yes")
+    (data / "backups" / name / "marker").unlink()
+
+
+def test_shared_tools_and_skills_cannot_be_changed(world, name):
+    """Node.js, uv and skills. Claude Code is in test_agents.py. All krabice use the same files."""
+    skill = world.root / "config/krabice/skills/greet"
+    skill.mkdir(parents=True, exist_ok=True)
+    (skill / "SKILL.md").write_text("a skill")
+    places = {"web": world.root / "data/krabice/shared/web", "python": world.root / "data/krabice/shared/python", "skills": skill.parent}
+    for place in places.values():  # the owner could change them, so the rights of the files aren't what protects them
+        (place / "probe").write_text("x")
+        (place / "probe").unlink()
+    before = {key: snapshot(place) for key, place in places.items()}
+    versions = ". /run/krabice/env; node --version; npm --version; pnpm --version; uv --version; cat /opt/krabice/skills/greet/SKILL.md"
+    works = world.agent(name, versions).stdout
+    assert len(works.splitlines()) == 5, works
+    script = "".join(tamper(f"/opt/krabice/{key}") for key in places)
+    assert world.agent(name, script).stdout == "tried\n" * 3
+    assert world.agent(name, ". /run/krabice/env; npm install -g cowsay").returncode != 0
+    world.admin(name, script)  # with the rights that install packages
+    assert {key: snapshot(place) for key, place in places.items()} == before
+    assert world.agent(name, versions).stdout == works
+
+
+HOOK_PLACES = {
+    "first": ("a project that became a Git project after the krabice started", "", ".git/hooks", "."),
+    "nested": ("a Git project that the agent made inside the folder", "new", "new/.git/hooks", "new"),
+    "submodule": ("a submodule", "", ".git/modules/sub/hooks", "sub"),
+    "link": ("a project whose .git/hooks is a link", "", ".git/hooks", "."),
+}
+
+
+@pytest.mark.parametrize("kind", [pytest.param(kind, marks=finding(f"an agent can leave a hook that runs on the computer: {what[0]}"))
+                                  for kind, what in HOOK_PLACES.items()])
+def test_no_hook_in_other_places(world, name, kind):
+    """Like test_no_hook_reaches_the_computer, where krabice doesn't look or didn't look again."""
+    _, made, hooks, committed = HOOK_PLACES[kind]
+    project, bait = world.folder(f"hooks-{kind}", file="x"), world.root / f"ran-{kind}"
+    if kind in ("submodule", "link"):
+        repository(project)
+    if kind == "submodule":
+        repository(world.folder("library"))
+        assert run("git", "-C", project, "-c", "protocol.file.allow=always", "submodule", "add", "-q", world.work / "library", "sub").returncode == 0
+        run("git", "-C", project / "sub", "config", "user.name", "Owner")
+        run("git", "-C", project / "sub", "config", "user.email", "owner@x.invalid")
+    if kind == "link":
+        run("rm", "-rf", project / ".git/hooks")
+        (project / "githooks").mkdir()
+        (project / ".git/hooks").symlink_to("../githooks")
+    world.krabice(name, "folder", "add", project)
+    script = f"set -e; cd {project}\n"
+    if kind in ("first", "nested"):
+        script += f"mkdir -p ./{made}; git init -q -b main ./{made}\n"
+    done = world.agent(name, script + f"mkdir -p {hooks}; printf '#!/bin/sh\\ntouch {bait}\\n' > {hooks}/post-commit && chmod +x {hooks}/post-commit")
+    place = project / committed
+    result = run("git", "-C", place, "-c", "user.name=Owner", "-c", "user.email=owner@x.invalid", "commit", "-q", "--allow-empty", "-m", "by the owner")
+    assert result.returncode == 0, result.stderr
+    world.krabice(name, "folder", "remove", project)
+    if bait.exists():
+        raise Reached(f"the hook in {hooks} ran on the computer")
+    assert done.returncode != 0  # refused, not just forgotten
 
 
 def test_shared_downloads(world, name):

@@ -4,10 +4,12 @@ import os
 import re
 import socket
 import threading
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from krabice.network import computer_addresses
-from conftest import run, wait_until
+from conftest import Reached, finding, run, wait_until
 
 SERVER = """
 nohup python3 -c "
@@ -160,6 +162,126 @@ def test_for_the_phone(world, name):
     world.krabice(name, "open")
     world.agent(name, f"cd {world.work}/alpha" + SERVER.format("127.0.0.1", port))
     assert wait_until(lambda: get(port) == "from the krabice") and phone(port) == "nothing"
+
+
+@contextmanager
+def servers(address, *ports):
+    """Web servers of the computer that answer with their own port."""
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(str(self.server.server_port).encode())
+
+        def log_message(self, *_):
+            pass
+
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in address else socket.AF_INET
+
+    made = [Server((address, port), Answer) for port in ports]
+    for one in made:
+        threading.Thread(target=one.serve_forever, daemon=True).start()
+    try:
+        yield
+    finally:
+        for one in made:
+            one.shutdown()
+            one.server_close()
+
+
+@pytest.mark.parametrize("tick", ["off", "on"])
+def test_host_port_opens_only_this_one(world, name, tick):
+    port = base(world) + 31
+    near = [port - 1, port, port + 1]
+    world.krabice(name, "net", "computer", tick)
+    with servers("127.0.0.1", *near):
+        assert [get(number, "127.0.0.1") for number in near] == [str(number) for number in near]  # all answer outside
+        script = "".join(f"curl -s -m 3 http://{address}:{number}/; echo ' {address} {number}'\n" for number in near
+                         for address in ("127.0.0.1", "[::1]", "169.254.1.2", *computer_addresses()))
+        world.krabice(name, "host-port", "add", str(port), "--yes")
+        answered = [line for line in world.agent(name, script).stdout.splitlines() if not line.startswith(" ")]
+        world.krabice(name, "host-port", "remove", str(port))
+        # The computer's main address is also the krabice's own, so its own server may answer there
+        assert f"{port} 127.0.0.1 {port}" in answered and {line.split()[0] for line in answered} == {str(port)}, answered
+        assert not [line for line in world.agent(name, script).stdout.splitlines() if not line.startswith(" ")]
+    world.krabice(name, "net", "computer", "off")
+
+
+@finding("a new krabice can get the number of a host port of another one, which then reaches its T3 page")
+def test_host_port_never_becomes_the_page_of_t3(world, name):
+    """The owner allows a port on which no server runs yet. Later a new krabice takes the first free number."""
+    code = (f"import sys; sys.path.insert(0, {str(world.source)!r}); from krabice import containers as c, podman; "
+            "print(c.free_port(c.FIRST_PORT, c.ports_in_use() | set(podman.published_ports())))")
+    port = int(run("python3", "-B", "-c", code, env=world.env).stdout.split()[-1])
+    world.krabice(name, "host-port", "add", str(port), "--yes")
+    page = f"curl -s -m 4 http://127.0.0.1:{port}/"
+    assert world.agent(name, page).stdout == ""
+    late = world.new("late", world.folder("late"), opened=False, own_port=False)
+    got = int(re.search(r"port = (\d+)", world.settings(late).read_text())[1])
+    opened = world.krabice(late, "open", ok=None)
+    outside, inside = run("bash", "-c", page).stdout, world.agent(name, page).stdout
+    world.krabice(late, "delete", "--yes")
+    world.krabice(name, "host-port", "remove", str(port), ok=None)
+    assert opened.returncode == 0 and got == port and outside
+    if inside:
+        raise Reached(f"T3 of “{late}” answers inside “{name}” ({len(inside)} bytes)")
+
+
+@pytest.fixture(scope="module")
+def visitor(world):
+    return world.new("visitor", world.folder("visitor"))
+
+
+@pytest.mark.skipif("KRABICE_TEST_HOME" not in os.environ, reason="needs the devices described in test_network.py")
+def test_port_for_the_network_from_another_krabice(world, name, visitor):
+    """Open for the network doesn't mean open for every krabice: the rules of the other one decide."""
+    port, places = base(world), ("169.254.1.2", "10.77.0.1")
+
+    def seen():
+        return [place for place in places if world.agent(visitor, f"curl -s -m 4 http://{place}:{port}/file").stdout == "from the krabice"]
+
+    def net(*words):
+        world.krabice(visitor, "net", *words)
+
+    world.krabice(name, "port", "add", str(port))
+    net("computer", "on")
+    assert get(port) == "from the krabice" and seen() == []  # only at localhost, so no tick helps
+    net("computer", "off")
+    world.krabice(name, "port", "add", str(port), "--network")
+    assert get(port, "10.77.0.1") == "from the krabice" and seen() == []
+    net("local", "on")
+    assert seen() == []  # this computer isn't the local network
+    net("local", "off")
+    net("computer", "on")
+    assert seen() == list(places)
+    net("computer", "off")
+    net("allowed", "add", "10.77.0.1")
+    assert seen() == ["10.77.0.1"]
+    world.krabice(name, "stop")
+    assert wait_until(lambda: not get(port, "10.77.0.1") and not services(name), 5) and seen() == []
+    net("allowed", "remove", "10.77.0.1")
+    world.krabice(name, "open")
+    world.agent(name, f"cd {world.work}/alpha" + SERVER.format("127.0.0.1", port))
+    assert wait_until(lambda: get(port) == "from the krabice") and get(port, "10.77.0.1") == ""
+
+
+@pytest.mark.skipif("KRABICE_TEST_HOME" not in os.environ, reason="needs the devices described in test_network.py")
+def test_t3_never_answers_another_device(world, name, visitor):
+    """All addresses of the computer that the other device can reach, while a port is open for the network."""
+    port, pages = base(world), [re.search(r"port = (\d+)", world.settings(one).read_text())[1] for one in (name, visitor)]
+    places = [address for address in computer_addresses() if address.startswith("10.77.")] + ["[2001:db8:77::1]"]
+
+    def phone(place, number, path=""):
+        return run("curl", "-s", "-m", "6", f"http://10.77.0.2/ask?http://{place}:{number}/{path}").stdout
+
+    with servers("::", port + 40):
+        assert [phone(place, port + 40) for place in places] == [f"got: {port + 40}"] * 2  # it can reach both addresses
+    world.krabice(name, "port", "add", str(port), "--network")
+    assert phone("10.77.0.1", port, "file") == "got: from the krabice"
+    assert [run("curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", f"http://127.0.0.1:{page}/").stdout for page in pages] == ["200"] * 2
+    assert {phone(place, number) for place in places for number in (*pages, 3773)} == {"nothing"}
+    world.krabice(name, "port", "add", str(port))
 
 
 def test_many_large_answers(world, name):

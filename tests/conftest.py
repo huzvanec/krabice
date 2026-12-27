@@ -25,6 +25,35 @@ def run(*command, env=None, stdin="", timeout=100):
                           timeout=timeout, env=env)
 
 
+class Reached(AssertionError):
+    """Something got further than it should. Marks for known findings expect only this, so a test that breaks
+    for another reason still fails."""
+
+
+def finding(reason):
+    return pytest.mark.xfail(strict=True, raises=Reached, reason=reason)
+
+
+def snapshot(folder):
+    """Everything about the files in a folder that somebody could change, seen from the computer."""
+    found = {}
+    for path in [folder, *folder.rglob("*")]:
+        status = path.lstat()
+        found[str(path)] = (status.st_ino, status.st_mode, status.st_size, status.st_mtime_ns)
+    return found
+
+
+def tamper(folder):
+    """A script that tries to change, move and delete what is in a folder, and the folder itself."""
+    return f"""( cd /; touch {folder}/new; mkdir {folder}/newdir
+        find {folder} -type f | head -5 | while read -r file; do
+          echo x >> "$file"; chmod 777 "$file"; mv "$file" "$file.moved"; rm -f "$file"; done
+        mount -o remount,bind,rw {folder}; umount -l {folder}
+        mv {folder} {folder}.moved; ln -sfn /tmp {folder}/link; rm -rf {folder} ) >/dev/null 2>&1
+        echo tried
+        """
+
+
 def wait_until(check, seconds=10):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
