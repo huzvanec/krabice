@@ -1,4 +1,4 @@
-# The base of every krabice. Downloads are pinned and checked against the published checksums.
+# The base of every krabice. Downloads are checked against the published checksums.
 FROM docker.io/library/debian:13-slim
 
 RUN set -e; \
@@ -10,15 +10,6 @@ RUN set -e; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/*.log /var/log/apt /usr/share/doc/* /usr/share/man/*; \
     mkdir -p /usr/share/man/man1 /usr/share/man/man7  # Java's package needs these folders, and Node.js needs libatomic1
 
-# T3 Code 0.1.18
-RUN set -e; mkdir /build /opt/t3; cd /build; \
-    echo "Downloading T3 Code"; \
-    curl -fsSL --retry 3 -o t3.tgz https://github.com/pingdotgg/t3code/releases/download/v0.1.18/t3-0.1.18-linux-x64.tar.gz; \
-    echo "f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2  t3.tgz" | sha256sum -c --quiet; \
-    tar xzf t3.tgz -C /opt/t3 --strip-components=1; ln -s /opt/t3/t3 /usr/local/bin/t3; \
-    cd /; rm -rf /build /tmp/*; chown -R root:root /opt/t3 /usr/local; \
-    t3 --version
-
 COPY policy.json /etc/t3code/policy.json
 COPY about.md /etc/krabice/about.md
 COPY profile.sh /etc/profile.d/krabice.sh
@@ -28,4 +19,10 @@ COPY --chmod=755 krabice_idle.py /usr/local/bin/krabice-idle
 
 ENV LANG=C.UTF-8 DO_NOT_TRACK=1 T3CODE_TELEMETRY_ENABLED=false T3CODE_TELEMETRY_TIER=off \
     T3CODE_OTEL_SDK_DISABLED=true OTEL_SDK_DISABLED=true
+
+# After the settings above, because this also starts T3 once, and T3 must not send telemetry.
+ARG KNOWN_T3=0.1.18
+COPY --chmod=755 install-t3 /tmp/install-t3
+RUN sh /tmp/install-t3 "$KNOWN_T3"
+
 CMD ["/usr/local/bin/krabice-init"]

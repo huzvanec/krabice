@@ -237,15 +237,15 @@ class Home(Page):
 
     def action_open(self) -> None:
         if name := self.current():
-            self.app.command(f"Opening “{name}”", name, "open")
+            self.app.command(f"Opening “{name}”", "--", name, "open")
 
     def action_stop(self) -> None:
         if name := self.current():
-            self.app.command(f"Stopping “{name}”", name, "stop")
+            self.app.command(f"Stopping “{name}”", "--", name, "stop")
 
     def action_restart(self) -> None:
         if name := self.current():
-            self.app.command(f"Restarting “{name}”", name, "restart")
+            self.app.command(f"Restarting “{name}”", "--", name, "restart")
 
     def action_stop_idle(self) -> None:
         if self.app.job:
@@ -366,7 +366,7 @@ class One(Page):
     def run_command(self, *words: str) -> None:
         titles = {"open": "Opening", "stop": "Stopping", "restart": "Restarting", "delete": "Deleting", "clean": "Cleaning up"}
         title = "Installing in" if "install" in words else titles.get(words[0], "Changing")
-        self.app.command(f"{title} “{self.krabice}”", self.krabice, *words)
+        self.app.command(f"{title} “{self.krabice}”", "--", self.krabice, *words)
 
     def change(self, option: str, value) -> None:
         def change(given):

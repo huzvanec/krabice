@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -146,10 +147,19 @@ def _age(tag: str) -> list[int]:
     return [int(part) for part in tag.partition(":")[2].split("-")]
 
 
-def new_base() -> str:
-    """Build the base again, with Debian's newest packages."""
+def new_base(tell) -> str:
+    """Build the base again, with Debian's newest packages and the newest T3."""
     with lock("base"):
-        return _build_base("--pull=newer")
+        return _build_base("--pull=newer", tell=tell)
+
+
+def _known_t3(bases: list[str]) -> list[str]:
+    """The T3 of the newest base works with krabice. The next one never gets an older T3."""
+    if not bases:
+        return []  # then it is the version in the Containerfile
+    result = run("podman", "run", "--rm", "--network=none", bases[-1], "t3", "--version", why="Which T3 does the newest base have?")
+    found = re.search(r"\d+\.\d+\.\d+", result.stdout)
+    return ["--build-arg", f"KNOWN_T3={found[0]}"] if found and not result.returncode else []
 
 
 def remove_old_bases() -> list[str]:
@@ -158,18 +168,21 @@ def remove_old_bases() -> list[str]:
         "podman", "rmi", tag, why="Delete an old base. Podman refuses that while a krabice still uses it").returncode]
 
 
-def _build_base(*options: str) -> str:
+def _build_base(*options: str, tell=None) -> str:
     if shutil.disk_usage(DATA if DATA.exists() else Path.home()).free < 4 * 10**9:
         raise KrabiceError("Building the base needs about 4 GB of free disk space. Free some space and try again.")
-    tag = _next_tag(f"localhost/krabice:{date.today():%Y%m%d}", _bases("krabice.recipe"))
+    bases = _bases("krabice.recipe")
+    tag = _next_tag(f"localhost/krabice:{date.today():%Y%m%d}", bases)
     code, output = watch("Building the base for all krabice", [
-        "podman", "build", "--layers=false", "--http-proxy=false", *options, "--label", f"krabice.recipe={recipe()}",
+        "podman", "build", "--layers=false", "--http-proxy=false", *options, *_known_t3(bases), "--label", f"krabice.recipe={recipe()}",
         "--tag", tag, IMAGE_FOLDER], "Build the base that all krabice share: Debian, T3 Code and small tools")
     if code:
         log = DATA / "build.log"
         write_file(log, output, "Keep what the build printed, to find the problem")
         last = (output.splitlines() or ["No reason was given."])[-1]
         raise KrabiceError(f"The base couldn't be built:\n  {last}\n  Check your internet connection. Details: {short(log)}")
+    if tell and (about := [line for line in output.splitlines() if re.match(r"T3 Code [\d.]+ (is installed|doesn't work)", line)]):
+        tell(about[-1])
     remove_old_bases()
     return tag
 

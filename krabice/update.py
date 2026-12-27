@@ -13,7 +13,7 @@ def programs() -> list[bundles.Bundle]:
 
 def update(tell, keep_old: bool = False) -> bool:
     """Update everything. A krabice where it fails keeps its old container. Returns whether all went well."""
-    base = podman.new_base()
+    base = podman.new_base(tell)
     for bundle in programs():
         tools.renew(bundle)
         tell(f"{bundle.name} is up to date.")
@@ -49,6 +49,7 @@ def update_one(name: str, image: str) -> bool:
         containers.ensure_container(name, values, image)
         try:
             containers.start(name, values)
+            containers.check_t3_data(name)
         except BaseException:
             run("podman", "rm", "--force", "--time", "0", container(name), why=f"The new container of “{name}” doesn't work. Remove it")
             run("podman", "rename", container(old), container(name), why="Go back to the old container",

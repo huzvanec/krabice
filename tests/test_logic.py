@@ -67,7 +67,7 @@ def test_covers():
 @pytest.mark.parametrize("name", ["", "A", "1a", "a b", "a/b", "../x", "a.b", "-a", "a-", "new", "help", "a\n", "x" * 41, "ä"])
 def test_refused_names(name):
     with pytest.raises(KrabiceError):
-        common.check_name(name)
+        common.check_new_name(name)
 
 
 def rules(*ticks, allowed=(), blocked=(), computer=("8.8.4.4",)):
@@ -380,3 +380,24 @@ def test_number_of_backups(tmp_path, monkeypatch):
     with pytest.raises(KrabiceError, match="backup_keep.*from 1 to 50"):
         settings.check({"backup_keep": 0}, "here")
     assert settings.check({"backup": True}, "here")[0]["backup_keep"] == 5  # a file from before this option
+
+
+def test_a_krabice_called_like_a_command(monkeypatch, capsys):
+    """A later version may have a command with the name of an existing krabice."""
+    monkeypatch.setattr(settings, "names", lambda: ["agents", "website"])
+    monkeypatch.setattr(cli.containers, "sync_all", lambda: [])
+    ran = []
+    monkeypatch.setitem(cli.ACTIONS, "stop", lambda name, given: (given.done("stop"), ran.append(name)))
+    for words in (["--", "agents", "stop"], ["--", "website", "stop"], ["website", "stop"]):
+        cli.dispatch(words)
+        cli.dispatch(words, lambda _, words=words: cli.Input([]).with_words(list(words)))  # as the screen does it
+    assert ran == ["agents"] * 2 + ["website"] * 4
+    with pytest.raises(KrabiceError, match="krabice agents sign-in"):
+        cli.dispatch(["agents", "stop"])  # without the two dashes it is the command
+    with pytest.raises(KrabiceError, match="no krabice called “help”"):
+        cli.dispatch(["--", "help", "stop"])
+    cli.dispatch(["--", "agents", "stop", "--help"])
+    assert capsys.readouterr().out.startswith("krabice <name> stop")
+    common.data_folder("agents")  # its data can still be found
+    with pytest.raises(KrabiceError, match="is a command"):
+        cli.new_name("agents")

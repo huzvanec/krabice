@@ -19,7 +19,7 @@ from pathlib import Path
 
 from krabice import folders, network, podman, settings, bundles, tools
 from krabice.common import (
-    CONFIG, DATA, HOME, RUNTIME, KrabiceError, data_folder, check_name, expand, lock, settings_file, short, show, write_file,
+    CONFIG, DATA, HOME, RUNTIME, KrabiceError, data_folder, check_new_name, expand, lock, settings_file, short, show, write_file,
 )
 from krabice.image import krabice_idle
 from krabice.podman import container, execute, leftover, run
@@ -83,6 +83,17 @@ def busy_agents(name: str) -> int | None:
         return 0
     except sqlite3.Error:
         return None
+
+
+def check_t3_data(name: str) -> None:
+    """After an update: can krabice still read T3's data of this krabice?"""
+    for left in reversed(range(10)):
+        try:
+            return krabice_idle.check(t3_data(name) / "userdata" / "statev2.sqlite")
+        except sqlite3.Error as error:
+            if not left:
+                raise KrabiceError(f"The new T3 stores its data in a way that krabice can't read yet: {error}") from None
+            time.sleep(0.5)  # T3 may still be preparing it
 
 
 def idle_note(name: str) -> dict:
@@ -219,7 +230,7 @@ def t3_ports() -> set[int]:
 
 def create(name: str, folder: Path | None, network_options: dict, idle: str, git_name: str, git_email: str,
            agents: list[str] = (), chosen: list[str] = (), places: dict | None = None) -> None:
-    check_name(name)
+    check_new_name(name)
     with lock("all"):
         if name in settings.names():
             raise KrabiceError(f"The krabice “{name}” exists already. Open it with: krabice {name} open")
@@ -327,9 +338,9 @@ def ensure_container(name: str, values: settings.Settings, image: str = "") -> d
     if info and not image and _fits(name, values, info):
         return {kind: [item for item in wanted[kind] if item not in have[kind]] for kind in wanted}
 
-    if info and not current and not image:  # krabice itself is newer, and so may be T3
-        tools.back_up_t3(name, t3_data(name))
     keep_old, image, fresh = bool(image), image or podman.base_image(), f"{name}.new"
+    if info and not keep_old and info["ImageName"] != image:  # another base may have a newer T3
+        tools.back_up_t3(name, t3_data(name))
     if leftover(name, "new", "Is there a half-made container from an earlier try?"):
         run("podman", "rm", "--force", "--time", "0", container(fresh), why="Remove it and start again", check="A half-made container couldn't be removed.")
     run("podman", "create", "--name", container(fresh), "--label", f"krabice.options={fingerprint(options)}", *options, image,

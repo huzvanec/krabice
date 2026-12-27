@@ -35,7 +35,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(containers, "suggest_port", lambda name, port: port)
     made = screen.KrabiceApp()
     made.typed = []
-    monkeypatch.setattr(cli, "dispatch", lambda words, kind: made.typed.append(words))
+    monkeypatch.setattr(cli, "dispatch", lambda words, kind: made.typed.append(words[1:] if words[0] == "--" else words))
     return made
 
 

@@ -1,0 +1,50 @@
+#!/bin/sh
+# Installs the newest stable T3 Code. krabice reads a few tables of T3's database, so every version is
+# started once here first. If that doesn't work, the version that is known to work stays. $1 is that version.
+set -e
+site=https://github.com/pingdotgg/t3code/releases
+known=$1
+
+works() {
+  export T3CODE_HOME=/tmp/t3-check HOME=/tmp/t3-check
+  mkdir -p "$T3CODE_HOME"
+  t3 serve --host 127.0.0.1 --port 3773 >/dev/null 2>&1 &  # it prints a sign-in link, which nobody should see
+  program=$! result=1 try=0
+  while [ $try -lt 60 ] && kill -0 $program 2>/dev/null; do
+    if curl -fs -m 2 -o /dev/null http://127.0.0.1:3773/ && krabice-idle check 2>/dev/null; then result=0; break; fi
+    try=$((try + 1)); sleep 0.5
+  done
+  kill $program 2>/dev/null || true
+  wait $program 2>/dev/null || true
+  rm -rf "$T3CODE_HOME"
+  return $result
+}
+
+install() {
+  file=t3-$1-linux-x64.tar.gz
+  echo "Downloading T3 Code $1"
+  rm -rf /build /opt/t3; mkdir /build /opt/t3; cd /build
+  curl -fsSL --retry 3 -O "$site/download/v$1/$file" && curl -fsSL --retry 3 -O "$site/download/v$1/SHA256SUMS" || return 1
+  grep " [ *]\{0,1\}$file\$" SHA256SUMS > sums && sha256sum -c --quiet sums || return 1
+  tar xzf "$file" -C /opt/t3 --strip-components=1 || return 1
+  ln -sf /opt/t3/t3 /usr/local/bin/t3
+  cd /; rm -rf /build
+  echo "Checking that krabice can work with T3 Code $1"
+  works || return 2
+}
+
+newest=$(curl -fsSL --retry 3 -o /dev/null -w '%{url_effective}' $site/latest | sed 's|.*/v||')
+echo "$newest" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || { echo "The server gave no version number for T3 Code."; exit 1; }
+# T3 can't read the data of a newer version, so never go back.
+[ "$(printf '%s\n' "$newest" "$known" | sort -V | tail -1)" = "$newest" ] || newest=$known
+install "$newest" && result=0 || result=$?
+if [ $result = 0 ]; then
+  echo "T3 Code $newest is installed."
+elif [ $result = 2 ] && [ "$newest" != "$known" ] && install "$known"; then
+  echo "T3 Code $newest doesn't work with this krabice yet, so $known stays."
+else
+  echo "T3 Code $newest couldn't be installed."
+  exit 1
+fi
+chown -R root:root /opt/t3 /usr/local
+rm -rf /build /tmp/* /tmp/.cache

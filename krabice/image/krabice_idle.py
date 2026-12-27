@@ -32,6 +32,14 @@ def busy_agents(database):
         WHERE status IN ('pending', 'running', 'waiting'))""", BUSY)
 
 
+def check(database):
+    """Read everything once that krabice needs from T3's database. Raises sqlite3.Error if T3 changed it.
+    worktrees.py reads the conversations."""
+    busy_agents(database)
+    query(database, "SELECT count(*) FROM scheduled_tasks WHERE enabled = 1")
+    query(database, "SELECT count(payload_json) FROM orchestration_v2_projection_threads WHERE thread_id = ''")
+
+
 def connected(ports, own_too):
     """Is somebody connected to one of these ports? Connections from the krabice to itself count with `own_too`."""
     for file in ("/proc/net/tcp", "/proc/net/tcp6"):
@@ -103,5 +111,7 @@ def main():
 if __name__ == "__main__":
     if sys.argv[1:] == ["stop"]:
         stop("button")
+    elif sys.argv[1:] == ["check"]:
+        check(os.path.join(os.environ["T3CODE_HOME"], "userdata/statev2.sqlite"))
     else:
         main()

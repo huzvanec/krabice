@@ -103,6 +103,12 @@ def check_name(name: str) -> str:
             f"“{name}” can't be a krabice name. Use lowercase letters, digits and hyphens, "
             "start with a letter, and keep it to 40 characters. For example: my-project"
         )
+    return name
+
+
+def check_new_name(name: str) -> str:
+    """A later krabice may have more commands than today. One that exists with such a name still works: `krabice -- <name>`."""
+    check_name(name)
     if name in RESERVED:
         raise KrabiceError(f"“{name}” is a command of krabice. Choose another name.")
     return name

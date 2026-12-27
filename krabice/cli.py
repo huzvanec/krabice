@@ -10,7 +10,7 @@ import webbrowser
 from pathlib import Path
 
 from krabice import bundles, completion, containers, folders, help, network, podman, settings, setup, tools, update
-from krabice.common import RESERVED, Declined, KrabiceError, ago, check_name, collect, settings_file, short, show, size
+from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, settings_file, short, show, size
 from krabice.pick import pick, tick
 from krabice.sites import covers, parse_site
 
@@ -24,7 +24,7 @@ class Input:
         self.values: dict[str, str] = {}
         self.used: set[str] = set()
         self.before = None  # what has to happen first, once all words are known to be right
-        left = list(words)
+        left = list(words[1:] if words[:1] == ["--"] else words)
         while left:
             word = left.pop(0)
             if word == "--as":  # the only option with a value
@@ -258,7 +258,7 @@ def suggest_name(folder: str) -> str:
 
 
 def new_name(name: str) -> str:
-    check_name(name)
+    check_new_name(name)
     if name in settings.names():
         raise KrabiceError(f"The krabice “{name}” exists already. Open it with: krabice {name} open")
     return name
@@ -776,7 +776,9 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
     if words[:1] == ["__complete"]:  # asked by the shell, so options in there aren't for us
         print("\n".join(completion.words(words[1:])))
         return
+    named = words[:1] == ["--"]  # then the next word is the name of a krabice, also if a command is called the same
     if any(word in ("--help", "-h") for word in words) or words[:1] == ["help"]:
+        words = words[named:]
         asked = [word for word in words if not word.startswith("-")]
         if asked[:1] == ["help"] and (len(asked) > 1 or words == ["help"]):
             asked = asked[1:]
@@ -793,7 +795,7 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
         screen.run(lines=lines)
         return
     first = given.words.pop(0)
-    if first in RESERVED:
+    if first in RESERVED and not named:
         if first == "list":
             given.before = containers.sync_all
         {"list": command_list, "new": command_new, "setup": command_setup, "update": command_update,

@@ -171,7 +171,7 @@ def test_lines_from_before_the_screen_are_in_the_log(app, monkeypatch, capsys):
 def test_one_thing_at_a_time(app, monkeypatch):
     import threading
     done = threading.Event()
-    monkeypatch.setattr(cli, "dispatch", lambda words, kind: (app.typed.append(words), common.show("$ podman start"), done.wait(5)))
+    monkeypatch.setattr(cli, "dispatch", lambda words, kind: (app.typed.append(words[1:]), common.show("$ podman start"), done.wait(5)))
 
     async def steps(press, pilot):
         await press("o")
