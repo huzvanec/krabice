@@ -416,21 +416,61 @@ class One(Page):
             rows.append(self.pair(add, "", lambda kind=kind, add=add: self.ask(
                 Write(add[2:], example="github.com", help="A site covers its subdomains. IPv4 addresses and ranges work too."),
                 lambda site: self.run_command("net", kind, "add", site)), "cyan"))
+        rows.append(self.heading("\nSingle ports of your computer"))
+        rows += [self.pair(port, f"localhost:{port} inside", lambda port=port: self.ask(yes_or_no(f"Stop {self.krabice} from using port {port} of your computer?"), lambda yes: (
+            self.run_command("net", "computer-port", "remove", str(port)) if yes else None))) for port in rules["computer_ports"]]
+        rows.append(self.pair("+ Allow a port", "", lambda: self.ask(
+            Write("Which port of your computer?", example="5432", check=lambda typed: str(cli.number(typed)),
+                  help="For servers that listen only on 127.0.0.1, as many databases do. Programs inside use localhost with the same number."),
+            lambda port: self.run_command("net", "computer-port", "add", port)), "cyan"))
         return rows
 
     def tab_ports(self, row: dict) -> list:
-        def edit(entry):
-            link = f"http://localhost:{entry['computer']}"
-            options = [("open", f"Open {link}"), ("remove", "Close this port")] if row["kind"] not in ("stopped", "problem") else [("remove", "Close this port")]
-            self.ask(Choose(f"Port {entry['krabice']}", options), lambda answer: (
-                self.run_command("port", "remove", str(entry["krabice"])) if answer == "remove"
-                else None if cli.browse(link) else self.app.say(f"Open this address in your browser: {link}")))
-
-        rows = [self.pair(f"{entry['krabice']} in the krabice", f"http://localhost:{entry['computer']}", lambda entry=entry: edit(entry))
+        running = row["kind"] not in ("stopped", "problem")
+        shared = containers.shared_ports(self.krabice) if running else []
+        rows = [self.pair(f"{entry['krabice']} inside", f"http://localhost:{entry['computer']}", lambda entry=entry: self.edit_port(entry, running, shared))
                 for entry in self.values["ports"]]
-        return rows + [self.pair("+ Open a port", "", lambda: self.ask(
-            Write("Which port in the krabice?", example="5173", help="A web server in the krabice, such as a development server. Only this computer can open it."),
-            lambda port: self.run_command("port", "add", port)), "cyan")]
+        for entry in self.values["ports"]:
+            if entry["krabice"] in shared:
+                rows.append((Text(f"Devices in your network open {entry['krabice']} at http://{network.address_in_network()}:{entry['computer']}", "yellow"), None))
+        rows.append(self.pair("+ Open a port", "", self.add_port, "cyan"))
+        return rows + [(Text("\nA small helper passes the traffic along until this krabice stops.", "dim"), None)]
+
+    def add_port(self) -> None:
+        def ask_computer(inside: str) -> None:
+            self.ask_number(int(inside), containers.suggest_port(self.krabice, int(inside)))
+
+        self.ask(Write("Which port inside?", example="5173", check=lambda typed: str(cli.number(typed)),
+                       help="The number of a web server that runs in this krabice, such as a development server."), ask_computer)
+
+    def ask_number(self, inside: int, suggested: int) -> None:
+        self.ask(Write("Which number on your computer?", str(suggested), check=lambda typed: str(cli.number(typed)),
+                       help=f"Your browser then finds port {inside} at http://localhost:<number>. This one is free."),
+                 lambda typed: self.run_command("port", "add", str(inside), "--as", typed))
+
+    def edit_port(self, entry: dict, running: bool, shared: list[int]) -> None:
+        inside, computer = entry["krabice"], entry["computer"]
+        link = f"http://localhost:{computer}"
+        options = [("open", f"Open {link}")] if running else []
+        options.append(("number", "Change the number on your computer"))
+        if inside in shared:
+            options.append(("alone", "Close it for other devices", "Your computer can still open it"))
+        elif running:
+            options.append(("network", "Also open it for devices in my network", "For example your phone. Everyone in that network can open it, until this krabice stops"))
+        options.append(("remove", "Close this port"))
+
+        def use(answer):
+            if answer == "open":
+                if not cli.browse(link):
+                    self.app.say(f"Open this address in your browser: {link}")
+            elif answer == "number":
+                self.ask_number(inside, computer)
+            elif answer == "remove":
+                self.run_command("port", "remove", str(inside))
+            else:
+                self.run_command("port", "add", str(inside), *(["--network"] if answer == "network" else []))
+
+        self.ask(Choose(f"Port {inside}", options), use)
 
     def tab_t3(self, row: dict) -> list:
         t3 = self.values["t3"]

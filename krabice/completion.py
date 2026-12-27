@@ -46,7 +46,7 @@ def _fitting(given: list[str], options: bool) -> list[str]:
     action, *rest = rest
     if options:
         return {"open": ["--sign-in"], "folder": ["--read-only"], "delete": ["--yes"], "install": ["--yes"],
-                "stop": ["--yes"]}.get(action, []) + ["--help"]
+                "stop": ["--yes"], "port": ["--as", "--network"]}.get(action, []) + ["--help"]
     return _for_action(action, rest, settings.load_working(first))
 
 
@@ -70,9 +70,11 @@ def _for_action(action: str, rest: list[str], values: settings.Settings) -> list
         case "agent", 1:
             return [agent.key for agent in templates.agents() if (agent.key in values["agents"]) != adding]
         case "net", 0:
-            return [*network.TICKS, "allowed", "blocked"]
+            return [*network.TICKS, "allowed", "blocked", "computer-port"]
         case "net", 1:
             return ["on", "off"] if rest[0] in network.TICKS else ["add", "remove"]
+        case "net", 2 if rest == ["computer-port", "remove"]:
+            return [str(port) for port in values["network"]["computer_ports"]]
         case "net", 2 if rest[1] == "remove" and rest[0] in ("allowed", "blocked"):
             return values["network"][rest[0]]
     return []

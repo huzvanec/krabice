@@ -12,7 +12,6 @@ import shlex
 import socket
 import sqlite3
 import stat
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -197,6 +196,17 @@ def ports_in_use(except_for: str = "") -> set[int]:
                 continue
             taken |= {values["t3"]["port"], *(entry["computer"] for entry in values["ports"])}
     return taken
+
+
+def t3_ports() -> set[int]:
+    """The computer ports of all T3 pages."""
+    found = set()
+    for name in settings.names():
+        try:
+            found.add(settings.load_working(name)["t3"]["port"])
+        except KrabiceError:
+            continue
+    return found
 
 
 def create(name: str, folder: Path | None, network_options: dict, idle: str, git_name: str, git_email: str,
@@ -530,6 +540,7 @@ def why_stopped(name: str) -> str:
 
 def start(name: str, values: settings.Settings) -> None:
     """Start a stopped krabice completely. Adds warnings to the settings."""
+    _forget_running(name)  # it may have stopped by itself
     try:
         process = prepare(name, values)
         backups, problems = tools.back_up(name, values, state(name).get("backups", {}))
@@ -541,7 +552,8 @@ def start(name: str, values: settings.Settings) -> None:
         execute(name, "krabice-start", stdin=environment(name, values), root=True, check="T3 couldn't be started.",
                 why="Everything is protected now, so T3 may start. The input is the agent's Git name, its sign-in and other variables")
         _wait_for_t3(name, values["t3"]["port"], process)
-        values.warnings += _sync_ports(name, values, process)
+        if _port_services(name, values, process):
+            values.warnings += _sync_ports(name, values, process)
     except BaseException:
         _stop(name)
         raise
@@ -606,10 +618,10 @@ def _applied(values: settings.Settings, process: int) -> str:
     return hashlib.sha256(json.dumps([process, values.values]).encode()).hexdigest()
 
 
-def _sync(name: str, values: settings.Settings, info: dict) -> list[str]:
+def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = False) -> list[str]:
     process = info["State"]["Pid"]
     if running_note(name).get("applied") == _applied(values, process):
-        return []
+        return _sync_ports(name, values, process) if ports_too else []
     # Network first: a stricter rule shouldn't wait for anything else.
     tools.set_network(name, values["network"], tools.sites(values))
     problems = connect_folders(name, values)
@@ -626,13 +638,14 @@ def _sync(name: str, values: settings.Settings, info: dict) -> list[str]:
     return problems
 
 
-def sync(name: str) -> list[str]:
-    """Bring a running krabice in line with its settings file. Does nothing for a stopped one."""
+def sync(name: str, ports_too: bool = False) -> list[str]:
+    """Bring a running krabice in line with its settings file. Does nothing for a stopped one. With
+    `ports_too` it checks the ports even if the settings are the same."""
     with lock(name):
         values = settings.load(name)
         info = podman.inspect(name)
         if is_open(name, info):
-            return values.warnings + _sync(name, values, info)
+            return values.warnings + _sync(name, values, info, ports_too)
         if not check_folders(values):
             settings.remember(name)
         return values.warnings
@@ -655,49 +668,64 @@ def sync_all() -> list[str]:
     return problems
 
 
-def _forwarder(file: Path) -> int | None:
-    """The process that opens a port, if it is still alive and really ours."""
-    try:
-        process = int(file.read_text())
-        command = Path(f"/proc/{process}/cmdline").read_bytes().split(b"\0")
-    except (OSError, ValueError):
-        return None
-    return process if str(HERE / "forward.py").encode() in command else None
+def _port_services(name: str, values: settings.Settings, process: int) -> dict[str, tuple[list[str], str]]:
+    """The small helper that each port needs: the name of its service, the command, and what it does."""
+    def command(*words):
+        return [sys.executable, "-I", str(HERE / "forward.py"), *map(str, words)]
+
+    found, shared = {}, running_note(name).get("shared_ports", [])
+    for entry in values["ports"]:
+        inside, computer = entry["krabice"], entry["computer"]
+        place = "for your whole network" if inside in shared else "at localhost"
+        found[f"krabice-{name}-port-{inside}.service"] = (
+            command("out", process, inside, computer, *(["network"] if inside in shared else [])),
+            f"krabice: opens port {inside} of {name} {place}" + (f", as port {computer}" if computer != inside else ""))
+    for port in values["network"]["computer_ports"]:
+        found[f"krabice-{name}-computer-{port}.service"] = (
+            command("in", process, port), f"krabice: lets {name} use port {port} of this computer")
+    return found
 
 
-def _end(helper: int) -> None:
-    podman.show_command(["kill", helper], "Close an opened port")
-    os.kill(helper, 15)
+def _running_services(name: str) -> dict[str, str]:
+    """The helpers of this krabice that run now, with their commands."""
+    result = run("systemctl", "--user", "show", "--property=Id,ExecStart", f"krabice-{name}-*.service",
+                 why=f"Which ports of {name} are open now?")
+    found = {}
+    for block in result.stdout.split("\n\n"):
+        unit, command = re.search(r"^Id=(.*)$", block, re.M), re.search(r"argv\[\]=(.*?) ; ignore_errors=", block)
+        if unit and command and re.fullmatch(rf"krabice-{name}-(port|computer)-\d+\.service", unit[1]):
+            found[unit[1]] = command[1]
+    return found
 
 
 def _sync_ports(name: str, values: settings.Settings, process: int) -> list[str]:
-    folder, problems = RUNTIME / name, []
-    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    wanted = {f"port-{process}-{entry['krabice']}-{entry['computer']}": entry for entry in values["ports"]}
-    for file in folder.glob("port-*"):
-        helper = _forwarder(file)
-        if file.name not in wanted or not helper:
-            if helper:
-                _end(helper)
-            file.unlink()
-    for key, entry in wanted.items():
-        if (folder / key).exists():
+    """Start and stop helpers, so exactly the wanted ports are open. They also end by themselves with the krabice."""
+    wanted, present, problems = _port_services(name, values, process), _running_services(name), []
+    if old := [unit for unit, command in present.items() if unit not in wanted or command != " ".join(wanted[unit][0])]:
+        run("systemctl", "--user", "stop", *old, why="Close ports that aren't wanted any more, or that change", check="A port couldn't be closed.")
+    t3_pages = t3_ports()
+    for unit, (command, description) in wanted.items():
+        if unit in present and unit not in old:
             continue
-        command = [sys.executable, "-I", str(HERE / "forward.py"), str(process), str(entry["krabice"]), str(entry["computer"])]
-        podman.show_command(command, f"Open port {entry['krabice']} of {name} at localhost, with a small program that runs until it stops")
-        helper = subprocess.Popen(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            start_new_session=True, cwd="/",
-        )
-        if helper.stdout.readline().strip() == "ready":
-            write_file(folder / key, str(helper.pid), "Remember which program opens this port")
-        else:
-            reason = (helper.stderr.read().strip().splitlines() or ["unknown reason"])[-1]
-            problems.append(f"Port {entry['computer']} couldn't be opened: {reason}.")
-        helper.stdout.close()
-        helper.stderr.close()
-        helper.returncode = 0  # it lives on without us
+        kind, port = unit.removesuffix(".service").split("-")[-2:]
+        if kind == "computer" and int(port) in t3_pages:
+            problems.append(f"Port {port} is the page of T3 of one of your krabice, so {name} can't use it.")
+            continue
+        result = run("systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}", f"--description={description}", "--property=Type=notify",
+                     *command, why=f"Start a small helper that {description.partition(': ')[2]}, until {name} stops")
+        if result.returncode:
+            problems.append(_port_problem(name, kind, command, result.stderr))
     return problems
+
+
+def _port_problem(name: str, kind: str, command: list[str], reason: str) -> str:
+    if kind == "computer":
+        return f"Port {command[-1]} of this computer couldn't be connected. Probably a program in {name} uses the same number already."
+    _, inside, computer, *_ = command[command.index("out") + 1:]
+    if not port_is_free(int(computer)):
+        return (f"Port {inside} couldn't be opened, because another program on your computer uses {computer}. "
+                f"Choose another number with: krabice {name} port add {inside} --as <number>")
+    return f"Port {inside} couldn't be opened: {(reason.strip().splitlines() or ['no reason was given'])[0]}"
 
 
 def add_folder(name: str, path: Path, readonly: bool) -> str:
@@ -730,15 +758,58 @@ def remove_folder(name: str, path: Path) -> str:
     return short(sorted(wanted)[0])
 
 
-def add_port(name: str, port: int) -> int:
+def suggest_port(name: str, port: int) -> int:
+    """A free number on the computer for a port inside: the same one, or one above."""
+    return free_port(max(port, 1024), ports_in_use() | {settings.load(name)["t3"]["port"]})
+
+
+def add_port(name: str, port: int, computer: int) -> None:
+    """Open a port, or give an opened one another number on the computer."""
+    if port == network.T3_PORT:
+        raise KrabiceError(f"{port} is T3's own page. Open it with: krabice {name} open")
     values = settings.load(name)
-    for entry in values["ports"]:
-        if entry["krabice"] == port:
-            raise KrabiceError(f"Port {port} is already open at http://localhost:{entry['computer']}")
-    taken = ports_in_use() | {values["t3"]["port"]}
-    computer = free_port(max(port, 1024), taken)
-    settings.change(name, lambda document: settings.add_entry(document, "ports", {"krabice": port, "computer": computer}))
-    return computer
+    before = next((entry["computer"] for entry in values["ports"] if entry["krabice"] == port), None)
+    if computer == before:
+        return
+    if computer in ports_in_use() or not port_is_free(computer):
+        raise KrabiceError(f"Port {computer} is already used on your computer. {suggest_port(name, computer)} is free.")
+
+    def edit(document):
+        for entry in document.get("ports", []):
+            if entry["krabice"] == port:
+                entry["computer"] = computer
+                return
+        settings.add_entry(document, "ports", {"krabice": port, "computer": computer})
+
+    settings.change(name, edit)
+
+
+def share_port(name: str, port: int, on: bool) -> None:
+    """Whether other devices in the network can open a port. Only remembered until the krabice stops."""
+    with lock(name):
+        shared = running_note(name).get("shared_ports", [])
+        if on != (port in shared):
+            _remember_running(name, shared_ports=[*shared, port] if on else [other for other in shared if other != port])
+
+
+def shared_ports(name: str) -> list[int]:
+    return running_note(name).get("shared_ports", [])
+
+
+def add_computer_port(name: str, port: int) -> None:
+    if port in t3_ports():
+        raise KrabiceError(f"{port} is the page of T3 of one of your krabice, so no krabice can use it.")
+    ports = settings.load(name)["network"]["computer_ports"]
+    if port in ports:
+        raise KrabiceError(f"{name} can already use port {port} of your computer.")
+    set_option(name, "network.computer_ports", [*ports, port])
+
+
+def remove_computer_port(name: str, port: int) -> None:
+    ports = settings.load(name)["network"]["computer_ports"]
+    if port not in ports:
+        raise KrabiceError(f"{name} doesn't use port {port} of your computer.")
+    set_option(name, "network.computer_ports", [other for other in ports if other != port])
 
 
 def remove_port(name: str, port: int) -> None:
@@ -855,10 +926,10 @@ def _stop(name: str, info: dict | None = None) -> None:
     info = info or podman.inspect(name)
     if info and info["State"]["Running"]:
         run("podman", "stop", "--time", "10", container(name), why="Stop it, and give T3 10 seconds to finish", check="The krabice couldn't be stopped.")
-    for file in (RUNTIME / name).glob("*"):
-        if file.name.startswith("port-") and (helper := _forwarder(file)):
-            _end(helper)
-        file.unlink()
+    _forget_running(name)
+
+
+def _forget_running(name: str) -> None:
     if (noted := RUNTIME / f"{name}.json").exists():
         show(f"This was only true while {name} was running", f"> delete {short(noted)}")
         noted.unlink()

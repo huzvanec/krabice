@@ -1,7 +1,9 @@
 """Web servers of a krabice, opened on the computer."""
 
+import os
 import re
 import socket
+import threading
 
 import pytest
 from krabice.network import computer_addresses
@@ -43,14 +45,120 @@ def test_open_and_close(world, name):
     assert get(port + 1) == "" and get(port) == "from the krabice"
 
 
-def test_taken_port_moves_on(world, name):
+def services(name):
+    result = run("systemctl", "--user", "list-units", f"krabice-{name}-*", "--plain", "--no-legend")
+    return {line.split()[0]: line.split(None, 4)[4] for line in result.stdout.splitlines()}
+
+
+def test_the_helper_is_a_named_service(world, name):
+    port = base(world)
+    unit = f"krabice-{name}-port-{port}.service"
+    assert services(name) == {unit: f"krabice: opens port {port} of {name} at localhost"}
+    before = run("systemctl", "--user", "show", "--property=MainPID", unit).stdout
+    text = world.krabice(name, "port", "add", str(port)).text  # the same again changes nothing
+    assert f"http://localhost:{port}" in text and "small helper" in text
+    world.krabice(name, "idle", "2h")
+    assert run("systemctl", "--user", "show", "--property=MainPID", unit).stdout == before
+    run("systemctl", "--user", "stop", unit)
+    assert get(port) == "" and not services(name)
+    assert get(port) == "" and "small helper" in world.krabice(name, "port", "add", str(port)).text  # opens it again
+    assert get(port) == "from the krabice" and list(services(name)) == [unit]
+
+
+def test_choosing_the_number(world, name):
     port = base(world) + 10
     world.agent(name, f"cd {world.work}/alpha" + SERVER.format("127.0.0.1", port))
     with socket.create_server(("127.0.0.1", port)):
-        assert f"http://localhost:{port + 1}" in world.krabice(name, "port", "add", str(port)).text
+        assert f"http://localhost:{port + 1}" in world.krabice(name, "port", "add", str(port)).text  # nobody there to ask
         assert get(port + 1) == "from the krabice"
-    assert "already open" in world.krabice(name, "port", "add", str(port), ok=False).text
+        assert "already used" in world.krabice(name, "port", "add", str(port), "--as", str(port), ok=False).text
+    world.krabice(name, "port", "add", str(port), "--as", str(port + 2))
+    assert get(port + 2) == "from the krabice" and get(port + 1) == ""
+    assert world.settings(name).read_text().count(f"krabice = {port}") == 1
+    assert services(name)[f"krabice-{name}-port-{port}.service"].endswith(f"as port {port + 2}")
+    for wrong in (["--as"], ["--as", "x"], ["--as", "80"], ["--as", "4", "5"]):
+        world.krabice(name, "port", "add", str(port), *wrong, ok=False)
     world.krabice(name, "port", "remove", str(port))
+    assert get(port + 2) == ""
+
+
+def test_a_port_that_gets_taken(world, name):
+    """The settings have a number that another program took while the krabice was stopped."""
+    port = base(world) + 20
+    path = world.settings(name)
+    good = path.read_text()
+    with socket.create_server(("127.0.0.1", port)):
+        path.write_text(good + f"\n[[ports]]\nkrabice = {port}\ncomputer = {port}\n")
+        text = world.krabice("list").text
+        assert "another program on your computer uses" in text and f"port add {port} --as" in text
+    path.write_text(good)
+    world.krabice("list")
+
+
+def test_t3_has_no_port_of_its_own_here(world, name):
+    own = re.search(r"port = (\d+)", world.settings(name).read_text())[1]
+    for words in (["port", "add", "3773"], ["port", "add", "3773", "--network"], ["net", "computer-port", "add", own]):
+        assert "T3" in world.krabice(name, *words, ok=False).text
+    assert "3773" not in world.settings(name).read_text()
+
+
+def test_a_server_that_listens_only_on_the_computer(world, name):
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        def answer():
+            while True:
+                try:
+                    connection = server.accept()[0]
+                except OSError:
+                    return
+                connection.sendall(b"HTTP/1.0 200 OK\r\n\r\nonly on the computer")
+                connection.recv(1000)
+                connection.close()
+
+        threading.Thread(target=answer, daemon=True).start()
+        port = server.getsockname()[1]
+        assert run("curl", "-s", "-m", "3", f"http://127.0.0.1:{port}/").stdout == "only on the computer"
+
+        def inside(address="localhost"):
+            return world.agent(name, f"curl -s -m 3 http://{address}:{port}/").stdout
+
+        world.krabice(name, "net", "computer", "on")
+        assert inside() == inside("169.254.1.2") == ""  # the tick isn't enough for 127.0.0.1
+        world.krabice(name, "net", "computer", "off")
+        world.krabice(name, "net", "computer-port", "add", str(port))
+        assert inside() == "only on the computer" and inside("169.254.1.2") == ""
+        assert services(name)[f"krabice-{name}-computer-{port}.service"] == f"krabice: lets {name} use port {port} of this computer"
+        world.krabice(name, "net", "computer-port", "remove", str(port))
+        assert inside() == ""
+        # a number that a program inside uses already
+        assert "uses the same number already" in world.krabice(name, "net", "computer-port", "add", str(base(world))).text
+        world.krabice(name, "net", "computer-port", "remove", str(base(world)))
+        server.shutdown(socket.SHUT_RDWR)
+
+
+@pytest.mark.skipif("KRABICE_TEST_HOME" not in os.environ, reason="needs the devices described in test_network.py")
+def test_for_the_phone(world, name):
+    """Another device, in a network of its own, opens a port. T3's page never answers there."""
+    port, own = base(world), re.search(r"port = (\d+)", world.settings(name).read_text())[1]
+
+    def phone(number, path="file"):
+        return run("curl", "-s", "-m", "5", f"http://10.77.0.2/ask?http://10.77.0.1:{number}/{path}").stdout
+
+    assert get(port) == "from the krabice" and phone(port) == "nothing"
+    text = world.krabice(name, "port", "add", str(port), "--network").text
+    assert re.search(rf"http://[\d.]+:{port}", text) and "Everyone in that network" in text and "https" in text
+    assert phone(port) == "got: from the krabice" and get(port) == "from the krabice"
+    assert services(name)[f"krabice-{name}-port-{port}.service"].endswith("for your whole network")
+    world.krabice(name, "idle", "3h")
+    assert phone(port) == "got: from the krabice"  # other changes don't end it
+    assert run("curl", "-s", "-o", "/dev/null", f"http://127.0.0.1:{own}/").returncode == 0 and phone(own, "") == "nothing"
+    world.krabice(name, "port", "add", str(port))
+    assert phone(port) == "nothing" and get(port) == "from the krabice"
+    world.krabice(name, "port", "add", str(port), "--network")
+    world.krabice(name, "stop")
+    assert "while" in world.krabice(name, "port", "add", str(port), "--network", ok=False).text
+    world.krabice(name, "open")
+    world.agent(name, f"cd {world.work}/alpha" + SERVER.format("127.0.0.1", port))
+    assert wait_until(lambda: get(port) == "from the krabice") and phone(port) == "nothing"
 
 
 def test_many_large_answers(world, name):
@@ -63,13 +171,17 @@ def test_many_large_answers(world, name):
 def test_reopened_after_a_restart_and_gone_after_a_stop(world, name):
     port = base(world)
     world.krabice(name, "stop")
-    assert wait_until(lambda: run("pgrep", "-fc", f"forward.py .* {port}$").stdout.strip() == "0")
+    assert wait_until(lambda: not services(name))
     world.krabice(name, "open")
     world.agent(name, f"cd {world.work}/alpha" + SERVER.format("127.0.0.1", port))
     assert wait_until(lambda: get(port) == "from the krabice")
     world.agent(name, "kill 1")  # the Stop button in T3
     assert wait_until(lambda: not world.running(name), 15)
-    assert wait_until(lambda: run("pgrep", "-fc", f"forward.py .* {port}$").stdout.strip() == "0")
+    assert wait_until(lambda: not services(name))
+    world.krabice(name, "open")
+    assert services(name)
+    run("podman", "kill", "--signal", "KILL", f"krabice-{name}")
+    assert wait_until(lambda: not services(name), 3)
 
 
 def test_two_krabice_get_different_ports(world, name):

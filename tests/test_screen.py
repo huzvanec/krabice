@@ -99,7 +99,9 @@ def test_tabs_and_changes(app):
         await press(*"github.com", "enter")
         assert app.typed.pop() == ["touchpad", "net", "allowed", "add", "github.com"]
         await press("right", "enter", *"5173", "enter")
-        assert app.typed.pop() == ["touchpad", "port", "add", "5173"]
+        assert "Which number on your computer?" in text(app)
+        await press("enter")
+        assert app.typed.pop() == ["touchpad", "port", "add", "5173", "--as", "5173"]
         await press("right")
         assert "Open in another browser" in text(app) and "Save as default for new krabice" in text(app)
         await press("right")

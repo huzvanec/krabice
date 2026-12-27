@@ -15,7 +15,7 @@ def problems() -> list[str]:
         return ["Run krabice as your ordinary user, without sudo."]
     needed = {
         "podman": "podman", "newuidmap": "uidmap", "nft": "nftables", "pasta": "passt",
-        "nsenter": "util-linux", "unshare": "util-linux", "git": "git",
+        "nsenter": "util-linux", "unshare": "util-linux", "git": "git", "systemd-run": "systemd",
     }
     missing = sorted({package for program, package in needed.items() if not shutil.which(program, path=path)})
     if missing:

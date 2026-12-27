@@ -157,7 +157,9 @@ def test_unknown_option_is_kept(file):
     ("idle = ", "line 1"), ("folders = [{ path = 'code' }]", "folders.path"), ("folders = 'x'", "folders"),
     ("folders = [{ path = '~/../bob' }]", "folders.path"), ("folders = [{ path = '~/a', access = 'all' }]", "folders.access"),
     ("ports = [{ krabice = 0, computer = 5000 }]", "ports.krabice"), ("ports = [{ krabice = 80, computer = 80 }]", "1024"),
-    ("ports = [{ krabice = 1, computer = 4101 }]", "4101"), ("network = 3\nidle='1h'", "network"),
+    ("ports = [{ krabice = 1, computer = 4101 }]", "4101"), ("ports = [{ krabice = 3773, computer = 5000 }]", "T3"),
+    ("ports = [{ krabice = 1, computer = 5000 }, { krabice = 1, computer = 5001 }]", "twice"),
+    ("network = { computer_ports = [4101] }", "T3"), ("network = { computer_ports = ['x'] }", "whole number"), ("network = 3\nidle='1h'", "network"),
     ("git = { name = \"a\\nb\" }", "git.name"), ("network = { allowed = ['*'] }", "network.allowed"), ("network = { home = 'yes' }", "true or false"),
 ])
 def test_bad_files(file, wrong, told):

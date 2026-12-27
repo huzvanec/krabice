@@ -120,22 +120,30 @@ ONE = {
         "The tool is gone after the next stop and open, because the krabice then gets a new container without it.",
         [("<name> remove apt gnuplot", "remove the Debian package gnuplot")]),
     "port": Command(
-        ["<name> port add <number>", "<name> port remove <number>"], "open a web server from inside in your browser",
+        ["<name> port add <number> [--as <number>] [--network]", "<name> port remove <number>"], "open a web server from inside in your browser",
         "When an agent starts a web server, such as a development server, only the krabice itself can reach it. This\n"
-        "makes it available on your computer. A small program passes the traffic along while the krabice runs.",
-        [("<name> port add 5173", "port 5173 inside is then at http://localhost:5173")]),
+        "makes it available on your computer. A small helper passes the traffic along while the krabice runs. You\n"
+        "can see all helpers with: systemctl --user list-units 'krabice-*'\n\n"
+        "With --network, other devices in your network can open it too, such as your phone. That ends when the krabice\n"
+        "stops, or when you repeat the command without --network. It is never possible for T3's own page.",
+        [("<name> port add 5173", "port 5173 inside is then at http://localhost:5173"),
+         ("<name> port add 5173 --as 8080", "the same port, at http://localhost:8080"),
+         ("<name> port add 5173 --network", "also for your phone, until the krabice stops")]),
     "net": Command(
-        ["<name> net internet|computer|home on|off", "<name> net allowed|blocked add|remove <site>"], "what it can reach in the network",
+        ["<name> net internet|computer|home on|off", "<name> net allowed|blocked add|remove <site>", "<name> net computer-port add|remove <number>"], "what it can reach in the network",
         "Three ticks say what this krabice can reach. “internet” is all public addresses, and is on at first.\n"
         "“computer” is servers on your own computer. “home” is your router, printer and other devices.\n\n"
         "Two lists make exceptions, with sites, IPv4 addresses and ranges. What is always blocked wins, then what is\n"
         "always allowed, then the ticks. A site covers its subdomains. With all three off, only the allowed list and\n"
         "what the chosen agents and tools need stay open.\n\n"
+        "Many databases listen only on 127.0.0.1 of your computer, where even “computer” doesn't reach. Allow such a\n"
+        "server by its port with “computer-port”. Programs inside then find it at localhost, as on your computer.\n\n"
         "Blocking a name isn't watertight, because a program that already knows the address still gets through.\n"
         "Blocking a range is.",
         [("<name> net home on", "allow your router, printer and other devices"),
          ("<name> net allowed add 192.168.1.20", "allow only this device, without the rest of your home network"),
-         ("<name> net blocked add example.com", "never example.com or its subdomains")]),
+         ("<name> net blocked add example.com", "never example.com or its subdomains"),
+         ("<name> net computer-port add 5432", "allow a database on your computer")]),
 }
 
 

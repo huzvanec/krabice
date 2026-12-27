@@ -9,6 +9,7 @@ import tomlkit
 from tomlkit.exceptions import TOMLKitError
 
 from krabice.common import CONFIG, KrabiceError, data_folder, expand, settings_file, short, write_file
+from krabice.network import T3_PORT
 from krabice.sites import parse_site
 
 VERSION = 1
@@ -20,7 +21,7 @@ DEFAULTS = {
     "agents": ["claude"],
     "t3": {"name": "", "theme": "", "port": 0},
     "git": {"name": "", "email": ""},
-    "network": {"internet": True, "computer": False, "home": False, "allowed": [], "blocked": []},
+    "network": {"internet": True, "computer": False, "home": False, "allowed": [], "blocked": [], "computer_ports": []},
     "tools": {"templates": ["python", "web"], "apt": [], "folders": {}},
     "folders": [],
     "ports": [],
@@ -31,12 +32,14 @@ COMMENTS = {
     "network.home": "router, printer and other devices",
     "network.allowed": "always, whatever is true or false above",
     "network.blocked": "always, this wins over everything",
+    "network.computer_ports": "servers that listen only on this computer's 127.0.0.1, such as 5432",
 }
 ENTRIES = {
     "folders": {"path": "", "access": "write"},
     "ports": {"krabice": 0, "computer": 0},
 }
 CHOICES = {"folders.access": ("write", "read")}
+NUMBERS = ("network.computer_ports",)  # lists of numbers, all others are lists of texts
 KINDS = {bool: "true or false", str: "text in quotes", int: "a whole number", list: "a list", dict: "a section"}
 
 
@@ -101,7 +104,7 @@ def check(document, where: str) -> tuple[dict, list[str]]:
             fail(option, "line breaks and control characters aren't allowed.")
         if kind is list:
             for item in given_value:
-                value(option, item, "")
+                value(option, item, 0 if option in NUMBERS else "")
         return given_value
 
     def section(prefix, given_section, defaults):
@@ -159,11 +162,23 @@ def check(document, where: str) -> tuple[dict, list[str]]:
             fail("folders.path", f"“{entry['path']}” is listed twice.")
         paths.add(path)
 
-    computer = set()
+    for port in result["network"]["computer_ports"]:
+        if not 1 <= port <= 65535:
+            fail("network.computer_ports", f"{port} isn't a port number from 1 to 65535.")
+        if port == result["t3"]["port"]:
+            fail("network.computer_ports", f"{port} is the port of T3's own page, which agents must not reach.")
+    result["network"]["computer_ports"] = list(dict.fromkeys(result["network"]["computer_ports"]))
+
+    computer, inside = set(), set()
     for entry in result["ports"]:
         for side in ("krabice", "computer"):
             if not 1 <= entry[side] <= 65535:
                 fail(f"ports.{side}", "this must be a port number from 1 to 65535.")
+        if entry["krabice"] == T3_PORT:
+            fail("ports.krabice", f"{T3_PORT} is T3's own page, which is open already.")
+        if entry["krabice"] in inside:
+            fail("ports.krabice", f"port {entry['krabice']} is listed twice.")
+        inside.add(entry["krabice"])
         if entry["computer"] < 1024:
             fail("ports.computer", "ports below 1024 are reserved. Use 1024 or higher.")
         if entry["computer"] in computer:

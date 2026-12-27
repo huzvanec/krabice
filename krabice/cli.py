@@ -19,9 +19,19 @@ class Input:
     """The typed words, without the options."""
 
     def __init__(self, words: list[str]):
-        self.options = {word for word in words if word.startswith("--")}
-        self.words = [word for word in words if not word.startswith("--")]
+        self.options: set[str] = set()
+        self.words: list[str] = []
+        self.values: dict[str, str] = {}
         self.used: set[str] = set()
+        left = list(words)
+        while left:
+            word = left.pop(0)
+            if word == "--as":  # the only option with a value
+                self.values[word] = left.pop(0) if left else ""
+            if word.startswith("--"):
+                self.options.add(word)
+            else:
+                self.words.append(word)
 
     def with_words(self, words: list[str]) -> "Input":
         """Read other words, and keep talking to the owner in the same way."""
@@ -31,6 +41,11 @@ class Input:
     def option(self, name: str) -> bool:
         self.used.add(name)
         return name in self.options
+
+    def value(self, name: str) -> str:
+        if self.option(name) and not self.values[name]:
+            raise KrabiceError(f"A number is missing after {name}.")
+        return self.values.get(name, "")
 
     def take(self, usage: str) -> str:
         if not self.words:
@@ -298,7 +313,9 @@ def show_one(name: str, given: Input) -> None:
         if values["tools"][kind]:
             given.tell(f"  {label:8} {', '.join(values['tools'][kind])}")
     for port in values["ports"]:
-        given.tell(f"  Port     {port['krabice']} in the krabice is http://localhost:{port['computer']}")
+        given.tell(f"  Port     {port['krabice']} inside is http://localhost:{port['computer']}")
+    if ports := values["network"]["computer_ports"]:
+        given.tell(f"  Uses     port {', '.join(map(str, ports))} of your computer")
     given.tell(f"  Settings {short(settings_file(name))}")
 
 
@@ -412,32 +429,68 @@ def folder(name: str, given: Input) -> None:
         raise KrabiceError(f"Use it like this: krabice {usage}")
 
 
-def port(name: str, given: Input) -> None:
-    usage = f"{name} port add|remove <number>"
-    action, typed = given.take(usage), given.take(usage)
-    given.done(usage)
-    if not typed.isdecimal() or not 1 <= int(typed) <= 65535:
+def number(typed: str) -> int:
+    if not typed.isascii() or not typed.isdecimal() or not 1 <= int(typed) <= 65535:
         raise KrabiceError(f"“{typed}” isn't a port. Use a number from 1 to 65535, for example 5173.")
+    return int(typed)
+
+
+def port(name: str, given: Input) -> None:
+    usage = f"{name} port add|remove <number> [--as <number>] [--network]"
+    action, inside = given.take(usage), number(given.take(usage))
+    for_network, wanted = given.option("--network"), given.value("--as")
+    given.done(usage)
     if action == "add":
-        computer = containers.add_port(name, int(typed))
-        given.warn(containers.sync(name))
-        given.tell(f"While {name} runs, its port {typed} is at http://localhost:{computer}")
+        known = {entry["krabice"]: entry["computer"] for entry in settings.load(name)["ports"]}
+        if wanted:
+            computer = number(wanted)
+        elif inside in known or inside == network.T3_PORT:
+            computer = known.get(inside, inside)
+        elif (computer := containers.suggest_port(name, inside)) != inside:
+            computer = number(given.ask(f"{inside} can't be used on your computer. Which number instead?", str(computer)))
+        if for_network and not containers.is_open(name, podman.inspect(name)):
+            raise KrabiceError(f"Other devices can only open a port while {name} runs. Start it with: krabice {name} open")
+        containers.add_port(name, inside, computer)
+        containers.share_port(name, inside, for_network)
+        problems = containers.sync(name, ports_too=True)
+        given.warn(problems)
+        if any(problem.startswith(f"Port {inside} ") for problem in problems):
+            return
+        given.tell(f"While {name} runs, its port {inside} is at http://localhost:{computer}")
+        given.tell("A small helper passes the traffic along until it stops. See all helpers with: systemctl --user list-units 'krabice-*'")
+        if for_network:
+            given.tell(f"Other devices in your network can open it at http://{network.address_in_network()}:{computer}\n"
+                       f"Everyone in that network can do that, until {name} stops. Some features of a phone, such as its camera, "
+                       "need https and don't work this way.")
     elif action == "remove":
-        containers.remove_port(name, int(typed))
+        containers.share_port(name, inside, False)
+        containers.remove_port(name, inside)
         given.warn(containers.sync(name))
-        given.tell(f"Port {typed} is closed.")
+        given.tell(f"Port {inside} is closed.")
     else:
         raise KrabiceError(f"Use it like this: krabice {usage}")
 
 
 def net(name: str, given: Input) -> None:
-    usage = f"{name} net internet|computer|home on|off, or: krabice {name} net allowed|blocked add|remove <site>"
+    usage = (f"{name} net internet|computer|home on|off, or: krabice {name} net allowed|blocked add|remove <site>, "
+             f"or: krabice {name} net computer-port add|remove <number>")
     what, action = given.take(usage), given.take(usage)
+    if what == "computer-port" and action in ("add", "remove"):
+        local = number(given.take(usage))
+        given.done(usage)
+        (containers.add_computer_port if action == "add" else containers.remove_computer_port)(name, local)
+        given.warn(containers.sync(name))
+        given.tell(f"Programs in {name} can {'now use' if action == 'add' else 'no longer use'} port {local} of your computer"
+                   + (f", as localhost:{local}." if action == "add" else "."))
+        return
     if what in network.TICKS and action in ("on", "off"):
         given.done(usage)
         containers.set_option(name, f"network.{what}", action == "on")
         given.warn(containers.sync(name))
         given.tell(f"{name} can reach now: {network.summary(settings.load(name)['network'])}.")
+        if (what, action) == ("computer", "on"):
+            given.tell("Servers that listen only on 127.0.0.1, such as many databases, stay closed. "
+                       f"Allow one by its port with: krabice {name} net computer-port add 5432")
         return
     if what not in ("allowed", "blocked") or action not in ("add", "remove"):
         raise KrabiceError(f"Use it like this: krabice {usage}")

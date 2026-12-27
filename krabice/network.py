@@ -1,5 +1,7 @@
 """The network rules of a krabice, written for nftables and dnsmasq."""
 
+import socket
+
 from krabice.sites import covers, is_address
 
 RESOLVER = "169.254.1.1"  # where Podman answers DNS questions
@@ -16,7 +18,7 @@ HOME_RANGES = "10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.168.0.0/16".split()
 # Special, link-local, multicast and reserved ranges.
 NEVER = """0.0.0.0/8 127.0.0.0/8 169.254.0.0/16 192.0.0.0/24 192.0.2.0/24 192.88.99.0/24 198.18.0.0/15
 198.51.100.0/24 203.0.113.0/24 224.0.0.0/4 240.0.0.0/4""".split()
-PUBLIC_ONLY = {"internet": True, "computer": False, "home": False, "allowed": [], "blocked": []}
+PUBLIC_ONLY = {"internet": True, "computer": False, "home": False, "allowed": [], "blocked": [], "computer_ports": []}
 
 
 def summary(network: dict) -> str:
@@ -92,6 +94,16 @@ def resolver(network: dict, extra: list[str] = ()) -> str:
             lines += [f"server=/{site}/{RESOLVER}", f"nftset=/{site}/4#inet#krabice#names"]
     lines += [f"address=/{site}/" for site in network["blocked"] if not is_address(site)]
     return "\n".join(lines) + "\n"
+
+
+def address_in_network() -> str:
+    """How other devices at home reach this computer. Nothing is sent for this."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            probe.connect(("192.0.2.1", 9))
+            return probe.getsockname()[0]
+        except OSError:
+            return next(iter(computer_addresses()), "")
 
 
 def computer_addresses() -> list[str]:
