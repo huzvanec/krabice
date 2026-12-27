@@ -12,5 +12,6 @@ This is a container made by `krabice` for this project. You are an ordinary user
 - The project's own libraries install normally. Keep using the package tool the project already uses (npm, pnpm, uv, pip with a venv, Gradle). Downloads are shared between all krabice.
 - If `pnpm add` fails with `ERR_PNPM_UNEXPECTED_STORE`, run `pnpm install` first.
 - The network may be limited. If a site you need is blocked, ask the owner to run: `krabice NAME net allowed add SITE`
+- `localhost` is this krabice, not the owner's computer. If you need a server there, such as a database on port 5432, ask the owner to run: `krabice NAME net computer-port add 5432`. You then reach it at `localhost:5432`.
 - The owner opens a web server that you start here in their browser with: `krabice NAME port add PORT`
 - `.git/hooks` is read-only.
