@@ -9,7 +9,6 @@ import pytest
 from krabice import cli, common, folders, help, network, podman, settings, bundles, tools
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
-from conftest import Reached, finding
 
 HOME, PRIVATE = folders.HOME, list(folders.PRIVATE)  # the real ones, because every test gets a home of its own
 
@@ -212,15 +211,10 @@ def test_refused_folders(own_home, path):
         folders.check_folder(own_home / path)
 
 
-@finding("folders with other programs' logins can be added without a question")
 def test_logins_of_other_programs():
-    """Only the owner can add a folder, but krabice promises to refuse those with logins."""
-    assert folders.overlaps(HOME / ".ssh", HOME / ".ssh") and HOME / ".ssh" in PRIVATE
-    accepted = [path for path in (".claude", ".codex", ".azure", ".config/gcloud", ".config/rclone", ".var/app", ".m2")
-                if not any(folders.overlaps(HOME / path, private) for private in PRIVATE)
-                and not any(folders.overlaps(HOME / path, HOME / risky) for risky in (".config", ".local/bin", "bin", ".vscode"))]
-    if accepted:
-        raise Reached(f"accepted without a question: {', '.join(accepted)}")
+    for path in (".ssh", ".claude", ".codex", ".gemini", ".azure", ".config/gcloud", ".config/rclone", ".var/app", ".m2"):
+        assert any(folders.overlaps(HOME / path, private) for private in PRIVATE), path
+    assert not any(folders.overlaps(HOME / "code/project", private) for private in PRIVATE)
 
 
 def test_mistakes_in_commands(monkeypatch):

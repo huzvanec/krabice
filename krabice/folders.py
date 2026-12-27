@@ -12,7 +12,9 @@ PRIVATE = [CONFIG, DATA] + [
         ".ssh", ".gnupg", ".password-store", ".aws", ".kube", ".docker", ".android",
         ".mozilla", ".thunderbird", ".pki", ".config/chromium", ".config/google-chrome",
         ".config/BraveSoftware", ".config/gh", ".config/containers",
-        ".local/share/keyrings", ".local/share/containers",
+        ".local/share/keyrings", ".local/share/containers", ".local/share/kwalletd",
+        ".claude", ".codex", ".gemini", ".azure", ".m2", ".config/gcloud", ".config/github-copilot", ".config/rclone",
+        ".var/app", "snap",  # the data of Flatpak's and Snap's programs, such as browsers
     )
 ]
 # Programs of the computer, or places where a folder would hide the krabice's own system.
