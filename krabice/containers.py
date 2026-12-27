@@ -228,6 +228,18 @@ def t3_ports() -> set[int]:
     return found
 
 
+def host_ports(except_for: str = "") -> dict[int, str]:
+    """The computer's ports that a krabice may use, and which one. The page of T3 must not be at one of them."""
+    found = {}
+    for name in settings.names():
+        if name != except_for:
+            try:
+                found.update(dict.fromkeys(settings.load_working(name)["network"]["host_ports"], name))
+            except KrabiceError:
+                continue
+    return found
+
+
 def create(name: str, folder: Path | None, network_options: dict, idle: str, git_name: str, git_email: str,
            agents: list[str] = (), chosen: list[str] = (), places: dict | None = None) -> None:
     check_new_name(name)
@@ -245,7 +257,7 @@ def create(name: str, folder: Path | None, network_options: dict, idle: str, git
         values["git"] = {"name": git_name, "email": git_email}
         values["agents"] = list(agents)
         values["software"].update(bundles=list(chosen), folders=places or {})
-        values["t3"].update(name=name, port=free_port(FIRST_PORT, ports_in_use() | set(podman.published_ports())))
+        values["t3"].update(name=name, port=free_port(FIRST_PORT, ports_in_use() | set(host_ports()) | set(podman.published_ports())))
         values["ports"] = []
         values["folders"] = []
         if folder:
@@ -415,6 +427,12 @@ def prepare(name: str, values: settings.Settings) -> int:
         raise _folder_problem(name, problems.values())
     for bundle in tools.chosen(values):
         tools.fill(bundle)
+    if other := host_ports(except_for=name).get(values["t3"]["port"]):
+        raise KrabiceError(
+            f"Port {values['t3']['port']} is a host port of “{other}”, which could open the page of T3 there. "
+            f"Remove it with: krabice {other} host-port remove {values['t3']['port']}\n"
+            f"  Or change “port” under [t3] with: krabice {name} edit"
+        )
     if not port_becomes_free(values["t3"]["port"]):
         raise KrabiceError(
             f"Port {values['t3']['port']} is used by {who_uses(values['t3']['port'])}. Stop that, "

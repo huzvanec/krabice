@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from krabice.network import computer_addresses
-from conftest import Reached, finding, run, wait_until
+from conftest import run, wait_until
 
 SERVER = """
 nohup python3 -c "
@@ -208,9 +208,8 @@ def test_host_port_opens_only_this_one(world, name, tick):
     world.krabice(name, "net", "computer", "off")
 
 
-@finding("a new krabice can get the number of a host port of another one, which then reaches its T3 page")
 def test_host_port_never_becomes_the_page_of_t3(world, name):
-    """The owner allows a port on which no server runs yet. Later a new krabice takes the first free number."""
+    """The owner allows a port on which no server runs yet. No krabice may have its page there later."""
     code = (f"import sys; sys.path.insert(0, {str(world.source)!r}); from krabice import containers as c, podman; "
             "print(c.free_port(c.FIRST_PORT, c.ports_in_use() | set(podman.published_ports())))")
     port = int(run("python3", "-B", "-c", code, env=world.env).stdout.split()[-1])
@@ -218,14 +217,18 @@ def test_host_port_never_becomes_the_page_of_t3(world, name):
     page = f"curl -s -m 4 http://127.0.0.1:{port}/"
     assert world.agent(name, page).stdout == ""
     late = world.new("late", world.folder("late"), opened=False, own_port=False)
-    got = int(re.search(r"port = (\d+)", world.settings(late).read_text())[1])
-    opened = world.krabice(late, "open", ok=None)
-    outside, inside = run("bash", "-c", page).stdout, world.agent(name, page).stdout
+    path = world.settings(late)
+    got = int(re.search(r"port = (\d+)", path.read_text())[1])
+    assert got > port  # a new krabice doesn't take that number
+    path.write_text(path.read_text().replace(f"port = {got}", f"port = {port}"))  # and by hand it doesn't work
+    refused = world.krabice(late, "open", ok=False).text
+    assert f"Port {port} is a host port of “{name}”" in refused and not world.running(late)
+    assert world.agent(name, page).stdout == ""
+    world.krabice(name, "host-port", "remove", str(port))
+    world.krabice(late, "open")  # now nobody else may use it
+    assert run("bash", "-c", page).stdout and world.agent(name, page).stdout == ""
+    assert "T3" in world.krabice(name, "host-port", "add", str(port), "--yes", ok=False).text
     world.krabice(late, "delete", "--yes")
-    world.krabice(name, "host-port", "remove", str(port), ok=None)
-    assert opened.returncode == 0 and got == port and outside
-    if inside:
-        raise Reached(f"T3 of “{late}” answers inside “{name}” ({len(inside)} bytes)")
 
 
 @pytest.fixture(scope="module")
