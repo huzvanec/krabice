@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from krabice.network import computer_addresses
-from conftest import Reached, finding, run
+from conftest import run
 
 
 class Server6(ThreadingHTTPServer):
@@ -249,9 +249,8 @@ def test_blocked_site_by_its_address(world, name):
 
 
 @pytest.mark.skipif("KRABICE_TEST_HOME" not in os.environ, reason="needs the devices described above, and KRABICE_TEST_HOME=1")
-@finding("the rules know only the addresses that the computer had when they were loaded")
 def test_computer_gets_another_address(world, name, server):
-    """Such as in another Wi-Fi or with a VPN. The krabice starts while 10.77.0.1 doesn't exist yet: only krabice's own
+    """Known and accepted: until a restart, a new address, such as in another Wi-Fi, counts as local network. The krabice starts while 10.77.0.1 doesn't exist yet: only krabice's own
     list of addresses is changed for that, because the test can't change the computer's."""
     before = (f"import sys; sys.path.insert(0, {str(world.source)!r}); from krabice import cli, network; real = network.computer_addresses\n"
               "network.computer_addresses = lambda: [a for a in real() if a != '10.77.0.1']\nsys.exit(cli.main())")
@@ -263,10 +262,9 @@ def test_computer_gets_another_address(world, name, server):
     assert started.returncode == 0, started.stderr[-500:]
     world.krabice("list")  # by now the computer has its new address, and krabice looked at everything again
     answer = world.agent(name, fetch("10.77.0.1", server)).stdout
-    ticks(world, name, local=False)
     world.krabice(name, "restart", "--yes")
-    if answer:
-        raise Reached("a server of this computer answers at its new address, although “This computer” is off")
+    assert answer == "computer" and world.agent(name, fetch("10.77.0.1", server)).stdout == ""
+    ticks(world, name, local=False)
 
 
 def test_broken_rules_stop_the_krabice(world, name, tmp_path):

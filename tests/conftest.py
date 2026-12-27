@@ -25,15 +25,6 @@ def run(*command, env=None, stdin="", timeout=100):
                           timeout=timeout, env=env)
 
 
-class Reached(AssertionError):
-    """Something got further than it should. Marks for known findings expect only this, so a test that breaks
-    for another reason still fails."""
-
-
-def finding(reason):
-    return pytest.mark.xfail(strict=True, raises=Reached, reason=reason)
-
-
 def snapshot(folder):
     """Everything about the files in a folder that somebody could change, seen from the computer."""
     found = {}
