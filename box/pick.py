@@ -1,6 +1,7 @@
 """A question in the terminal that is answered with the arrow keys."""
 
 import os
+import re
 import sys
 import termios
 import tty
@@ -10,16 +11,18 @@ UP, DOWN = ("\x1b[A", "\x1bOA", "k"), ("\x1b[B", "\x1bOB", "j")
 
 def pick(question: str, options: list[str], start: int = 0) -> int:
     """Returns the number of the chosen option. Its first letter chooses it directly."""
-    keyboard, chosen = sys.stdin.fileno(), start
+    keyboard, chosen, typed = sys.stdin.fileno(), start, []
     before = termios.tcgetattr(keyboard)
     print(question)
     try:
-        tty.setcbreak(keyboard)
+        tty.setcbreak(keyboard, termios.TCSAFLUSH)  # forget keys that were typed before the question
         while True:
             sys.stdout.write("".join(
                 f"\033[36m❯ {option}\033[0m\n" if number == chosen else f"  {option}\n" for number, option in enumerate(options)))
             sys.stdout.flush()
-            key = os.read(keyboard, 8).decode(errors="replace")
+            if not typed:  # several keys can arrive at once
+                typed = re.findall(r"\x1b[\[O].|.", os.read(keyboard, 64).decode(errors="replace"), re.S) or [""]
+            key = typed.pop(0)
             letters = [option[0].lower() for option in options]
             done = key in ("\r", "\n")
             if key in UP:

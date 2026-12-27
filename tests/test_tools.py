@@ -113,16 +113,22 @@ def test_agent_template_and_login(world, name):
     child = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/box", "setup"], stdin=inner, stdout=inner, stderr=inner,
                              env=world.env, start_new_session=True)
     os.close(inner)
-    seen = ""
+    seen = question = ""
     while select.select([outer], [], [], 60)[0]:
         try:
             chunk = os.read(outer, 4096).decode(errors="replace")
         except OSError:
             break
-        seen += chunk
-        if chunk.rstrip().endswith("[y/N]"):
-            os.write(outer, b"y\n" if "Fake agent" in seen.splitlines()[-1] else b"n\n")
-    assert child.wait(30) == 0, seen.replace(TOKEN, "…")
+        seen, question = seen + chunk, question + chunk
+        if "Do you want" in question and "  Yes" in question:  # arrow down and Enter, or just Enter
+            os.write(outer, b"\x1b[B\r" if "Fake agent?" in question else b"\r")
+            question = ""
+    try:
+        code = child.wait(30)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        code = "still running"
+    assert code == 0, f"{code}: " + seen.replace(TOKEN, "…")
     secret = world.root / "data/box/logins/agent/token"
     assert secret.read_text() == TOKEN and secret.stat().st_mode & 0o77 == 0
     world.box(name, "stop")

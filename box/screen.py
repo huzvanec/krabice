@@ -95,8 +95,8 @@ class Activity(Static):
         if (new := [line.plain for line in lines]) != self.shown:
             self.shown = new
             for line in lines:
-                line.no_wrap, line.overflow = True, "ellipsis"
-            self.update(Text("\n", no_wrap=True, overflow="ellipsis").join(lines))
+                line.truncate(max(self.size.width - 2, 20), overflow="ellipsis")
+            self.update(Text("\n").join(lines))
 
 
 class Page(Screen):

@@ -2,18 +2,26 @@
 
 `box` gives each project its own locked-down Podman container with [T3 Code](https://github.com/pingdotgg/t3code) inside. AI agents can work there without permission prompts, and without reaching your other files.
 
-**Not finished yet.** Boxes, folders, ports, network rules, tools and agents work. The screen, idle stop and updates come next.
+**Not finished yet.** Everything below works. A security round and packages for Debian come next.
 
 ## Start
 
 You need Debian 13 or newer with Podman, `uidmap`, `nftables` and `passt`.
 
 ```
-bin/box setup                      # checks this computer, signs in to Claude Code
-bin/box new touchpad ~/code/touchpad
-bin/box touchpad open              # opens T3 in your browser
-bin/box help                       # all commands
+bin/box setup       # checks this computer, signs in to Claude Code
+bin/box new         # asks about the new box, Enter accepts each suggestion
+bin/box             # the screen with all boxes
+bin/box help        # all commands
 ```
+
+Everything on the screen is also a command, such as `box touchpad open`. `box touchpad` opens the screen of one box. Press L there to see every command that `box` ran.
+
+## Stopping
+
+A box stops by itself after an hour without use. Change that with `box touchpad idle 3h`, or `never`. It counts as used while an agent works or waits for your answer, T3 is open in a browser, something is connected to an opened port, or T3 has an active scheduled task. If you leave T3 open in a tab, the box keeps running.
+
+T3 also has a button **Stop box**, among the project's scripts. It stops the box at once, even while an agent works.
 
 ## You see what it does
 
@@ -59,6 +67,12 @@ Your own templates go into `~/.config/box/templates/<name>/template.toml`. Use t
 
 At each open, `box` saves the commits of your writable Git projects to `~/.local/share/box/backups/<box>/`, which no box can see. It keeps the last five, and skips it when nothing changed. **Files you haven't committed aren't included.** To restore, run `git clone <file>.bundle restored`.
 
+Before `box update`, and when a newer `box` replaces a container, it also saves T3's conversations and settings there, as `t3-<time>.tar.gz`. It keeps the last two.
+
+## Updating
+
+`box update` builds a new base with Debian's current packages, installs the newest Claude Code, and gives every box a new container. Running boxes restart. If T3 doesn't start in a new container, that box goes back to its old one. T3 itself gets newer only with a newer `box`.
+
 ## Signing in
 
 `box setup` signs in to Claude Code once for all boxes. Run it again to switch to another account; each box takes it over at its next open. You can sign in to other agents in T3, under **Settings → Providers**, once per box.
@@ -71,7 +85,9 @@ At each open, `box` saves the commits of your writable Git projects to `~/.local
 
 Agents commit as `<box> agent`, and so does T3's **Commit** button. T3 hides that button at first: turn on **Git actions** in **Settings → Appearance → Thread details**. Without a message of yours, T3 lets the agent's model write one.
 
-T3 can only merge pull requests on a host such as GitHub. To merge a branch locally, run `git merge <branch>` in T3's terminal, which merges as the agent, or on your computer, which merges as you.
+T3 can only merge pull requests on a host such as GitHub. To merge a branch locally, run `git merge <branch>` in T3's terminal, which merges as the agent, or on your computer, which merges as you. The screen of a running box lists the branches that aren't merged yet, with the command for each.
+
+`box touchpad clean` removes working copies that are merged. It never removes one with changes that aren't committed, and the branches stay.
 
 ## Good to know
 

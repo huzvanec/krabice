@@ -270,3 +270,34 @@ A stopped box could still hold its port for up to 0.07 s, in 2 of 8 tries, so op
 - An agent that asks for permission. Only a question to the owner was tested. T3 gives agents full access by default.
 - Agents started by other agents, and T3's scheduled tasks. Both matter for the idle stop in round 4.
 - T3's buttons for pull requests. They need a project on a host such as GitHub.
+
+## Round 4: the screen and comfort (27 December 2026)
+
+Same machine, with Textual 2.1.2 from Debian.
+
+| Test file | What it checks |
+| --- | --- |
+| `test_screen.py` | At 80 by 24: overview, all tabs, changing settings, questions and errors from commands, a new box with only Enter and with other answers, Esc creates nothing. A real box is created, opened and stopped with keys, and no sign-in link reaches the list of commands |
+| `test_comfort.py` | Idle stop and its reason at the next open. No stop with an open page, a used port, a working or waiting agent, an agent started by another agent, a scheduled task, or an unclear answer. The button, saved T3 settings, clean-up, and a container from an older version of `box` |
+| `test_update.py` | A full update, a T3 that doesn't start brings back the old container and T3's data, a failed agent program keeps the old one. Run it alone |
+
+Also checked in a real terminal: `box new` with only Enter, `box`, a yes/no question with arrows, and Esc.
+
+### How it works
+
+- **Idle stop:** a small program in the box looks once a minute. It uses T3's database and the box's open connections. Its clock stands still while the computer sleeps.
+- **Agents and tasks in the tests** are rows in T3's database, written as T3 does, so the tests don't use the owner's subscription.
+- **Screen and commands** run the same functions. Only the questions look different.
+- **Looking at the status** every few seconds isn't listed among the commands, because it only reads.
+- **A newer `box`** replaces containers of the older version at their next open, because the scripts inside have to match. It saves T3's data first.
+
+### Found and fixed
+
+- A new version of `box` couldn't have started boxes of the version before.
+- Two keys that arrived at once were ignored by yes/no questions.
+
+### Not tested yet
+
+- A real scheduled task and a real agent that starts another agent.
+- Copying the merge command. It depends on the terminal.
+- A restart of the machine.

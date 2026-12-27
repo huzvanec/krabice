@@ -80,7 +80,7 @@ class Input:
         return "--yes" not in self.options and sys.stdin.isatty() and sys.stdout.isatty()
 
     def tell(self, text: str) -> None:
-        print(text)
+        print(text, flush=True)
 
     def warn(self, problems: list[str]) -> None:
         for problem in problems:
