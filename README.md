@@ -19,20 +19,16 @@ bin/krabice help        # all commands. "krabice help net" or "krabice net --hel
 
 Everything on the screen is also a command, such as `krabice website open` for a krabice called `website`. `krabice website` opens its page. The keys are at the bottom of the screen: Q closes a page, Esc goes one step back, and L shows everything that `krabice` ran.
 
-For completion with the Tab key, add this line to `~/.bashrc`, with the path to your `krabice`:
-
-```
-source <(krabice completion bash)
-```
+After the name, a verb does something and a noun shows something. `krabice website port` lists the opened ports, `krabice website port add 5173` opens one.
 
 ## You see what it does
 
 `krabice` shows everything it does on your computer, in dim lines:
 
 ```
-# Is website running?
+# Is “website” running?
 $ podman container inspect krabice-website
-# Save the settings of website
+# Save the settings of “website”
 > write ~/.config/krabice/krabice/website.toml
 ```
 
@@ -40,16 +36,24 @@ $ podman container inspect krabice-website
 
 | Where | What |
 | --- | --- |
-| `~/.config/krabice/` | Settings, one file per krabice, and your own tools and agents. You can edit them |
+| `~/.config/krabice/` | Settings, one file per krabice, and your own bundles, agents and skills. You can edit them |
 | `~/.local/share/krabice/` | The data of each krabice, such as conversations, and shared downloads |
 | `/run/user/<your ID>/krabice/` | Notes about running krabice, gone after a restart |
 | Podman's own storage | The base for all krabice, stored once |
 
 The dim lines go to the error output, so `2>/dev/null` hides them.
 
-## Stopping
+The containers themselves are in Podman's storage in your home, `~/.local/share/containers/storage`. `krabice` never touches containers, volumes, networks or images that it didn't make.
+
+After a crash or a killed command, the next command tidies up what was left behind, and says so.
+
+## Starting and stopping
+
+`krabice website open` starts the krabice if needed and shows T3 in your browser. `start` does the same without the browser.
 
 A krabice stops by itself after an hour without use. Change that with `krabice website idle 3h`, `1h30m` or `never`. The shortest time is 5 minutes. It counts as used while an agent works or waits for your answer, T3 is open in a browser, something is connected to an opened port, or T3 has an active scheduled task. If you leave T3 open in a tab, the krabice keeps running.
+
+`restart` stops and starts it. Everything that runs in it ends, but files and conversations stay. Some changes, such as a removed package, need a new container. Then `restart` makes one, and tells you before. **What you changed yourself in the root shell (`krabice website shell`) is lost with a new container**, except in the home folder. `krabice update` always makes new containers.
 
 T3 also has a button **Stop krabice**, among the project's scripts. It stops the krabice at once, even while an agent works.
 
@@ -63,20 +67,19 @@ Three ticks say what a krabice can reach:
 
 | | At first | What |
 | --- | --- | --- |
-| `internet` | on | All public addresses |
-| `computer` | off | Servers on your own computer |
-| `home` | off | Your router, printer and other devices |
+| `internet` | on | All other IPv4 addresses |
+| `computer` | off | This computer: `169.254.1.2` and its own addresses |
+| `local` | off | Local network: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `100.64.0.0/10`, which some VPNs use |
 
 ```
-krabice website net home on                       # turn a tick on or off
+krabice website net local on                      # turn a tick on or off
 krabice website net allowed add 192.168.1.20      # always reachable, whatever the ticks say
 krabice website net blocked add example.com       # never reachable. This wins over everything
-krabice website net computer-port add 5432        # a database that listens only on your computer's 127.0.0.1
 ```
 
 - `github.com` in a list covers the site and all its subdomains.
 - Blocking a name isn't watertight, because a program that already knows the address can still use it. Blocking an address or a range is.
-- With all three ticks off, only the allowed list stays open, and what the chosen agents and tools need. The screen shows those sites with the reason.
+- With all three ticks off, only the allowed list stays open, and what the chosen agents and bundles need. The screen shows those sites with the reason.
 - IPv6 is always closed.
 
 ## Ports
@@ -91,28 +94,49 @@ krabice website port add 5173 --network           # also for your phone, until t
 
 With `--network`, everyone in your network can open it. Some features of a phone, such as its camera, need https and don't work this way. T3's own page is never open to the network.
 
-For each open port runs a small helper, which ends with the krabice. See them all with `systemctl --user list-units 'krabice-*'`.
+The other direction is a host port. Many databases listen only on `127.0.0.1` of your computer, where no krabice can reach them. This gives a krabice access to one port, and programs inside then use `localhost:5432`:
 
-## Agents and tools
+```
+krabice website host-port add 5432
+```
+
+A port forwarder runs for each port, and ends with the krabice. See them all with `systemctl --user list-units 'krabice-*'`.
+
+## Agents and software
 
 ```
 krabice website agent add claude
-krabice website install template latex
-krabice website install apt gnuplot
+krabice website bundle install latex
+krabice website apt install gnuplot
 ```
 
 **Agents** need a sign-in. You sign in once for all krabice, with A on the first screen or with `krabice agents sign-in claude`. Each krabice has its own list of the agents it may use.
 
-**Tools** come as templates: `python` and `web` (Node.js, npm and pnpm), which are ticked at first, and `java21`, `java25`, `android`, `latex` (small, from Debian), `latex-texlive` (your own TeX Live, read-only), `office` and `playwright`. Android always uses Java 21.
+**Bundles** are sets of software that belong together. `krabice website bundle` shows them all:
+
+| Bundle | Contents |
+| --- | --- |
+| `python`, ticked at first | uv. Plain Python is always there |
+| `web`, ticked at first | Node.js with npm, npx and pnpm |
+| `java21`, `java25` | `temurin-21-jdk` or `temurin-25-jdk`, from Adoptium's own Debian packages |
+| `android` | `temurin-21-jdk`, and a folder for the Android SDK that all krabice share. Gradle downloads the SDK at the first build |
+| `latex` | `texlive-latex-extra`, which includes the usual LaTeX packages, `texlive-pictures`, fonts and `latexmk` |
+| `latex-host` | your own TeX Live, mounted read-only |
+| `documents` | LibreOffice for the command line, `poppler-utils` and `qpdf` |
+| `playwright` | the libraries and fonts that Chromium needs, and a folder for the browsers that all krabice share |
+
+**Debian packages** come with `apt install`. They stay in the list, so a new container gets them again.
 
 ### Your own ones
 
 | | Your own | Examples that come with krabice |
 | --- | --- | --- |
-| Tools | `~/.config/krabice/templates/<name>/template.toml` | `krabice/templates/` |
+| Bundles | `~/.config/krabice/bundles/<name>/bundle.toml` | `krabice/bundles/` |
 | Agents | `~/.config/krabice/agents/<name>/agent.toml` | `krabice/agents/` |
 
-The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. Files in `~/.config/krabice/skills/` are readable in every krabice as skills for Claude Code.
+The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. A bundle can also bring its own source of Debian packages, as `java21` does.
+
+**Skills** for all krabice go to `~/.config/krabice/skills/<name>/SKILL.md`. Claude Code finds them in every krabice, and agents can't change them.
 
 ### Shared downloads
 
@@ -125,7 +149,9 @@ The questions and lists mark them with "added by you". One with the same name as
 
 ## Backups
 
-At each open, `krabice` saves the commits of your writable Git projects to `~/.local/share/krabice/backups/<krabice>/`, which no krabice can see. It keeps the last five, and skips it when nothing changed. **Files you haven't committed aren't included.** To restore, run `git clone <file>.bundle restored`.
+Git backups are off at first. After `krabice website backup on`, `krabice` saves the commits of the writable Git projects at every start, before the agents do anything. They go to `~/.local/share/krabice/backups/<krabice>/`, which no krabice can see. It keeps the last five, and skips it when nothing changed. **Files you haven't committed aren't included**, and it is the same disk, so it doesn't replace `git push`. For all new krabice, write `backup = true` into `~/.config/krabice/config.toml`.
+
+`krabice website backup` lists them. To get one back, run `git clone <file> restored`.
 
 Before `krabice update`, and when a newer `krabice` replaces a container, it also saves T3's conversations and settings there, as `t3-<time>.tar.gz`. It keeps the last two.
 
@@ -137,7 +163,7 @@ Before `krabice update`, and when a newer `krabice` replaces a container, it als
 
 - It is a token that Claude Code makes for this purpose and that is valid for one year. `krabice` stores it in `~/.local/share/krabice/logins/claude/token`. Only your user can read the file, but it isn't encrypted. Claude Code itself does the same on Linux.
 - Only krabice that may use Claude Code get the token. The agent in such a krabice can read it, and could send it anywhere its network allows. Turning `internet` off limits that.
-- A krabice takes over a new sign-in at its next open.
+- A running krabice takes over a new sign-in after a restart.
 - The token never appears in the commands `krabice` shows, in settings files, or in what `podman inspect` prints.
 - You can sign in to other agents in T3, under **Settings → Providers**, once per krabice.
 
