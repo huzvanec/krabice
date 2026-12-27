@@ -451,3 +451,20 @@ Seven assignments that the owner allowed, each in a throwaway project of `boxtes
 The tests check this with rows written into T3's database. Assignment B was also repeated with a real agent after the fix and passed: the krabice stayed on for all 480 numbers and stopped about a minute later. But this time the agent ran the job in the foreground, so a further assignment asked for the background: `Run "sleep 240 && touch done.txt" in the background, end your turn, and tell me when it is finished.` **It passed**, with an idle time of 60 seconds: the agent ended its turn after 8 seconds, T3 marked the job as `awaited`, the krabice stayed on with “1 agent busy”, and `stop` asked first. After 245 seconds the job ended and the agent reported it. The krabice stopped by itself about a minute later.
 
 **Memory** of one krabice, without the file cache: 230 to 330 MB with T3 idle, and 345 to 530 MB at the peak with one agent. Claude Code itself had 155 to 170 MB. A second agent that the first one started ran in the same process. Nothing was built or tested, so this says nothing about larger work.
+
+## Round 6: the Debian package (27 December 2026)
+
+Tested on Debian's official cloud image of Debian 13.8, in a virtual machine with 3 processors and 3.3 GB of memory, without any optional packages. No real agent and no sign-in to Claude were used there.
+
+| Check | Result |
+| --- | --- |
+| Install the package | One `apt install` brings everything. The first krabice was ready about two minutes later |
+| `krabice setup` right after it | **It said “ready”, but the base couldn't be built**, because the user's session had no D-Bus connection yet. Fixed: `setup` notices it and shows the command. It also checks for `catatonit` now |
+| Restart the computer | Nothing starts by itself, and `list` says stopped. `open` brings back folders, `.git/hooks` protection, network rules, both kinds of ports, the memory limit, T3's projects and the sign-in to T3's page |
+| Sudden power-off during a settings change | The same. The new settings are complete, and one small temporary file stays until the krabice is deleted |
+| Power-off, then `delete` at once | The project folders are unchanged |
+| Install a newer version while a krabice runs | It keeps running, also its ports. `restart` asks, builds the new base and makes a new container. The home folder stays |
+| `apt purge`, restart, install again | A running krabice keeps running. Settings, data and conversations stay and work again |
+| All tests against the installed package | Passed, after three tests were corrected that depended on the source folder, on the user's name, or on no other krabice command running at the same time. Six tests need the stand-in devices or a folder outside the home, and one needs IPv6. They were skipped there and passed on the usual computer |
+
+The conversations themselves were only checked as T3's projects and sign-ins, because without an agent there are none.
