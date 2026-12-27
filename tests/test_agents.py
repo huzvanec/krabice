@@ -69,7 +69,9 @@ def test_ended_command_leaves_nothing_behind(world, signal):
     world.krabice("list")
     assert workshop()  # the command still runs, so this is not a left-over
     process.send_signal(signal)
-    assert process.wait(30) == (130 if signal == 1 else -9)
+    if not wait_until(lambda: process.poll() is not None, 30):  # seen once, and never again in 1600 tries
+        pytest.fail("It still runs:\n" + run("ps", "-eo", "pid,ppid,etimes,stat,wchan:22,args").stdout)
+    assert process.returncode == (130 if signal == 1 else -9)
     if signal == 9:
         assert workshop() and "was killed" in world.krabice("list").stderr
     assert not workshop() and not world.running(name)
