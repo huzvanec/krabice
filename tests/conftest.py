@@ -127,7 +127,7 @@ class Foreign:
                    env=world.env, timeout=600).stdout.split()[-1]
         self.image, self.volume, self.network = f"localhost/{name}", f"krabice-{name}", f"krabice-{name}"
         self.containers = [f"krabice-{name}", f"krabice-{name}.old", f"krabice-workshop.{name}", name]
-        run("podman", "build", "-q", "-t", self.image, "-", stdin=f"FROM {base}\nLABEL krabice.recipe= krabice.name=\nRUN echo {name} > /theirs\nCMD [\"sleep\", \"infinity\"]\n")
+        run("podman", "build", "-q", "--layers=false", "-t", self.image, "-", stdin=f"FROM {base}\nLABEL krabice.recipe= krabice.name=\nRUN echo {name} > /theirs\nCMD [\"sleep\", \"infinity\"]\n")
         run("podman", "volume", "create", self.volume)
         run("podman", "network", "create", self.network)
         for number, container in enumerate(self.containers):

@@ -15,10 +15,12 @@ def get(port, host="127.0.0.1"):
 def server(foreign, address, port):
     """Somebody else's container with a web server, published on the computer."""
     name = f"{foreign.containers[-1]}-web{port}"
+    if ":" in address and not run("ip", "-6", "addr", "show", "scope", "global").stdout:
+        pytest.skip("Podman publishes nothing at ::1 on a computer without an IPv6 address")
     made = run("podman", "run", "-d", "--name", name, "--hostname", "theirs", "--label", "krabice.test=1", "--stop-timeout", "0", "-w", "/etc",
                "-p", f"{address}:{port}:80", foreign.image, "python3", "-m", "http.server", "80", "--bind", "::")
-    assert made.returncode == 0, made.stderr
     try:
+        assert made.returncode == 0, made.stderr
         yield name
     finally:
         run("podman", "rm", "-f", "-t", "0", name)
