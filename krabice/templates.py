@@ -50,6 +50,11 @@ class Template:
         return self.source.parent.name == "agents"
 
     @property
+    def own(self) -> bool:
+        """Whether the owner made it, instead of coming with krabice."""
+        return self.source.parent.parent == PLACES[0]
+
+    @property
     def script_text(self) -> str:
         return (self.source / self.script).read_text() if self.script else ""
 
@@ -131,13 +136,13 @@ def keys(kind: str = "") -> list[str]:
 
 
 def agents() -> list[Template]:
-    return [load(key) for key in keys("agents")]
+    return sorted((load(key) for key in keys("agents")), key=lambda agent: agent.own)
 
 
 def tools() -> list[Template]:
-    """Those that are ticked at first come first."""
+    """Those that are ticked at first come first, and the owner's own ones last."""
     found = [load(key) for key in keys("templates")]
-    return sorted(found, key=lambda template: template.key not in settings.DEFAULTS["tools"]["templates"])
+    return sorted(found, key=lambda template: (template.own, template.key not in settings.DEFAULTS["tools"]["templates"]))
 
 
 def find_folder(template: Template) -> str:

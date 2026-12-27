@@ -39,7 +39,8 @@ GENERAL = {
     "setup": Command(
         ["setup"], "check this computer, sign in, create the first krabice",
         "Checks whether everything krabice needs is installed, and says what to do if not. Then you can sign in to\n"
-        "agents. You can run it again at any time, for example to sign in with another account."),
+        "agents and create a krabice. You can run it again at any time, but you don't have to: the other commands do\n"
+        "everything they need by themselves."),
     "agents": Command(
         ["agents", "agents sign-in <agent>", "agents sign-out <agent>"], "your sign-ins for agents such as Claude Code",
         "You sign in to an agent once, for all krabice. Each krabice then has a tick that says whether it may use this\n"
@@ -114,7 +115,8 @@ ONE = {
         ["<name> install template <name of the tool>", "<name> install apt <Debian package>"], "add a tool",
         "Agents can't install programs themselves, so you decide what they get. A template is a ready-made set, such\n"
         "as latex or playwright. Everything else comes from Debian, by the name of its package. krabice shows the\n"
-        "size and asks first.",
+        "size and asks first.\n\n"
+        "You can write your own templates, in ~/.config/krabice/templates. README.md explains how.",
         [("<name> install template latex", "a small LaTeX"),
          ("<name> install apt gnuplot", "the Debian package gnuplot")]),
     "remove": Command(

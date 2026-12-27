@@ -1,5 +1,6 @@
 """The dialogs of the screen, and the questions for a new krabice."""
 
+import re
 from pathlib import Path
 
 from rich.text import Text
@@ -11,29 +12,53 @@ from textual.widgets import Input, OptionList, SelectionList, Static
 from textual.widgets.option_list import Option
 from textual.widgets.selection_list import Selection
 
-from krabice import cli, folders, network, settings, templates
+from krabice import cli, folders, network, settings, templates, tools
 from krabice.common import HOME, KrabiceError, short
+from krabice.sites import covers, parse_site
 
 BACK = object()  # what a dialog returns after Esc
+DISCARD = object()  # after Q while a new krabice is being described
+KEY = "bold cyan"
+
+
+def keys_text(text: str) -> Text:
+    """“Enter choose   Esc back” with the keys in colour and the words dim."""
+    shown = Text()
+    for part in re.split(r" {3,}", text):
+        key, _, words = part.partition(" ")
+        shown.append("   " if shown else "").append(key, KEY).append(f" {words}", "dim")
+    return shown
 IDLE = ["10m", "30m", "1h", "2h", "3h", "12h", "never"]
 
 
+def shown_name(template: templates.Template) -> Text:
+    """The name of an agent or a tool. The owner's own ones are marked."""
+    return Text(template.name).append("  added by you" if template.own else "", "dim")
+
+
+def add_your_own(kind: str) -> str:
+    return f"You can add your own {'agents' if kind == 'agents' else 'tools'} in {short(templates.PLACES[0] / kind)}."
+
+
 class Dialog(ModalScreen):
-    BINDINGS = [Binding("escape", "back", "Back")]
+    BINDINGS = [Binding("escape", "back", "Back"), Binding("q", "close", "Close")]
     KEYS = "Enter choose   Esc back"
 
     def __init__(self, title: str, help: str = "", keys: str = ""):
         super().__init__()
         self.heading, self.help, self.keys = title, help, keys or self.KEYS
+        self.frame = ""  # what the frame says, such as "New krabice, 3 of 8"
 
     def compose(self) -> ComposeResult:
         with Vertical(id="dialog") as frame:
-            frame.border_title = Text(self.heading)
+            if self.frame:
+                frame.border_title = Text(self.frame)
+            yield Static(Text(self.heading, "bold"), id="question")
             if self.help:
                 yield Static(Text(self.help), id="help")
             yield from self.content()
             yield Static("", id="wrong")
-            yield Static(Text(self.keys), id="keys")
+            yield Static(keys_text(self.keys), id="keys")
 
     def content(self) -> ComposeResult:
         yield from ()
@@ -44,13 +69,30 @@ class Dialog(ModalScreen):
     def action_back(self) -> None:
         self.dismiss(BACK)
 
-    def answer_with(self, dialog: "Dialog") -> None:
-        """Ask in another dialog, and use its answer for this one too."""
-        def use(answer) -> None:
-            if answer is not BACK:
-                self.dismiss(answer)
+    def action_close(self) -> None:
+        """Q closes the dialog. In a text field it is a letter, so it never gets here."""
+        if not self.frame:
+            self.dismiss(BACK)
+            return
 
-        self.app.push_screen(dialog, use)
+        def use(answer) -> None:
+            if answer is True:
+                self.dismiss(DISCARD)
+
+        self.app.push_screen(yes_or_no("Discard this new krabice?"), use)
+
+    def answer_with(self, dialog: "Dialog", use=None) -> None:
+        """Ask in another dialog. Its answer is used for this one too, or given to `use`."""
+        def answered(answer) -> None:
+            self.query_one("#dialog").styles.opacity = 1
+            if answer is DISCARD or answer is not BACK and not use:
+                self.dismiss(answer)
+            elif answer is not BACK:
+                use(answer)
+
+        dialog.frame = self.frame
+        self.query_one("#dialog").styles.opacity = 0  # so it doesn't show around the edges of the other one
+        self.app.push_screen(dialog, answered)
 
 
 class Message(Dialog):
@@ -68,7 +110,7 @@ class Choose(Dialog):
     def content(self) -> ComposeResult:
         rows = []
         for _, label, *more in self.options:
-            text = Text(label)
+            text = label.copy() if isinstance(label, Text) else Text(label)
             if more and more[0]:
                 text.append(f"\n  {more[0]}", "dim")
             rows.append(Option(text))
@@ -101,8 +143,8 @@ class IdleTime(Choose):
 
 
 def yes_or_no(question: str, no: str = "No", yes: str = "Yes") -> Choose:
-    title, _, rest = question.partition("\n") if len(question.partition("\n")[0]) < 60 else ("Please confirm", "", question)
-    return Choose(title, [(False, no), (True, yes)], help=rest)
+    title, _, rest = question.partition("\n")
+    return Choose(title, [(False, no), (True, yes)], help=rest.strip("\n"))
 
 
 class Write(Dialog):
@@ -126,28 +168,42 @@ class Write(Dialog):
 
 
 class Several(Dialog):
+    """Several of a few options. `careful` has what to say before some of them lose their tick."""
+
     BINDINGS = [Binding("enter", "done", "Continue", priority=True)]
 
-    def __init__(self, title: str, options: list[tuple[str, str]], chosen: list[str], help: str = ""):
+    def __init__(self, title: str, options: list[tuple[str, str]], chosen: list[str], help: str = "", careful: dict[str, str] | None = None):
         super().__init__(title, help, "↑↓ move   Space select   Enter continue   Esc back")
-        self.options, self.chosen = options, chosen
+        self.options, self.chosen, self.careful = options, chosen, careful or {}
 
     def content(self) -> ComposeResult:
-        yield SelectionList(*(Selection(Text(label), value, value in self.chosen) for value, label in self.options))
+        yield SelectionList(*(Selection(label if isinstance(label, Text) else Text(label), value, value in self.chosen) for value, label in self.options))
+
+    def on_selection_list_selection_toggled(self, event) -> None:
+        menu, value = event.selection_list, event.selection.value
+        if value in menu.selected or value not in self.careful:
+            return
+
+        def use(answer) -> None:
+            if answer is not True:
+                menu.select(value)
+
+        label = dict(self.options)[value]
+        self.app.push_screen(yes_or_no(f"Leave out {label}?\n{self.careful[value]}"), use)
 
     def action_done(self) -> None:
         picked = self.query_one(SelectionList).selected
         self.dismiss([value for value, _ in self.options if value in picked])
 
 
-class Folder(Dialog):
-    """Walk through folders with the arrow keys."""
+class Reach(Dialog):
+    """What a krabice can reach: the three ticks, and the sites that are always allowed or blocked."""
 
-    BINDINGS = [Binding("left,backspace", "up", "Up"), Binding("slash", "type", "Type")]
+    BINDINGS = [Binding("space", "change", "Change", priority=True)]
 
-    def __init__(self, title: str, start: Path, help: str = "", none: bool = False):
-        super().__init__(title, help, "↑↓ move   Enter choose or open   ← up   / type a path   Esc back")
-        self.place, self.none = start, none
+    def __init__(self, title: str, rules: dict):
+        super().__init__(title, "", "↑↓ move   Space change   Enter continue   Esc back")
+        self.rules = {**rules, "allowed": list(rules["allowed"]), "blocked": list(rules["blocked"])}
 
     def content(self) -> ComposeResult:
         yield OptionList()
@@ -155,7 +211,73 @@ class Folder(Dialog):
     def on_mount(self) -> None:
         self.fill()
 
-    def fill(self, came_from: str = "") -> None:
+    def fill(self) -> None:
+        self.rows = [("tick", tick) for tick in network.TICKS]
+        for kind in ("allowed", "blocked"):
+            self.rows += [(kind, site) for site in self.rules[kind]] + [("add", kind)]
+        menu = self.query_one(OptionList)
+        at = menu.highlighted or 0
+        menu.clear_options()
+        menu.add_options([Option(self.line(kind, value)) for kind, value in self.rows])
+        menu.highlighted = min(at, len(self.rows) - 1)
+
+    def line(self, kind: str, value: str) -> Text:
+        if kind == "tick":
+            label, what = network.TICKS[value]
+            return Text.assemble("[", ("✓" if self.rules[value] else " ", "green"), "] ", label.ljust(15), (what, "dim"))
+        if kind == "add":
+            return Text("+ Always allow a site or address" if value == "allowed" else "+ Always block a site or address", "cyan")
+        return Text(f"  {'Always allowed' if kind == 'allowed' else 'Always blocked'}: {value}")
+
+    def action_change(self) -> None:
+        kind, value = self.rows[self.query_one(OptionList).highlighted or 0]
+        if kind == "tick":
+            self.rules[value] = not self.rules[value]
+        elif kind == "add":
+            self.add(value)
+            return
+        else:
+            self.rules[kind].remove(value)
+        self.fill()
+
+    def add(self, kind: str) -> None:
+        def check(typed):
+            site, _ = parse_site(typed)
+            if any(covers(entry, site) for entry in self.rules[kind]):
+                raise KrabiceError(f"{site} is already always {kind}.")
+            return site
+
+        def use(site) -> None:
+            self.rules[kind].append(site)
+            self.fill()
+
+        self.answer_with(Write(f"What is always {kind}?", example="github.com", check=check,
+                               help="A site covers its subdomains. IPv4 addresses and ranges work too. What is blocked always wins."), use)
+
+    def on_option_list_option_selected(self, event) -> None:
+        kind, value = self.rows[event.option_index]
+        self.add(value) if kind == "add" else self.dismiss(self.rules)
+
+
+class Folder(Dialog):
+    """Walk through folders with the arrow keys. A folder stands above its contents, as in the output of `tree`."""
+
+    BINDINGS = [Binding("left,backspace", "out", "Out"), Binding("right", "into", "Into"), Binding("slash", "type", "Type")]
+
+    def __init__(self, title: str, start: Path, help: str = "", none: bool | None = None, sure: bool = False):
+        """With `none`, no folder at all is possible too, and True suggests it. `sure` asks once more."""
+        super().__init__(title, help, "↑↓ move   → into   ← out   Enter choose   / type a path   Esc back")
+        self.place, self.none, self.sure = start, none, sure
+
+    def content(self) -> ComposeResult:
+        yield OptionList()
+
+    def on_mount(self) -> None:
+        self.fill()
+        if self.none:
+            self.query_one(OptionList).highlighted = len(self.rows) - 1
+
+    def fill(self, highlight: Path | None = None) -> None:
         self.wrong("")
         try:
             inside = sorted((path for path in self.place.iterdir() if path.is_dir() and not path.name.startswith(".")),
@@ -163,40 +285,42 @@ class Folder(Dialog):
         except OSError as error:
             inside = []
             self.wrong(f"{short(self.place)} can't be opened: {error.strerror}.")
-        self.rows: list[tuple[str, Path | None]] = []
-        try:
-            folders.check_folder(self.place)
-            self.rows.append(("use", self.place))
-        except KrabiceError:
-            pass  # such as the home folder itself, which no krabice may see
-        if self.none:
-            self.rows.append(("none", None))
-        if self.place.parent != self.place:
-            self.rows.append(("up", self.place.parent))
-        self.rows += [("open", path) for path in inside]
-        texts = {"use": lambda path: Text.assemble("Use ", (short(path), "bold")), "none": lambda _: Text("No project folder"),
-                 "up": lambda path: Text(f"↑ {short(path)}", "dim"), "open": lambda path: Text(f"  {path.name}/")}
+        self.rows: list[Path | None] = [self.place, *inside]
+        lines = [Text(short(self.place), "bold")]
+        lines += [Text.assemble(("└── " if path == inside[-1] else "├── ", "dim"), path.name) for path in inside]
+        if self.none is not None:
+            self.rows.append(None)
+            lines.append(Text("No project folder", "cyan"))
         menu = self.query_one(OptionList)
         menu.clear_options()
-        menu.add_options([Option(texts[kind](path)) for kind, path in self.rows])
-        names = [path.name if kind == "open" else "" for kind, path in self.rows]
-        menu.highlighted = names.index(came_from) if came_from in names and came_from else 0
+        menu.add_options([Option(line) for line in lines])
+        menu.highlighted = self.rows.index(highlight) if highlight and highlight in self.rows else 0
 
     def on_option_list_option_selected(self, event) -> None:
-        kind, path = self.rows[event.option_index]
-        if kind == "use":
-            self.dismiss(short(path))
-        elif kind == "none":
+        path = self.rows[event.option_index]
+        if not path:
             self.dismiss("none")
-        elif kind == "up":
-            self.action_up()
+            return
+        try:
+            chosen = short(folders.check_folder(path))
+        except KrabiceError as error:  # such as the home folder itself, which no krabice may see
+            self.wrong(error)
+            return
+        if self.sure:
+            self.answer_with(Choose(f"Use {chosen}?", [(True, "Yes"), (False, "No, choose another one")], help=self.help),
+                             lambda yes: self.dismiss(chosen) if yes else None)
         else:
-            self.place = path
-            self.fill()
+            self.dismiss(chosen)
 
-    def action_up(self) -> None:
+    def action_out(self) -> None:
         before, self.place = self.place, self.place.parent
-        self.fill(before.name)
+        self.fill(before)
+
+    def action_into(self) -> None:
+        if path := self.rows[self.query_one(OptionList).highlighted or 0]:
+            if path != self.place:
+                self.place = path
+                self.fill()
 
     def action_type(self) -> None:
         def check(typed):
@@ -208,26 +332,48 @@ class Folder(Dialog):
 ALWAYS = "Always included: bash, git, ripgrep, jq, curl, plain Python and other small tools."
 
 
+async def sign_in_now(app, chosen: list[str], frame: str):
+    """Offer the sign-in for chosen agents that miss it. Returns them, or BACK or DISCARD."""
+    for agent in [templates.load(key) for key in chosen]:
+        if agent.secret.exists():
+            continue
+        ask = Choose(f"You aren't signed in to {agent.name} yet. Sign in now?",
+                     [("later", "Later", f"With “krabice agents sign-in {agent.key}”, or A on the first screen"), ("now", "Sign in now")],
+                     help="Once is enough for all your krabice.")
+        ask.frame = frame
+        answer = await app.push_screen_wait(ask)
+        if answer in (BACK, DISCARD):
+            return answer
+        if answer == "now":
+            try:
+                app.leave_for(lambda: tools.sign_in(agent))
+            except KrabiceError as error:
+                await app.push_screen_wait(Message("That didn't work", str(error)))
+    return chosen
+
+
 async def new_krabice(app, answers: dict) -> dict | None:
     """Ask everything about a new krabice. Every question has an answer, so Enter through all of them works."""
     answers, named = dict(answers), answers["name"] != cli.suggest_name(answers["folder"])
 
     def folder():
         known = Path(answers["folder"]).expanduser()
-        start = Path.cwd() if answers["folder"] == "none" else known if known.is_dir() else known.parent
-        return Folder("Which folder should the agents work in?", start if start.is_dir() else HOME, none=True,
+        nothing = answers["folder"] == "none"
+        start = Path.cwd() if nothing else known if known.is_dir() else known.parent
+        return Folder("Which folder should the agents work in?", start if start.is_dir() else HOME, none=nothing, sure=True,
                       help="The krabice sees only this folder. You can add more later.")
 
     questions = [
         ("folder", folder),
         ("name", lambda: Write("What is the krabice called?", answers["name"], check=cli.new_name,
                                help="Lowercase letters, digits and hyphens. T3's address contains the name.")),
-        ("agents", lambda: Several("Which agents may it use?", [(agent.key, agent.name) for agent in templates.agents()], answers["agents"],
-                                   help="You sign in once for all krabice. A tick only means that this one may use the agent.")),
-        ("templates", lambda: Several("Which tools does it need?", [(tool.key, tool.name) for tool in templates.tools()],
-                                      answers["templates"], help=f"{ALWAYS} You can add and remove tools at any time.")),
-        ("network", lambda: Several("What may it reach in the network?", [(tick, f"{label}: {what}") for tick, (label, what) in network.TICKS.items()],
-                                    [tick for tick in network.TICKS if answers["network"][tick]])),
+        ("agents", lambda: Several("Which agents may it use?", [(agent.key, shown_name(agent)) for agent in templates.agents()], answers["agents"],
+                                   help="You sign in once for all krabice. A tick only means that this one may use the agent. "
+                                        + add_your_own("agents"))),
+        ("templates", lambda: Several("Which tools does it need?", [(tool.key, shown_name(tool)) for tool in templates.tools()],
+                                      answers["templates"], help=f"{ALWAYS} You can add and remove tools at any time. {add_your_own('templates')}",
+                                      careful={tool.key: tool.warning for tool in templates.tools() if tool.warning})),
+        ("network", lambda: Reach("What may it reach in the network?", answers["network"])),
         ("idle", lambda: IdleTime("When should it stop by itself?", answers["idle"],
                                   help="Only when no agent works or waits, T3 is closed, and nobody uses an opened port.")),
         ("git_name", lambda: Write("The agent's name in Git", answers["git_name"] or f"{answers['name']} agent",
@@ -239,8 +385,12 @@ async def new_krabice(app, answers: dict) -> dict | None:
     while step < len(questions):
         key, make = questions[step]
         dialog = make()
-        dialog.heading = f"New krabice, {step + 1} of {len(questions)}: {dialog.heading}"
+        dialog.frame = f"New krabice, {step + 1} of {len(questions)}"
         answer = await app.push_screen_wait(dialog)
+        if key == "agents" and isinstance(answer, list):
+            answer = await sign_in_now(app, answer, dialog.frame)
+        if answer is DISCARD:
+            return None
         if answer is BACK:
             if step == 0:
                 return None
@@ -248,8 +398,6 @@ async def new_krabice(app, answers: dict) -> dict | None:
             continue
         if key == "folder" and not named:
             answers["name"] = cli.suggest_name(answer)
-        if key == "network":
-            answer = {**answers["network"], **{tick: tick in answer for tick in network.TICKS}}
         answers[key] = answer
         step += 1
     return answers

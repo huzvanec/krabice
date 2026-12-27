@@ -1,66 +1,18 @@
-"""The screen, driven by keys, with krabice that exist only in the tests."""
-
-import asyncio
+"""The pages of the screen."""
 
 import pytest
+from screen_app import ROWS, app, drive, text  # noqa: F401
 from textual.widgets import Tabs
 
-from krabice import cli, common, containers, folders, network, screen, settings, templates
+from krabice import cli, common, containers, screen, settings
 from krabice.common import KrabiceError
-from krabice.questions import Choose, Dialog, Folder, Message
-
-ROWS = [
-    {"name": "exams", "kind": "idle", "status": "idle for 20 min, stops in 40 min", "memory": 310e6, "address": "", "disk": 4e8},
-    {"name": "touchpad", "kind": "busy", "status": "1 agent busy", "memory": 9e8, "address": "", "disk": 1.2e9},
-]
-WORK = {"project": "/home/anna/touchpad", "branch": "agent/hello", "path": "/x", "merged": False, "unsaved": False, "busy": False, "commits": 2, "files": 1}
-
-
-@pytest.fixture
-def app(tmp_path, monkeypatch):
-    """The screen with two krabice that exist only here. `app.typed` collects the commands it runs."""
-    for name in ("exams", "touchpad"):
-        values = settings.defaults()
-        values["t3"].update(name=name, port=4101)
-        values["folders"] = [{"path": "/srv/docs", "access": "read"}]
-        (tmp_path / f"{name}.toml").write_text(settings.new_document(values))
-    for module in (settings, common):
-        monkeypatch.setattr(module, "settings_file", lambda name: tmp_path / f"{name}.toml")
-    monkeypatch.setattr(settings, "data_folder", lambda name: tmp_path / name)
-    monkeypatch.setattr(settings, "names", lambda: ["exams", "touchpad"])
-    monkeypatch.setattr(containers, "overview", lambda disk=True: [dict(row) for row in ROWS])
-    monkeypatch.setattr(containers, "sync_all", lambda: [])
-    monkeypatch.setattr(folders, "SYSTEM", [])  # the test's folders are in /tmp
-    monkeypatch.setattr(containers, "is_open", lambda name, info: True)
-    monkeypatch.setattr(screen.podman, "inspect", lambda name: {})
-    monkeypatch.setattr(containers, "branches", lambda name: {"left": [WORK]})
-    made = screen.KrabiceApp()
-    made.typed = []
-    monkeypatch.setattr(cli, "dispatch", lambda words, kind: made.typed.append(words))
-    return made
-
-
-def drive(app, steps):
-    async def go():
-        async with app.run_test(size=(80, 24)) as pilot:
-            await pilot.pause(0.4)
-
-            async def press(*keys):
-                await pilot.press(*keys)
-                await pilot.pause(0.12)
-            await steps(press, pilot)
-    asyncio.run(go())
-
-
-def text(app):
-    """What is visible, line by line."""
-    return "\n".join("".join(part.text for part in strip) for strip in app.screen._compositor.render_strips())
+from krabice.questions import Choose, Message
 
 
 def test_overview(app):
     async def steps(press, pilot):
         shown = text(app)
-        for part in ("exams", "idle for 20 min, stops in 40 min", "310 MB", "1.2 GB", "1 agent busy", "I stop all idle krabice"):
+        for part in ("exams", "idle for 20 min, stops in 40 min", "310 MB", "1.2 GB", "1 agent busy", "I stop idle", "All krabice"):
             assert part in shown
         assert all(len(line) <= 80 for line in shown.splitlines())
         await press("o")
@@ -196,65 +148,85 @@ def test_one_thing_at_a_time(app, monkeypatch):
     drive(app, steps)
 
 
-def test_new_krabice_with_only_enter(app, tmp_path, monkeypatch):
-    project = tmp_path / "My Project"
-    (project / "src").mkdir(parents=True)
-    monkeypatch.chdir(project)
-    monkeypatch.setattr(templates, "LOGINS", tmp_path)
-    created = []
-    monkeypatch.setattr(cli, "create", lambda answers, given: created.append(answers))
-
+def test_q_closes_one_page_at_a_time(app):
     async def steps(press, pilot):
-        await press("n")
-        assert isinstance(app.screen, Folder)
-        for _ in range(8):
-            await press("enter")
-        assert created == [{"folder": str(project), "name": "my-project", "agents": ["claude"], "templates": ["python", "web"], "network": network.PUBLIC_ONLY, "idle": "1h",
-                            "git_name": "my-project agent", "git_email": "agent@my-project.invalid"}]
-    drive(app, steps)
-
-
-def test_new_krabice_with_other_answers(app, tmp_path, monkeypatch):
-    (tmp_path / "code/bluetooth").mkdir(parents=True)
-    monkeypatch.chdir(tmp_path / "code")
-    monkeypatch.setattr(templates, "LOGINS", tmp_path)
-    created = []
-    monkeypatch.setattr(cli, "create", lambda answers, given: created.append(answers))
-
-    async def steps(press, pilot):
-        await press("n", "end", "enter", "enter")  # into bluetooth, use it
-        await press("home", *["delete"] * 9, *"exams", "enter")
-        assert "exists already" in text(app)
-        await press("escape")  # back to the folder
-        assert isinstance(app.screen, Folder)
-        await press("enter", "enter", "space", "enter", "down", "space", "down", "space", "enter", "space", "enter", "up", "enter", "enter", "enter")
-        answers = created[0]
-        assert answers["name"] == "bluetooth" and answers["agents"] == [] and answers["templates"] == ["python", "android"]
-        assert answers["network"] == {**network.PUBLIC_ONLY, "internet": False} and answers["idle"] == "30m"
-    drive(app, steps)
-
-
-def test_nothing_is_created_after_escape(app, monkeypatch, tmp_path):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "create", lambda *_: pytest.fail("created"))
-
-    async def steps(press, pilot):
-        await press("n", "escape")
+        await press("enter", "l", "q")
+        assert isinstance(app.screen, screen.One)
+        await press("enter")
+        assert isinstance(app.screen, Choose)
+        await press("q")
+        assert isinstance(app.screen, screen.One)
+        await press("right")  # folders
+        await press("end", "enter", "slash", "q")
+        assert app.screen.query_one("Input").value.endswith("q")  # a letter in a text field
+        await press("escape", "q", "q")
         assert isinstance(app.screen, screen.Home)
-        assert not any(isinstance(page, Dialog) for page in app.screen_stack)
+        await press("q")
+        assert not app.is_running or app._exit
     drive(app, steps)
 
 
-def test_a_typed_folder(app, tmp_path, monkeypatch):
-    (tmp_path / "deep/project").mkdir(parents=True)
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(cli, "create", lambda *_: pytest.fail("created"))
+def test_values_stand_next_to_their_labels(app):
+    async def steps(press, pilot):
+        await press("down", "enter")
+        await pilot.pause(0.5)
+        shown = text(app).splitlines()
+        for label, value in (("Memory", "900 MB"), ("Stop when idle", "after 1 hour"), ("Open T3", "O"), ("agent/hello", "2 commits")):
+            line = next(line for line in shown if label in line)
+            assert 0 < line.rindex(value) - line.index(label) <= 24, line
+        merged = next(line for line in shown if "merged project copies" in line)
+        assert merged.split("copies")[1].split()[0] == "0"
+        order = [next(number for number, line in enumerate(shown) if line.strip("│ ").startswith(title)) for title in ("Status", "Settings", "Actions", "Branches")]
+        assert order == sorted(order)
+    drive(app, steps, size=(160, 40))
+
+
+def test_agents(app, tmp_path):
+    async def steps(press, pilot):
+        await press("a")
+        assert "Claude Code" in text(app) and "not signed in" in text(app) and "used by 2 krabice" in text(app) and "Add an agent" not in text(app)
+        await press("enter", "enter")
+        assert app.typed.pop() == ["agents", "sign-in", "claude"]
+        (tmp_path / "logins/claude").mkdir(parents=True)
+        (tmp_path / "logins/claude/token").write_text("x")
+        app.redraw()
+        await pilot.pause(0.2)
+        assert "not signed in" not in text(app)
+        await press("enter")
+        assert "another account" in text(app)
+        await press("end", "enter")
+        assert app.typed.pop() == ["agents", "sign-out", "claude"]
+        await press("q")
+        assert isinstance(app.screen, screen.Home)
+    drive(app, steps)
+
+
+def test_a_second_agent_can_be_added(app, tmp_path, monkeypatch):
+    from krabice import templates
+    monkeypatch.setattr(templates, "PLACES", (tmp_path, templates.PLACES[1]))
+    (tmp_path / "agents/other").mkdir(parents=True)
+    (tmp_path / "agents/other/agent.toml").write_text("name = 'Other agent'\nlogin = { command = ['x'], variable = 'X', pattern = 'x' }")
 
     async def steps(press, pilot):
-        await press("n")
-        await press("slash")
-        await press("end", *"nothing", "enter")
-        assert "spelling" in text(app)
-        await press(*["backspace"] * 7, *"deep/project", "enter")
-        assert "New krabice, 2 of 8" in text(app) and app.screen.query_one("Input").value == "project"
+        await press("a")
+        assert "+ Add an agent" in text(app) and "Other agent" not in text(app)
+        await press("end", "enter", "enter")
+        assert app.typed.pop() == ["agents", "sign-in", "other"]
+    drive(app, steps)
+
+
+def test_welcome_without_a_krabice(app, monkeypatch):
+    rows = []
+    monkeypatch.setattr(containers, "overview", lambda disk=True: list(rows))
+    monkeypatch.setattr(settings, "names", lambda: [row["name"] for row in rows])
+
+    async def steps(press, pilot):
+        assert "Welcome to krabice" in text(app) and "Create your first krabice" in text(app) and "Claude Code" in text(app)
+        await press("enter")
+        assert "New krabice, 1 of 8" in text(app)
+        await press("escape")
+        rows.append(dict(ROWS[0]))
+        app.refresh_now()
+        await pilot.pause(0.3)
+        assert isinstance(app.screen, screen.Home) and "exams" in text(app)
     drive(app, steps)

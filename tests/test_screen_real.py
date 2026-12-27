@@ -21,9 +21,9 @@ def free(): return not app.job
 async def main():
     async with app.run_test(size=(80, 24)) as pilot:
         await wait(pilot, lambda: free() and app.krabice == [])
-        await pilot.press("enter")
+        await pilot.press("enter")  # the welcome page
         await pilot.pause(0.5)
-        await pilot.press("enter", "home", *["delete"] * 9, *{name!r}, "enter", *["enter"] * 6)
+        await pilot.press("enter", "enter", "home", *["delete"] * 9, *{name!r}, "enter", *["enter"] * 6)
         await wait(pilot, lambda: free() and app.krabice and isinstance(app.screen, screen.Message))
         await pilot.press("enter")
         await wait(pilot, lambda: isinstance(app.screen, screen.Home))

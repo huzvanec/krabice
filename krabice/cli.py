@@ -144,17 +144,14 @@ def ready() -> None:
 def command_setup(given: Input) -> None:
     given.done("setup")
     ready()
-    podman.base_image()
+    if given.interactive:
+        from krabice import screen
+        screen.run(welcome=True)
+        return
+    given.tell("Everything is ready. Create a krabice with: krabice new")
     for template in templates.agents():
-        signed_in = template.secret.exists()
-        question = f"{template.name} is signed in. Sign in again?" if signed_in else f"Do you want to use {template.name}?"
-        if given.interactive and given.confirm(question):
-            given.sign_in(template)
-            given.tell(f"{template.name} is signed in, once for all krabice that may use it.")
-    if not settings.names() and given.interactive and given.confirm("Everything is ready. Create your first krabice now?"):
-        command_new(given)
-    else:
-        given.tell("Everything is ready. Create a krabice with: krabice new")
+        if not template.secret.exists():
+            given.tell(f"{template.name} isn't signed in yet. Sign in with: krabice agents sign-in {template.key}")
 
 
 def offer_sign_in(template: templates.Template, given: Input) -> None:
@@ -274,8 +271,8 @@ def create(answers: dict, given: Input) -> None:
     containers.create(name, path, answers["network"], answers["idle"], answers["git_name"] or f"{name} agent",
                  answers["git_email"] or f"agent@{name}.invalid", answers["agents"], answers["templates"], places)
     for template in chosen:
-        if template.agent:
-            offer_sign_in(template, given)
+        if template.agent and not template.secret.exists():  # the questions have offered it already
+            given.tell(f"{template.name} isn't signed in yet. Sign in once for all krabice with: krabice agents sign-in {template.key}")
     if answers["idle"] != "never":
         given.tell(f"It stops by itself after {settings.idle_text(answers['idle'])} without use. Change that with: krabice {name} idle <time>")
     given.tell(f"The krabice “{name}” is ready. Open it with: krabice {name} open")
@@ -418,14 +415,22 @@ def clean(name: str, given: Input) -> None:
                 kept.append(copy)
         return [copy for copy in ready if copy not in kept]
 
-    result = containers.clean(name, choose)
+    chosen: list[str] = []
+
+    def remember(copies: list[dict]) -> list[dict]:
+        picked = choose(copies)
+        chosen.extend(copy["path"] for copy in picked)
+        return picked
+
+    result = containers.clean(name, remember)
     left = [copy for copy in result["left"] if copy["path"]]
     for copy in result["removed"]:
         given.tell(f"Deleted T3's copy “{label(copy)}”, {size(copy['size'])}. The branch, its commits and the conversation stay.")
     for copy in left:
         reason = ("an agent uses it" if copy["busy"] else "it has changes that aren't committed" if copy["unsaved"]
                   else f"{copy['commits']} commit{'s aren' if copy['commits'] != 1 else ' isn'}'t merged" if not copy["merged"]
-                  else f"these files aren't in Git and would be lost:\n{lost_files(copy)}" if copy["lost"] else "you didn't choose it")
+                  else "you chose to keep it" if given.interactive and copy["path"] not in chosen
+                  else f"these files aren't in Git and would be lost:\n{lost_files(copy)}" if copy["lost"] else "Git refused to delete it")
         given.tell(f"Kept T3's copy “{label(copy)}”, because {reason}")
     if not result["removed"] and not left:
         given.tell("T3 has no project copies here, so there is nothing to delete.")

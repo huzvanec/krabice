@@ -69,7 +69,8 @@ def test_clean(world, name):
     text = world.krabice(name, "delete", ok=False).text
     assert "agent/open: not merged" in text and "changes that aren't committed will be lost" in text and "made/" in text
     # A single one, also for a stopped krabice. Keeping it is the first answer.
-    assert "Deleted" not in clean_by_hand(world, name, ("Delete it", "\r")) and "secret" in left()
+    text = clean_by_hand(world, name, ("Delete it", "\r"))
+    assert "Deleted" not in text and "you chose to keep it" in text and "secret" in left()
     text = clean_by_hand(world, name, ("Delete it", "\x1b[B\r"))
     assert "Deleted T3's copy “agent/secret”" in text and "secret" not in left() and not world.running(name)
     assert "agent/secret" in run("git", "-C", project, "branch").stdout

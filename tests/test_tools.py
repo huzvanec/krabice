@@ -108,21 +108,17 @@ def test_script_in_a_new_container_sees_nothing(world, name):
 def test_agent_template_and_login(world, name):
     result = world.krabice(name, "agent", "add", "agent")
     assert "restart" in result.text
-    # Sign in, in a real terminal: decline every other agent
+    # Sign in, in a real terminal
     outer, inner = pty.openpty()
-    child = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/krabice", "setup"], stdin=inner, stdout=inner, stderr=inner,
+    child = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/krabice", "agents", "sign-in", "agent"], stdin=inner, stdout=inner, stderr=inner,
                              env=world.env, start_new_session=True)
     os.close(inner)
-    seen = question = ""
+    seen = ""
     while select.select([outer], [], [], 60)[0]:
         try:
-            chunk = os.read(outer, 4096).decode(errors="replace")
+            seen += os.read(outer, 4096).decode(errors="replace")
         except OSError:
             break
-        seen, question = seen + chunk, question + chunk
-        if "Do you want" in question and "  Yes" in question:  # arrow down and Enter, or just Enter
-            os.write(outer, b"\x1b[B\r" if "Fake agent?" in question else b"\r")
-            question = ""
     try:
         code = child.wait(30)
     except subprocess.TimeoutExpired:

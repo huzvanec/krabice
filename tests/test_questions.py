@@ -1,0 +1,178 @@
+"""The questions for a new krabice, and the dialogs."""
+
+import pytest
+from screen_app import app, drive, text  # noqa: F401
+from textual.widgets import OptionList
+
+from krabice import cli, network, screen, templates
+from krabice.questions import Choose, Dialog, Folder, Reach, Several
+
+
+@pytest.fixture
+def created(app, tmp_path, monkeypatch):
+    """The answers that a new krabice is created with, instead of creating it."""
+    (tmp_path / "code/My Project/src").mkdir(parents=True)
+    (tmp_path / "code/bluetooth/deep").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path / "code/My Project")
+    answers = []
+    monkeypatch.setattr(cli, "create", lambda given, _: answers.append(given))
+    return answers
+
+
+def usual(tmp_path):
+    return {"folder": str(tmp_path / "code/My Project"), "name": "my-project", "agents": ["claude"], "templates": ["python", "web"],
+            "network": network.PUBLIC_ONLY, "idle": "1h", "git_name": "my-project agent", "git_email": "agent@my-project.invalid"}
+
+
+def test_only_enter(app, created, tmp_path):
+    seen = []
+
+    async def steps(press, pilot):
+        await press("n")
+        assert isinstance(app.screen, Folder)
+        for _ in range(10):  # eight questions, "use this folder?", and "sign in now?"
+            seen.append(text(app))
+            await press("enter")
+        assert created == [usual(tmp_path)]
+        for number, part in enumerate(["Which folder", "Use ", "called?", "Which agents", "Sign in now?", "Which tools", "reach in the network?", "stop by itself?", "name in Git", "email in Git"]):
+            assert part in seen[number], seen[number]
+        assert "New krabice, 1 of 8" in seen[0] and "New krabice, 8 of 8" in seen[-1]
+        assert "Always included: bash" in seen[5]
+    drive(app, steps)
+
+
+def test_no_question_about_a_known_sign_in(app, created, tmp_path):
+    (tmp_path / "logins/claude").mkdir(parents=True)
+    (tmp_path / "logins/claude/token").write_text("x")
+
+    async def steps(press, pilot):
+        await press("n")
+        for _ in range(9):
+            await press("enter")
+        assert created == [usual(tmp_path)]
+    drive(app, steps)
+
+
+def test_folders_like_a_tree(app, created, tmp_path):
+    code = tmp_path / "code"
+
+    async def steps(press, pilot):
+        def rows():
+            menu = app.screen.query_one(OptionList)
+            return [str(menu.get_option_at_index(number).prompt) for number in range(menu.option_count)], menu.highlighted
+
+        await press("n")
+        assert rows() == ([str(code / "My Project"), "└── src", "No project folder"], 0)
+        await press("left")
+        assert rows() == ([str(code), "├── bluetooth", "└── My Project", "No project folder"], 2)  # where it came from
+        await press("up", "right")
+        assert rows()[0][:2] == [str(code / "bluetooth"), "└── deep"]
+        await press("left", "enter")
+        assert f"Use {code}/bluetooth?" in text(app).replace("│", "").replace("\n", "").replace("  ", "") or "bluetooth?" in text(app)
+        await press("down", "enter")  # no, choose another one
+        assert isinstance(app.screen, Folder)
+        await press("enter", "enter")
+        assert app.screen.query_one("Input").value == "bluetooth"
+        await press("home", *["delete"] * 9, *"exams", "enter")
+        assert "exists already" in text(app)
+        await press("escape")  # one step back
+        assert isinstance(app.screen, Folder) and rows()[0][0].endswith("bluetooth")
+        await press("end", "enter")
+        assert app.screen.query_one("Input").value == "project"  # without a folder
+    drive(app, steps)
+
+
+def test_other_answers(app, created):
+    async def steps(press, pilot):
+        await press("n", "enter", "enter", "enter")
+        await press("space", "enter")  # no agent
+        assert isinstance(app.screen, Several)
+        await press("space")  # Python: first says what no longer works
+        assert "Leave out Python (uv)?" in text(app)
+        await press("enter")
+        assert sorted(app.screen.query_one("SelectionList").selected) == ["python", "web"]
+        await press("space")
+        await press("down", "enter")
+        await press("enter")
+        assert isinstance(app.screen, Reach)
+        await press("space", "down", "space", "down", "down", "enter")  # internet off, computer on
+        await press(*"github.com", "enter")
+        await press("down", "down", "space")
+        await press(*"bad.example", "enter")
+        assert "Always allowed: github.com" in text(app) and "Always blocked: bad.example" in text(app)
+        await press("up", "enter")
+        await press(*"api.github.com", "enter")
+        assert "already always allowed" in text(app)
+        await press("escape", "up", "enter")
+        await press("up", "enter", "enter", "enter")
+        answers = created[0]
+        assert answers["agents"] == [] and answers["templates"] == ["web"] and answers["idle"] == "30m"
+        assert answers["network"] == {**network.PUBLIC_ONLY, "internet": False, "computer": True, "allowed": ["github.com"], "blocked": ["bad.example"]}
+    drive(app, steps)
+
+
+def test_leaving_without_a_krabice(app, created):
+    async def steps(press, pilot):
+        def closed():
+            return isinstance(app.screen, screen.Home) and not any(isinstance(page, Dialog) for page in app.screen_stack)
+
+        await press("n", "escape")
+        assert closed()
+        await press("n", "q")
+        assert "Discard this new krabice?" in text(app)
+        await press("enter")
+        assert isinstance(app.screen, Folder)
+        await press("q", "down", "enter")
+        assert closed()
+        await press("n", "enter", "enter", "end", "q")  # the name: here it is a letter
+        assert app.screen.query_one("Input").value == "my-projectq"
+        await press("backspace", "enter", "enter", "q", "down", "enter")  # at the sign-in
+        assert closed() and not created
+        await press("n", "enter", "q", "down", "enter")  # at "use this folder?"
+        assert closed() and not created
+    drive(app, steps)
+
+
+def test_sign_in_right_there(app, created, monkeypatch):
+    signed = []
+    monkeypatch.setattr(screen.tools, "sign_in", lambda agent: signed.append(agent.key))
+    monkeypatch.setattr(app, "leave_for", lambda program: program())
+
+    async def steps(press, pilot):
+        await press("n", "enter", "enter", "enter", "enter")
+        assert isinstance(app.screen, Choose) and "Once is enough for all your krabice" in text(app)
+        await press("down", "enter")
+        assert signed == ["claude"] and isinstance(app.screen, Several)
+    drive(app, steps)
+
+
+def test_own_tools_and_agents_are_marked(app, created, tmp_path, monkeypatch):
+    monkeypatch.setattr(templates, "PLACES", (tmp_path / "own", templates.PLACES[1]))
+    for kind, extra in (("templates", ""), ("agents", "login = { command = ['x'], variable = 'X', pattern = 'x' }")):
+        (tmp_path / "own" / kind / "aaa").mkdir(parents=True) if kind == "templates" else (tmp_path / "own" / kind / "bbb").mkdir(parents=True)
+        (tmp_path / "own" / kind / ("aaa" if kind == "templates" else "bbb") / templates.FILES[kind]).write_text(f"name = 'My {kind}'\n{extra}")
+
+    async def steps(press, pilot):
+        def choices():
+            menu = app.screen.query_one(OptionList)
+            return [str(menu.get_option_at_index(number).prompt) for number in range(menu.option_count)]
+
+        await press("n", "enter", "enter", "enter")
+        assert choices() == ["Claude Code", "My agents  added by you"] and "You can add your own agents in" in " ".join(text(app).replace("│", "").split())
+        await press("enter", "enter")
+        assert choices()[-1] == "My templates  added by you" and not any("added by you" in label for label in choices()[:-1])
+        assert "You can add your own tools in" in " ".join(text(app).replace("│", "").split())
+    drive(app, steps)
+
+
+def test_a_typed_folder(app, created, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    async def steps(press, pilot):
+        await press("n")
+        await press("slash")
+        await press("end", *"nothing", "enter")
+        assert "spelling" in text(app)
+        await press(*["backspace"] * 7, *"code/bluetooth", "enter")
+        assert "New krabice, 2 of 8" in text(app) and app.screen.query_one("Input").value == "bluetooth"
+    drive(app, steps)
