@@ -110,6 +110,37 @@ def test_tabs_and_changes(app):
     drive(app, steps)
 
 
+CHANGES = {
+    "overview": ("idle", "3h", "3 hours"),
+    "folders": ("folders", [{"path": "/srv/newdocs", "access": "read"}], "newdocs"),
+    "tools": ("tools.templates", ["office"], "PDF and Office"),
+    "network": ("network.blacklist", ["evil.example"], "evil.example"),
+    "ports": ("ports", [{"krabice": 5173, "computer": 5173}], "5173"),
+    "t3": ("t3.name", "Fresh name", "Fresh name"),
+    "git": ("git.name", "Fresh agent", "Fresh agent"),
+}
+
+
+@pytest.mark.parametrize("kind", ["idle", "stopped"])
+@pytest.mark.parametrize("tab", CHANGES)
+def test_a_tab_shows_a_change_at_once(app, monkeypatch, tab, kind):
+    """A command really changes the settings. No other key is pressed afterwards."""
+    option, value, shown = CHANGES[tab]
+    assert set(CHANGES) == {label.lower() for label in screen.TABS}
+    monkeypatch.setitem(ROWS[0], "kind", kind)
+    monkeypatch.setattr(cli, "dispatch", lambda words, _: containers.set_option("exams", option, value))
+
+    async def steps(press, pilot):
+        await press("enter")
+        app.screen.query_one(Tabs).active = tab
+        await pilot.pause(0.3)
+        assert shown not in text(app)
+        app.command("Changing", "exams", "x")
+        await pilot.pause(0.6)
+        assert shown in text(app)
+    drive(app, steps)
+
+
 def test_merge_command_is_shown(app):
     async def steps(press, pilot):
         await press("down", "enter")

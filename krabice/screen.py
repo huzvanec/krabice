@@ -522,9 +522,12 @@ class KrabiceApp(App):
         if branches is not None:
             page.branches = branches
         if not same:
-            for screen in self.screen_stack:
-                if isinstance(screen, Page) and screen.is_mounted:
-                    screen.draw()
+            self.redraw()
+
+    def redraw(self) -> None:
+        for screen in self.screen_stack:
+            if isinstance(screen, Page) and screen.is_mounted:
+                screen.draw()
 
     # -------------------------------------------------------- working
 
@@ -561,6 +564,7 @@ class KrabiceApp(App):
             self.push_screen(Message("That didn't work", "\n".join([*self.said, error])))
         elif len(self.said) > 1 or len(self.result) > self.size.width:
             self.push_screen(Message("Done", self.result))
+        self.redraw()  # the command may have changed settings, which refresh_now doesn't look at
         self.refresh_now()
 
     def say(self, text: str, style: str = "") -> None:
