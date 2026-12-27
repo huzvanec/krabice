@@ -82,6 +82,13 @@ def leftover(name: str, half: str, why: str) -> bool:
     return result.returncode == 0 and result.stdout.strip() == name
 
 
+def published_ports() -> dict[int, str]:
+    """The computer's ports that containers use, and which one. A stopped one still needs its port later."""
+    result = run("podman", "ps", "--all", "--format", "json", why="Which ports do your containers use? krabice doesn't take those")
+    return {port["host_port"] + number: container["Names"][0] for container in json.loads(result.stdout or "[]")
+            for port in container.get("Ports") or [] for number in range(port.get("range") or 1)}
+
+
 def execute(name: str, *command, why: str, stdin: str | None = None, root: bool = False, network: bool = False,
             check: str | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
     options = ["--interactive"] if stdin is not None else []

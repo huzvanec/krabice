@@ -3,6 +3,7 @@
 The commands and the screen both call the functions in this file.
 """
 
+import errno
 import hashlib
 import http.client
 import json
@@ -165,13 +166,21 @@ def free_port(start: int, taken: set[int]) -> int:
 
 
 def port_is_free(port: int) -> bool:
-    with socket.socket() as probe:
-        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    """Free at both addresses that a browser tries for localhost."""
+    for kind, address in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
         try:
-            probe.bind(("127.0.0.1", port))
-            return True
-        except OSError:
-            return False
+            with socket.socket(kind) as probe:
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                probe.bind((address, port))
+        except OSError as error:
+            if kind == socket.AF_INET or error.errno == errno.EADDRINUSE:  # a computer without IPv6 is fine
+                return False
+    return True
+
+
+def who_uses(port: int) -> str:
+    found = podman.published_ports().get(port)
+    return f"the container “{found}”" if found else "another program"
 
 
 def port_becomes_free(port: int, seconds: float = 3) -> bool:
@@ -225,7 +234,7 @@ def create(name: str, folder: Path | None, network_options: dict, idle: str, git
         values["git"] = {"name": git_name, "email": git_email}
         values["agents"] = list(agents)
         values["software"].update(bundles=list(chosen), folders=places or {})
-        values["t3"].update(name=name, port=free_port(FIRST_PORT, ports_in_use()))
+        values["t3"].update(name=name, port=free_port(FIRST_PORT, ports_in_use() | set(podman.published_ports())))
         values["ports"] = []
         values["folders"] = []
         if folder:
@@ -397,7 +406,7 @@ def prepare(name: str, values: settings.Settings) -> int:
         tools.fill(bundle)
     if not port_becomes_free(values["t3"]["port"]):
         raise KrabiceError(
-            f"Port {values['t3']['port']} is used by another program. Close that program, "
+            f"Port {values['t3']['port']} is used by {who_uses(values['t3']['port'])}. Stop that, "
             f"or change “port” under [t3] with: krabice {name} edit"
         )
     mount(name, [])
@@ -796,7 +805,7 @@ def _port_problem(name: str, kind: str, command: list[str], reason: str) -> str:
         return f"Port {command[-1]} of this computer couldn't be connected. Probably a program in “{name}” uses the same number already."
     _, inside, computer, *_ = command[command.index("krabice-to-host") + 1:]
     if not port_is_free(int(computer)):
-        return (f"Port {inside} couldn't be opened, because another program on your computer uses {computer}. "
+        return (f"Port {inside} couldn't be opened, because {who_uses(int(computer))} on your computer uses {computer}. "
                 f"Choose another number with: krabice {name} port add {inside} --as <number>")
     return f"Port {inside} couldn't be opened: {(reason.strip().splitlines() or ['no reason was given'])[0]}"
 
@@ -833,7 +842,7 @@ def remove_folder(name: str, path: Path) -> str:
 
 def suggest_port(name: str, port: int) -> int:
     """A free number on the computer for a port inside: the same one, or one above."""
-    return free_port(max(port, 1024), ports_in_use() | {settings.load(name)["t3"]["port"]})
+    return free_port(max(port, 1024), ports_in_use() | set(podman.published_ports()) | {settings.load(name)["t3"]["port"]})
 
 
 def add_port(name: str, port: int, computer: int) -> None:
