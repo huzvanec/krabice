@@ -61,7 +61,7 @@ T3 also has a button **Stop krabice**, among the project's scripts. It stops the
 
 ## Files
 
-A krabice sees only the folders you add. They have the same path as on your computer. Add one with `krabice website folder add ~/code/docs --read-only`. Deleting a krabice never touches your project folders.
+A krabice sees only the folders you add. They have the same path as on your computer. Add one with `krabice website folder add ~/code/docs --read-only`. Folders that usually hold logins, such as `~/.ssh` or `~/.claude`, are refused. Deleting a krabice never touches your project folders.
 
 ## Network
 
@@ -83,6 +83,7 @@ krabice website net blocked add example.com       # never reachable. This wins o
 - Blocking a name isn't watertight, because a program that already knows the address can still use it. Blocking an address or a range is.
 - With all three ticks off, only the allowed list stays open, and what the chosen agents and bundles need. The screen shows those sites with the reason.
 - IPv6 is always closed.
+- If this computer gets another address while a krabice runs, for example in another Wi-Fi, `computer` covers it only after a restart or a change of the network settings. Until then, `local` decides.
 
 ## Ports
 
@@ -180,7 +181,10 @@ T3 can only merge pull requests on a host such as GitHub. To merge a branch loca
 ## Good to know
 
 - An agent can change or delete everything in its writable folders. Keep a copy of your work elsewhere, for example with `git push`.
-- `.git/hooks` is read-only in a krabice, so an agent can't leave a script there that runs on your computer. Two ways remain: `core.hooksPath` and similar settings in `.git/config`, and a `.git/commondir` file. Projects deeper than two levels inside an added folder aren't protected.
+- `.git/hooks` is read-only in a krabice, so an agent doesn't leave a script there by accident that runs on your computer. It is no barrier against an agent that wants to. `krabice` looks for Git projects when it starts a krabice and when you add a folder. A hook that is there already stays and still runs. Not protected are:
+  - Git projects made after that, and those deeper than two levels inside an added folder
+  - submodules, and a `.git/hooks` that is a link
+  - `core.hooksPath` and similar settings in `.git/config`, and a `.git/commondir` file
 - T3's telemetry is off and locked, and its settings switch off Claude Code's usage reports. T3 still fetches a public file from `raw.githubusercontent.com`.
 
 ## Tests

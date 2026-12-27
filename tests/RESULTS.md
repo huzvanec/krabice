@@ -422,3 +422,12 @@ All 277 tests from before this round passed before anything was added. At the en
 - A real phone, another Wi-Fi, a real VPN, and a restart of the machine.
 - What happens when a krabice uses up the memory or the disk.
 - Flaws in the Linux kernel or Podman, and an agent that attacks on purpose.
+
+### Decided by the owner after round 5
+
+- **Git hooks (1):** the protection stays as it is, against accidents only. `krabice` looks for Git projects at the start and when a folder is added, not with every command. The README names what isn't protected, and `test_hooks_that_are_not_protected` describes it.
+- **A new address of the computer (2):** accepted. The README says it, and `test_computer_gets_another_address` describes it.
+- **Host ports (3):** fixed. A new krabice doesn't take a number that is a host port of another one. If the number is set by hand, the krabice doesn't start and says why.
+- **Folders with logins (4):** fixed. The folders from the finding are refused now, and also `~/.gemini`, `~/.config/github-copilot`, `~/.local/share/kwalletd` and `~/snap`.
+
+The marks for findings and their helpers are gone. All 293 tests pass.
