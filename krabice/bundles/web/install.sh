@@ -1,17 +1,30 @@
-# Node.js 26.15.1, npm 12.2.3 and pnpm 12.31.0, checked against the published checksums.
+# The newest Node.js with long-term support, npm and pnpm, checked against their published checksums.
 set -e
 mkdir /tmp/web; cd /tmp/web
-get() { echo "Downloading ${3##*/}"; curl -fsSL --retry 3 -o "$2" "$3"; echo "$1  $2" | "sha$4sum" -c --quiet; }
-get 382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae node.txz \
-  https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz 256
-get a2f98d4517bbe89bdca7513a88e78f43a1fd66be1730eaea81f69e18d86d46f3f75d29762e8fdaf42d4de7f8d194b2ebb2a09e9bfa268067591e96796baca7d5 \
-  npm.tgz https://registry.npmjs.org/npm/-/npm-12.2.3.tgz 512
-get 90cdfee8c65ef9820815252693b0ca14d16bb15283fb5729d82b37dc33c46f69a0dc2539c0cca8a7f737a5a1e20a351d630611ce0809504f824daa7e36f4b9d0 \
-  pnpm.tgz https://registry.npmjs.org/pnpm/-/pnpm-12.31.0.tgz 512
+fetch() { curl -fsSL --retry 3 "$@"; }
+number() { echo "$2" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+' || { echo "The server gave no version number for $1."; exit 1; }; }
+node=$(fetch https://nodejs.org/dist/index.json | jq -r 'map(select(.lts)) | max_by(.version[1:] | split(".") | map(tonumber)).version[1:]')
+number Node.js "$node"
+fetch -o npm.json https://registry.npmjs.org/npm/latest; npm=$(jq -r .version npm.json); number npm "$npm"
+fetch -o pnpm.json https://registry.npmjs.org/pnpm/latest; pnpm=$(jq -r .version pnpm.json); number pnpm "$pnpm"
+[ "$INSTALLED" != "$node $npm $pnpm" ] || exit 10
+
+echo "Downloading Node.js $node"
+file=node-v$node-linux-x64.tar.xz
+fetch -O "https://nodejs.org/dist/v$node/$file"
+fetch "https://nodejs.org/dist/v$node/SHASUMS256.txt" | grep "  $file\$" > sums
+sha256sum -c --quiet sums
+for name in npm pnpm; do
+  echo "Downloading $name $(jq -r .version $name.json)"
+  fetch -o $name.tgz "$(jq -r .dist.tarball $name.json)"
+  sum=$(jq -r '.dist.integrity | select(startswith("sha512-")) | .[7:]' $name.json | base64 -d | od -An -vtx1 | tr -d ' \n')
+  echo "$sum  $name.tgz" | sha512sum -c --quiet
+done
 echo "Unpacking Node.js"
-tar xJf node.txz -C "$SHARED" --strip-components=1 --exclude='*/share' --exclude='*/include' --exclude='*/*.md' --exclude='*/LICENSE'
+tar xJf "$file" -C "$SHARED" --strip-components=1 --exclude='*/share' --exclude='*/include' --exclude='*/*.md' --exclude='*/LICENSE'
 PATH="$SHARED/bin:$PATH"
 echo "Installing npm and pnpm"
 npm install -g --silent ./npm.tgz
 npm install -g --silent --allow-scripts=pnpm ./pnpm.tgz
 node --version; npm --version; pnpm --version
+echo "$node $npm $pnpm" > "$SHARED/.version"

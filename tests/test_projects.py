@@ -76,13 +76,25 @@ def test_backup(world, name):
     assert world.agent(name, f"ls {backups}; ls {backups.parent}").stdout == ""
     assert not list(backups.glob("*.part"))
     shown = world.krabice(name, "backup").text
-    assert "are on" in shown and shown.count(".bundle") == len(after) and "work/alpha\n" in shown
+    assert "are on, the last 5" in shown and shown.count(".bundle") == len(after) and "work/alpha\n" in shown
+    world.krabice(name, "backup", "keep", "1", ok=False)  # asks first, because it deletes some
+    assert set(backups.glob("*.bundle")) == after
+    world.krabice(name, "backup", "keep", "1", "--yes")
+    left = set(backups.glob("*.bundle"))
+    assert len(left) == 2 and newest in left and "the last 1 of" in world.krabice(name, "backup").text
 
 
 def test_shared_downloads(world, name):
     other = world.new("second", world.folder("beta"), opened=False)
     for tool in ("web", "python"):
         assert "Downloading" not in world.krabice(other, "bundle", "install", tool).text  # Node.js and uv are stored once
+    shared = world.root / "data/krabice/shared"
+    assert len((shared / "web/.version").read_text().split()) == 3 and (shared / "python/.version").read_text().strip()
+    before = [(shared / tool / ".version").stat().st_ino for tool in ("web", "python")]
+    done = run("python3", "-B", "-c", f"import sys; sys.path.insert(0, '{world.source}')\nfrom krabice import bundles, tools\n"
+               "for key in ('web', 'python'): tools.renew(bundles.load(key))", env=world.env)
+    assert done.returncode == 0 and (done.stdout + done.stderr).count("There is no newer version of") == 2, done.stdout + done.stderr
+    assert before == [(shared / tool / ".version").stat().st_ino for tool in ("web", "python")]  # nothing was replaced
     world.krabice(other, "open")
     assert len(list((world.root / "data").rglob("bin/node"))) == 1
     cache = world.root / "data/krabice/shared/cache"
