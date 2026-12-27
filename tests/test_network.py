@@ -72,7 +72,10 @@ def test_computer_is_blocked(world, name, server):
 def test_ticks_as_commands(world, name, server):
     """Internet is on at first, the other two are off."""
     assert reaches(world, name, "github.com") and world.agent(name, fetch("169.254.1.2", server)).stdout == ""
-    assert "Internet, This computer." in world.krabice(name, "net", "computer", "on").text
+    text = world.krabice(name, "net", "computer", "on").text
+    assert "Internet, This computer." in text and "this computer has the address 169.254.1.2." in text and "\nServices that listen" in text
+    shown = world.krabice(name, "net").stdout
+    assert "169.254.1.2" in shown and not any(address in shown for address in computer_addresses())
     assert world.agent(name, fetch("169.254.1.2", server)).stdout == "computer"
     world.krabice(name, "net", "internet", "off")
     assert not reaches(world, name, "github.com") and world.agent(name, fetch("169.254.1.2", server)).stdout == "computer"

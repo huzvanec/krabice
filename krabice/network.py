@@ -23,9 +23,8 @@ def summary(network: dict) -> str:
 
 
 def addresses(tick: str) -> str:
-    """The addresses that a tick opens."""
-    return {"internet": "all other IPv4 addresses", "computer": ", ".join([COMPUTER, *computer_addresses()]),
-            "local": ", ".join(LOCAL_RANGES)}[tick]
+    """The addresses that a tick opens, for the owner. The computer's usual one is also the krabice's own, so it isn't named."""
+    return {"internet": "all other IPv4 addresses", "computer": COMPUTER, "local": ", ".join(LOCAL_RANGES)}[tick]
 
 
 def allowed_sites(network: dict, extra: list[str]) -> list[str]:

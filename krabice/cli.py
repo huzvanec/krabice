@@ -614,7 +614,8 @@ def net(name: str, given: Input) -> None:
         given.warn(containers.sync(name))
         given.tell(f"“{name}” can now reach: {network.summary(settings.load(name)['network'])}.")
         if (what, action) == ("computer", "on"):
-            given.tell(f"\nServers that listen only on 127.0.0.1 need their port allowed:\n  krabice {name} host-port add <port>")
+            given.tell(f"\nIn “{name}”, this computer has the address {network.COMPUTER}.\n\n"
+                       f"Services that listen only on 127.0.0.1 need their port allowed:\n  krabice {name} host-port add <port>")
         return
     action, usage = given.choose(f"{name} net {what}", {"add": "<site>", "remove": "<site>"})
     site, note = parse_site(given.take(usage))

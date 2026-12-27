@@ -70,7 +70,7 @@ Three ticks say what a krabice can reach:
 | | At first | What |
 | --- | --- | --- |
 | `internet` | on | All other IPv4 addresses |
-| `computer` | off | This computer: `169.254.1.2` and its own addresses |
+| `computer` | off | This computer, at `169.254.1.2` |
 | `local` | off | Local network: `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `100.64.0.0/10`, which some VPNs use |
 
 ```
@@ -82,6 +82,7 @@ krabice website net blocked add example.com       # never reachable. This wins o
 - `github.com` in a list covers the site and all its subdomains.
 - Blocking a name isn't watertight, because a program that already knows the address can still use it. Blocking an address or a range is.
 - With all three ticks off, only the allowed list stays open, and what the chosen agents and bundles need. The screen shows those sites with the reason.
+- `169.254.1.2` is Podman's fixed address for this computer, the same in every krabice. The computer's usual address doesn't work there, because the krabice has the same one itself.
 - IPv6 is always closed.
 - If this computer gets another address while a krabice runs, for example in another Wi-Fi, `computer` covers it only after a restart or a change of the network settings. Until then, `local` decides.
 
