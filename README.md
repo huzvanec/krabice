@@ -38,7 +38,7 @@ $ podman container inspect krabice-website
 | --- | --- |
 | `~/.config/krabice/` | Settings, one file per krabice, and your own bundles, agents and skills. You can edit them |
 | `~/.local/share/krabice/` | The data of each krabice, such as conversations, and shared downloads |
-| `/run/user/<your ID>/krabice/` | Notes about running krabice, gone after a restart |
+| `/run/user/<your ID>/krabice/` | Notes about running krabice, gone when they stop |
 | Podman's own storage | The base for all krabice, stored once |
 
 The dim lines go to the error output, so `2>/dev/null` hides them.
@@ -134,7 +134,7 @@ krabice website apt install gnuplot
 | Bundles | `~/.config/krabice/bundles/<name>/bundle.toml` | `krabice/bundles/` |
 | Agents | `~/.config/krabice/agents/<name>/agent.toml` | `krabice/agents/` |
 
-The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. A bundle can also bring its own source of Debian packages, as `java21` does.
+The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. A bundle can also bring its own source of Debian packages, as `java21` does. An installer that writes its version to `$SHARED/.version` gets it back as `$INSTALLED` at the next update, and can end with `exit 10` if there is nothing newer.
 
 **Skills** for all krabice go to `~/.config/krabice/skills/<name>/SKILL.md`. Claude Code finds them in every krabice, and agents can't change them.
 
@@ -149,7 +149,7 @@ The questions and lists mark them with "added by you". One with the same name as
 
 ## Backups
 
-Git backups are off at first. After `krabice website backup on`, `krabice` saves the commits of the writable Git projects at every start, before the agents do anything. They go to `~/.local/share/krabice/backups/<krabice>/`, which no krabice can see. It keeps the last five, and skips it when nothing changed. **Files you haven't committed aren't included**, and it is the same disk, so it doesn't replace `git push`. For all new krabice, write `backup = true` into `~/.config/krabice/config.toml`.
+Git backups are off at first. After `krabice website backup on`, `krabice` saves the commits of the writable Git projects at every start, before the agents do anything. They go to `~/.local/share/krabice/backups/<krabice>/`, which no krabice can see. It keeps the last five for each project, or the number you set with `krabice website backup keep 10`, and skips it when nothing changed. **Files you haven't committed aren't included**, and it is the same disk, so it doesn't replace `git push`. For all new krabice, write `backup = true` into `~/.config/krabice/config.toml`.
 
 `krabice website backup` lists them. To get one back, run `git clone <file> restored`.
 
@@ -157,7 +157,7 @@ Before `krabice update`, and when a newer `krabice` replaces a container, it als
 
 ## Updating
 
-`krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, and gives every krabice a new container. Running krabice restart. If T3 doesn't start in a new container, that krabice goes back to its old one. T3 itself gets newer only with a newer `krabice`.
+`krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, Node.js (with long-term support), npm, pnpm and uv, and recreates every krabice with them. Those that run stop for a moment. What is already the newest version isn't downloaded again. If T3 doesn't start in a new container, that krabice goes back to its old one. T3 itself gets newer only with a newer `krabice`.
 
 ## The sign-in for Claude Code
 

@@ -357,3 +357,15 @@ After every command, the tests also check that each printed command has a reason
 ### Not tested yet
 
 - What T3 shows for a task that a restart interrupted. That needs a real agent at work.
+
+## The third round of the owner's feedback (27 December 2026)
+
+| Test file | What is new in it |
+| --- | --- |
+| `test_screen.py` | What would change something is gray while krabice works, and looking around still works. Commands in the "Done" window have their own line. The ranges of the local network fit on one line at 80 columns. The number of backups |
+| `test_logic.py` | The list of commands fits into 24 lines, and each explanation into 10. The number of backups, also for settings files from before that option |
+| `test_projects.py` | `backup keep 1` asks before it deletes older backups. Node.js, npm, pnpm and uv come in their newest versions, and aren't downloaded again if there is nothing newer |
+| `test_update.py` | An installer that reports nothing newer keeps what is there. A changed installer always runs |
+| `test_ports.py` | Adding a port says how to see the port forwarders |
+
+All other tests ran again too. The new installers weren't tested with a wrong checksum.
