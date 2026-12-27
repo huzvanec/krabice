@@ -13,10 +13,10 @@ from conftest import SOURCE, run
 TOKEN = "fake-login-" + "x" * 70
 
 
-def template(world, name, text, **files):
-    folder = world.root / "config/krabice/templates" / name
+def template(world, name, text, agent=False, **files):
+    folder = world.root / "config/krabice" / ("agents" if agent else "templates") / name
     folder.mkdir(parents=True)
-    (folder / "template.toml").write_text(text)
+    (folder / ("agent.toml" if agent else "template.toml")).write_text(text)
     for file, content in files.items():
         (folder / file.replace("_", ".")).write_text(content)
 
@@ -32,7 +32,7 @@ def name(world):
         env = { AGENT_HOME = "{shared}/x", QUIET = "it's \\"quiet\\"" }
         home = { ".agent/skills" = "skills", ".agent/ABOUT.md" = "about", ".agent/config" = "config" }
         login = { command = ["fakeagent", "login"], variable = "FAKE_TOKEN", pattern = "fake-login-x{70}" }
-        ''', config="from the template", install_sh='''
+        ''', agent=True, config="from the template", install_sh='''
         set -e
         ls -A ~ /home/*/* 2>/dev/null | grep -c marker && exit 1
         curl -s -m 3 http://169.254.1.2:22 && exit 1

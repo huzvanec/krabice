@@ -1,4 +1,5 @@
-"""Templates add tools to a krabice. This file reads them, and knows no particular tool."""
+"""Descriptions of agents and tools that can be added to a krabice. This file reads them, and knows no
+particular one. Agents are in the folder `agents`, tools in `templates`. The owner can have both folders too."""
 
 import glob
 import re
@@ -10,8 +11,8 @@ from krabice import settings
 from krabice.common import CONFIG, DATA, HOME, KrabiceError, short
 from krabice.sites import parse_site
 
-BUILT_IN = Path(__file__).parent / "templates"
-OWN = CONFIG / "templates"
+PLACES = (CONFIG, Path(__file__).parent)  # the owner's own ones win over the ready-made ones
+FILES = {"agents": "agent.toml", "templates": "template.toml"}
 SHARED = DATA / "shared"
 INSIDE = Path("/opt/krabice")  # where a krabice sees shared tools
 LOGINS = DATA / "logins"
@@ -46,7 +47,7 @@ class Template:
     @property
     def agent(self) -> bool:
         """Agents are chosen on their own, because they need a sign-in."""
-        return bool(self.login)
+        return self.source.parent.name == "agents"
 
     @property
     def script_text(self) -> str:
@@ -68,17 +69,20 @@ KINDS = {"packages": list, "path": list, "sites": list, "env": dict, "home": dic
 
 
 def load(key: str) -> Template:
-    """A template of the owner wins over a ready-made one with the same name."""
-    source = next((base / key for base in (OWN, BUILT_IN) if (base / key / "template.toml").is_file()), None)
-    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", key) or key == "skills" or not source:
-        raise KrabiceError(f"There is no template called “{key}”. The templates are: {', '.join(keys())}")
-    where = short(source / "template.toml")
+    """An agent or a tool. They can't share a name, because each has one folder for all krabice."""
+    found = _files().get(key, [])
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", key) or key == "skills" or not found:
+        raise KrabiceError(f"There is no agent or template called “{key}”. The agents are: {', '.join(keys('agents'))}. "
+                           f"The templates are: {', '.join(keys('templates'))}")
+    if len({file.name for file in found}) > 1:
+        raise KrabiceError(f"“{key}” is the name of an agent and of a template. Rename one of them: {' or '.join(short(file.parent) for file in found)}")
+    source, where = found[0].parent, short(found[0])
 
     def wrong(option, problem):
         raise KrabiceError(f"{where}, option “{option}”: {problem}")
 
     try:
-        values = tomllib.loads((source / "template.toml").read_text())
+        values = tomllib.loads(found[0].read_text())
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
         raise KrabiceError(f"{where} isn't valid: {error}") from None
     for option, value in values.items():
@@ -88,6 +92,8 @@ def load(key: str) -> Template:
             wrong(option, f"this must be {settings.KINDS[KINDS[option]]}.")
         if KINDS[option] is list and not all(isinstance(item, str) for item in value):
             wrong(option, "this must be a list of texts.")
+    if bool(values.get("login")) != (found[0].name == FILES["agents"]):
+        wrong("login", "an agent needs a sign-in, and only agents have one. Agents are in the folder “agents”, tools in “templates”.")
     if values.get("shared", "") not in ("", "read", "write"):
         wrong("shared", "choose “read” or “write”.")
     for package in values.get("packages", []):
@@ -109,17 +115,28 @@ def load(key: str) -> Template:
     return Template(key=key, source=source, **{"name": key, **values})
 
 
-def keys() -> list[str]:
-    return sorted({path.parent.name for base in (BUILT_IN, OWN) for path in base.glob("*/template.toml")})
+def _files() -> dict[str, list[Path]]:
+    """All descriptions by name, the owner's own ones first."""
+    found: dict[str, list[Path]] = {}
+    for place in PLACES:
+        for folder, name in FILES.items():
+            for file in place.glob(f"{folder}/*/{name}"):
+                found.setdefault(file.parent.name, []).append(file)
+    return found
+
+
+def keys(kind: str = "") -> list[str]:
+    """All names, or those of the “agents” or “templates” only."""
+    return sorted(key for key, files in _files().items() if not kind or files[0].name == FILES[kind])
 
 
 def agents() -> list[Template]:
-    return [template for key in keys() if (template := load(key)).agent]
+    return [load(key) for key in keys("agents")]
 
 
 def tools() -> list[Template]:
     """Those that are ticked at first come first."""
-    found = [template for key in keys() if not (template := load(key)).agent]
+    found = [load(key) for key in keys("templates")]
     return sorted(found, key=lambda template: template.key not in settings.DEFAULTS["tools"]["templates"])
 
 

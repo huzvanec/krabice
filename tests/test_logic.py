@@ -293,6 +293,26 @@ def test_agents_and_tools_are_separate():
     assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == "Web development" and needed["pypi.org"] == "Python"
 
 
+def test_the_folder_decides_what_is_an_agent(tmp_path, monkeypatch):
+    monkeypatch.setattr(templates, "PLACES", (tmp_path, templates.PLACES[1]))
+
+    def write(kind, name, text):
+        (tmp_path / kind / name).mkdir(parents=True)
+        (tmp_path / kind / name / templates.FILES[kind]).write_text(text)
+
+    login = "login = { command = ['x'], variable = 'X', pattern = 'x' }"
+    write("agents", "mine", login)
+    write("templates", "tool", "packages = ['hello']")
+    assert [agent.key for agent in templates.agents()] == ["claude", "mine"] and templates.load("mine").agent
+    assert not templates.load("tool").agent and "tool" in templates.keys("templates") and "tool" not in templates.keys("agents")
+    write("agents", "no-login", "")
+    write("templates", "with-login", login)
+    write("templates", "claude", "packages = ['hello']")
+    for name, text in (("no-login", "needs a sign-in"), ("with-login", "needs a sign-in"), ("claude", "Rename one"), ("nothing", "The agents are")):
+        with pytest.raises(KrabiceError, match=text):
+            templates.load(name)
+
+
 def test_a_new_base_is_always_the_newest():
     today = "localhost/krabice:20261227"
     assert podman._next_tag(today, ["localhost/krabice:20261226-7"]) == today

@@ -52,9 +52,9 @@ krabice touchpad install template latex
 krabice touchpad install apt gnuplot
 ```
 
-Ready-made templates: `claude`, `java`, `android`, `latex` (small, from Debian), `latex-texlive` (your own TeX Live, read-only), `office` and `playwright`.
+Ready-made templates: `python`, `web`, `java21`, `java25`, `android`, `latex` (small, from Debian), `latex-texlive` (your own TeX Live, read-only), `office` and `playwright`.
 
-Your own templates go into `~/.config/krabice/templates/<name>/template.toml`. Use the ones in `krabice/templates/` as examples. `{shared}` in a template is its folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. Files in `~/.config/krabice/skills/` are readable in every krabice as skills for Claude Code.
+Your own templates go into `~/.config/krabice/templates/<name>/template.toml`. Use the ones in `krabice/templates/` as examples. An agent is described in the same way, but in `~/.config/krabice/agents/<name>/agent.toml`, as in `krabice/agents/`. `{shared}` in a template is its folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. Files in `~/.config/krabice/skills/` are readable in every krabice as skills for Claude Code.
 
 **Downloads are shared** by all krabice, in `~/.local/share/krabice/shared/cache`:
 
