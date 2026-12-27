@@ -1,3 +1,0 @@
-#!/bin/sh
-# The button "Stop box" in T3.
-exec box-idle stop

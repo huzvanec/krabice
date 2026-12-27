@@ -1,4 +1,4 @@
-"""The screen, driven by keys. The last test uses a real box."""
+"""The screen, driven by keys. The last test uses a real krabice."""
 
 import asyncio
 import sys
@@ -7,9 +7,9 @@ import pytest
 from conftest import run
 from textual.widgets import Tabs
 
-from box import boxes, cli, common, folders, screen, settings, templates
-from box.common import BoxError
-from box.questions import Choose, Dialog, Folder, Message
+from krabice import containers, cli, common, folders, screen, settings, templates
+from krabice.common import KrabiceError
+from krabice.questions import Choose, Dialog, Folder, Message
 
 ROWS = [
     {"name": "exams", "kind": "idle", "status": "idle for 20 min, stops in 40 min", "memory": 310e6, "address": "", "disk": 4e8},
@@ -20,7 +20,7 @@ WORK = {"project": "/home/anna/touchpad", "branch": "agent/hello", "path": "/x",
 
 @pytest.fixture
 def app(tmp_path, monkeypatch):
-    """The screen with two boxes that exist only here. `app.typed` collects the commands it runs."""
+    """The screen with two krabice that exist only here. `app.typed` collects the commands it runs."""
     for name in ("exams", "touchpad"):
         values = settings.defaults()
         values["t3"].update(name=name, port=4101)
@@ -28,15 +28,15 @@ def app(tmp_path, monkeypatch):
         (tmp_path / f"{name}.toml").write_text(settings.new_document(values))
     for module in (settings, common):
         monkeypatch.setattr(module, "settings_file", lambda name: tmp_path / f"{name}.toml")
-    monkeypatch.setattr(settings, "box_data", lambda name: tmp_path / name)
+    monkeypatch.setattr(settings, "data_folder", lambda name: tmp_path / name)
     monkeypatch.setattr(settings, "names", lambda: ["exams", "touchpad"])
-    monkeypatch.setattr(boxes, "overview", lambda disk=True: [dict(row) for row in ROWS])
-    monkeypatch.setattr(boxes, "sync_all", lambda: [])
+    monkeypatch.setattr(containers, "overview", lambda disk=True: [dict(row) for row in ROWS])
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
     monkeypatch.setattr(folders, "SYSTEM", [])  # the test's folders are in /tmp
-    monkeypatch.setattr(boxes, "is_open", lambda name, info: True)
+    monkeypatch.setattr(containers, "is_open", lambda name, info: True)
     monkeypatch.setattr(screen.podman, "inspect", lambda name: {})
-    monkeypatch.setattr(boxes, "branches", lambda name: {"left": [WORK]})
-    made = screen.BoxApp()
+    monkeypatch.setattr(containers, "branches", lambda name: {"left": [WORK]})
+    made = screen.KrabiceApp()
     made.typed = []
     monkeypatch.setattr(cli, "dispatch", lambda words, kind: made.typed.append(words))
     return made
@@ -62,7 +62,7 @@ def text(app):
 def test_overview(app):
     async def steps(press, pilot):
         shown = text(app)
-        for part in ("exams", "idle for 20 min, stops in 40 min", "310 MB", "1.2 GB", "1 agent busy", "I stop all idle boxes"):
+        for part in ("exams", "idle for 20 min, stops in 40 min", "310 MB", "1.2 GB", "1 agent busy", "I stop all idle krabice"):
             assert part in shown
         assert all(len(line) <= 80 for line in shown.splitlines())
         await press("o")
@@ -71,9 +71,9 @@ def test_overview(app):
     drive(app, steps)
 
 
-def test_only_idle_boxes_are_stopped(app, monkeypatch):
+def test_only_idle_krabice_are_stopped(app, monkeypatch):
     stopped = []
-    monkeypatch.setattr(boxes, "stop", stopped.append)
+    monkeypatch.setattr(containers, "stop", stopped.append)
 
     async def steps(press, pilot):
         await press("i")
@@ -100,7 +100,7 @@ def test_tabs_and_changes(app):
         await press("right", "enter", *"5173", "enter")
         assert app.typed.pop() == ["touchpad", "port", "add", "5173"]
         await press("right")
-        assert "Sign in this browser again" in text(app) and "Save as default for new boxes" in text(app)
+        assert "Sign in this browser again" in text(app) and "Save as default for new krabice" in text(app)
         await press("right")
         assert "agent@touchpad.invalid" in text(app)
         await press("right")
@@ -127,7 +127,7 @@ def test_question_and_problem_from_a_command(app, monkeypatch):
     def command(words, kind):
         given = kind(words)
         answers.append(given.confirm("Really?"))
-        raise BoxError("The [t3] port is taken.")
+        raise KrabiceError("The [t3] port is taken.")
 
     monkeypatch.setattr(cli, "dispatch", command)
 
@@ -162,7 +162,7 @@ def test_one_thing_at_a_time(app, monkeypatch):
     drive(app, steps)
 
 
-def test_new_box_with_only_enter(app, tmp_path, monkeypatch):
+def test_new_krabice_with_only_enter(app, tmp_path, monkeypatch):
     project = tmp_path / "My Project"
     (project / "src").mkdir(parents=True)
     monkeypatch.chdir(project)
@@ -180,7 +180,7 @@ def test_new_box_with_only_enter(app, tmp_path, monkeypatch):
     drive(app, steps)
 
 
-def test_new_box_with_other_answers(app, tmp_path, monkeypatch):
+def test_new_krabice_with_other_answers(app, tmp_path, monkeypatch):
     (tmp_path / "code/bluetooth").mkdir(parents=True)
     monkeypatch.chdir(tmp_path / "code")
     monkeypatch.setattr(templates, "LOGINS", tmp_path)
@@ -214,27 +214,27 @@ def test_nothing_is_created_after_escape(app, monkeypatch, tmp_path):
 REAL = """
 import asyncio, sys
 sys.path.insert(0, {source!r})
-from box import screen
-app = screen.BoxApp()
+from krabice import screen
+app = screen.KrabiceApp()
 async def wait(pilot, check, seconds=40):
     for _ in range(seconds * 5):
         await pilot.pause(0.2)
         if check():
             await pilot.pause(0.5)  # a new dialog needs a moment before it takes keys
             return
-    raise SystemExit(f"waited for nothing after {{done}}, {{app.boxes}}: {{app.job!r}} {{app.result!r}} {{app.screen}} {{list(app.log_lines)[-5:]}}")
-def kind(): return app.boxes[0]["kind"] if app.boxes else ""
+    raise SystemExit(f"waited for nothing after {{done}}, {{app.krabice}}: {{app.job!r}} {{app.result!r}} {{app.screen}} {{list(app.log_lines)[-5:]}}")
+def kind(): return app.krabice[0]["kind"] if app.krabice else ""
 def free(): return not app.job
 async def main():
     async with app.run_test(size=(80, 24)) as pilot:
-        await wait(pilot, lambda: free() and app.boxes == [])
+        await wait(pilot, lambda: free() and app.krabice == [])
         await pilot.press("enter")
         await pilot.pause(0.5)
         await pilot.press("enter", "home", *["delete"] * 9, *{name!r}, "enter", *["enter"] * 5)
-        await wait(pilot, lambda: free() and app.boxes and isinstance(app.screen, screen.Message))
+        await wait(pilot, lambda: free() and app.krabice and isinstance(app.screen, screen.Message))
         await pilot.press("enter")
         await wait(pilot, lambda: isinstance(app.screen, screen.Home))
-        done.append(f"created {{app.boxes[0]['name']}} {{kind()}}")
+        done.append(f"created {{app.krabice[0]['name']}} {{kind()}}")
         await pilot.press("o")
         await wait(pilot, lambda: isinstance(app.screen, screen.Message))
         await pilot.press("enter")
@@ -252,7 +252,7 @@ print(*done, sep=chr(10))
 """
 
 
-def test_real_box(world):
+def test_real_krabice(world):
     project, name = world.folder("project"), f"t{world.id}-real"
     run("git", "init", "-q", project)
     world.names.append(name)

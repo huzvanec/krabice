@@ -1,4 +1,4 @@
-"""What a box can reach. Every target is first reached from outside, else a block proves nothing."""
+"""What a krabice can reach. Every target is first reached from outside, else a block proves nothing."""
 
 import re
 import socket
@@ -6,7 +6,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from box.network import computer_addresses
+from krabice.network import computer_addresses
 from conftest import run
 
 
@@ -57,10 +57,10 @@ def test_computer_is_blocked(world, name, server):
     for address in own6:
         assert run("bash", "-c", fetch(f"[{address}]", server)).stdout == "computer"
     # Prove that Podman's own address leads to the computer, with a container without rules.
-    open_box = run("podman", "run", "--rm", "--label", "box.test=1", "--network=pasta", "--entrypoint", "bash",
-                   run("podman", "container", "inspect", "-f", "{{.Image}}", f"box-{name}").stdout.strip(),
+    open_krabice = run("podman", "run", "--rm", "--label", "krabice.test=1", "--network=pasta", "--entrypoint", "bash",
+                   run("podman", "container", "inspect", "-f", "{{.Image}}", f"krabice-{name}").stdout.strip(),
                    "-c", fetch("169.254.1.2", server))
-    assert open_box.stdout == "computer", open_box.stderr
+    assert open_krabice.stdout == "computer", open_krabice.stderr
     targets = own4 + [f"[{a}]" for a in own6] + ["169.254.1.2", "host.containers.internal"]
     for address in targets:
         assert world.agent(name, fetch(address, server)).stdout == "", address
@@ -77,52 +77,52 @@ def test_internet_mode(world, name):
 
 
 def test_blacklist(world, name):
-    world.box(name, "net", "blacklist", "add", "https://example.com/some/page")
+    world.krabice(name, "net", "blacklist", "add", "https://example.com/some/page")
     assert not reaches(world, name, "example.com") and not reaches(world, name, "www.example.com")
     assert reaches(world, name, "github.com")
-    world.box(name, "net", "mode", "everything")
+    world.krabice(name, "net", "mode", "everything")
     assert not reaches(world, name, "example.com") and reaches(world, name, "github.com")
-    world.box(name, "net", "blacklist", "add", "1.1.1.1")
+    world.krabice(name, "net", "blacklist", "add", "1.1.1.1")
     assert not reaches(world, name, "1.1.1.1") and reaches(world, name, "1.0.0.1")
-    world.box(name, "net", "blacklist", "remove", "1.1.1.1")
+    world.krabice(name, "net", "blacklist", "remove", "1.1.1.1")
     assert reaches(world, name, "1.1.1.1")
-    world.box(name, "net", "blacklist", "remove", "example.com")
+    world.krabice(name, "net", "blacklist", "remove", "example.com")
     assert reaches(world, name, "example.com")
 
 
 def test_everything_mode_reaches_the_computer(world, name, server):
-    world.box(name, "net", "mode", "everything")
+    world.krabice(name, "net", "mode", "everything")
     assert world.agent(name, fetch("169.254.1.2", server)).stdout == "computer"
-    world.box(name, "net", "mode", "internet")
+    world.krabice(name, "net", "mode", "internet")
     assert world.agent(name, fetch("169.254.1.2", server)).stdout == ""
 
 
 def test_selected_mode(world, name):
-    world.box(name, "net", "mode", "selected")
+    world.krabice(name, "net", "mode", "selected")
     assert not reaches(world, name, "github.com") and not reaches(world, name, "1.1.1.1")
-    world.box(name, "net", "whitelist", "add", "github.com")
+    world.krabice(name, "net", "whitelist", "add", "github.com")
     assert reaches(world, name, "github.com") and reaches(world, name, "api.github.com")
     assert not reaches(world, name, "example.com")
-    # by address: known from outside, never asked in the box
+    # by address: known from outside, never asked in the krabice
     address = socket.gethostbyname("example.com")
     assert run("curl", "-s", "-m", "10", "-o", "/dev/null", f"http://{address}/").returncode == 0
     assert world.agent(name, f"curl -s -m 5 http://{address}/").returncode != 0
-    world.box(name, "net", "whitelist", "add", "1.1.1.1")
+    world.krabice(name, "net", "whitelist", "add", "1.1.1.1")
     assert reaches(world, name, "1.1.1.1")
     # the blacklist wins, also inside a whitelisted site
-    world.box(name, "net", "blacklist", "add", "example.net")
-    world.box(name, "net", "blacklist", "add", "api.github.com")
+    world.krabice(name, "net", "blacklist", "add", "example.net")
+    world.krabice(name, "net", "blacklist", "add", "api.github.com")
     assert reaches(world, name, "github.com") and not reaches(world, name, "api.github.com")
-    assert "blacklist always wins" in world.box(name, "net", "whitelist", "add", "raw.example.net").text
-    world.box(name, "net", "whitelist", "remove", "github.com")
+    assert "blacklist always wins" in world.krabice(name, "net", "whitelist", "add", "raw.example.net").text
+    world.krabice(name, "net", "whitelist", "remove", "github.com")
     assert not reaches(world, name, "github.com")
-    world.box(name, "net", "mode", "internet")
+    world.krabice(name, "net", "mode", "internet")
 
 
 def test_agent_cannot_change_the_rules(world, name):
     result = world.agent(name, """
-        nft flush ruleset 2>&1; nft add rule inet box out accept 2>&1
-        pkill dnsmasq; kill -9 $(cat /run/box/dns.pid); echo x > /run/box/dns.conf
+        nft flush ruleset 2>&1; nft add rule inet krabice out accept 2>&1
+        pkill dnsmasq; kill -9 $(cat /run/krabice/dns.pid); echo x > /run/krabice/dns.conf
         ip link 2>&1; ip addr add 10.9.9.9/24 dev lo; unshare -Un true 2>/dev/null
         grep CapEff /proc/self/status; pgrep -c dnsmasq""")
     assert "CapEff:\t0000000000000000" in result.stdout
@@ -133,7 +133,7 @@ def test_agent_cannot_change_the_rules(world, name):
     assert world.agent(name, fetch("169.254.1.2", 22)).returncode != 0
 
 
-def test_other_box_is_out_of_reach(world, name, server):
+def test_other_krabice_is_out_of_reach(world, name, server):
     other = world.new("other", world.folder("beta"))
     port = int(re.search(r"port = (\d+)", world.settings(other).read_text())[1])
     assert run("curl", "-s", "-o", "/dev/null", f"http://127.0.0.1:{port}/").returncode == 0
@@ -143,14 +143,14 @@ def test_other_box_is_out_of_reach(world, name, server):
     # T3 pages are published on 127.0.0.1 only
     for address in computer_addresses():
         assert run("curl", "-s", "-m", "4", f"http://{address}:{port}/").returncode != 0
-    world.box(other, "delete", "--yes")
+    world.krabice(other, "delete", "--yes")
 
 
-def test_broken_rules_stop_the_box(world, name, tmp_path):
-    world.box(name, "stop")
+def test_broken_rules_stop_the_krabice(world, name, tmp_path):
+    world.krabice(name, "stop")
     fake = tmp_path / "nft"
     fake.write_text("#!/bin/sh\necho broken >&2; exit 1\n")
     fake.chmod(0o755)
-    result = world.box(name, "open", ok=False, env={"PATH": f"{tmp_path}:{world.env['PATH']}"})
+    result = world.krabice(name, "open", ok=False, env={"PATH": f"{tmp_path}:{world.env['PATH']}"})
     assert "network rules" in result.text
     assert not world.running(name)

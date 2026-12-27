@@ -1,0 +1,61 @@
+"""New versions for all krabice: the base, the agents' programs, and every container."""
+
+from krabice import containers, podman, settings, templates, tools
+from krabice.common import KrabiceError, data_folder, lock
+from krabice.podman import container, run
+
+
+def programs() -> list[templates.Template]:
+    """Agent programs and other shared tools that krabice itself installed."""
+    found = [templates.load(key) for key in templates.keys()]
+    return [template for template in found if template.shared == "read" and template.script and template.shared_folder.exists()]
+
+
+def update(tell, keep_old: bool = False) -> bool:
+    """Update everything. A krabice where it fails keeps its old container. Returns whether all went well."""
+    base = podman.new_base()
+    for template in programs():
+        tools.renew(template)
+        tell(f"{template.name} is up to date.")
+    good = True
+    for name in settings.names():
+        try:
+            changed = update_one(name, base)
+            tell(f"{name} is updated." if changed else f"{name} was never opened. It starts with the new version.")
+        except KrabiceError as error:
+            good = False
+            tell(f"{name} couldn't be updated and keeps its old version:\n  {error}")
+    if keep_old:
+        tell("The old base is kept, as you asked.")
+    elif left := podman.remove_old_bases():
+        tell(f"The old base stays, because a krabice still uses it: {', '.join(left)}")
+    return good
+
+
+def update_one(name: str, image: str) -> bool:
+    """Replace the container, and check that T3 starts in the new one. Otherwise go back to the old one."""
+    with lock(name):
+        values, before = settings.load_working(name), podman.inspect(name)
+        if not before:
+            return False
+        was_open, notes, old = containers.is_open(name, before), containers.state(name), f"{name}.old"
+        containers._stop(name)
+        if run("podman", "container", "exists", container(old)).returncode == 0:  # an update was interrupted
+            run("podman", "rm", "--force", "--time", "0", container(old), check="An old container couldn't be removed.")
+        saved = tools.back_up_t3(name, containers.t3_data(name))
+        for template in tools.chosen(values):
+            tools.fill(template)
+        containers.mount(name, [])
+        containers.ensure_container(name, values, image)
+        try:
+            containers.start(name, values)
+        except BaseException:
+            run("podman", "rm", "--force", "--time", "0", container(name))
+            run("podman", "rename", container(old), container(name), check="The old container couldn't be renamed back.")
+            tools.restore_t3(saved, containers.t3_data(name))
+            containers.write_file(data_folder(name) / "state.json", containers.json.dumps(notes))
+            raise
+        run("podman", "rm", container(old), check="The old container couldn't be removed.")
+        if not was_open:
+            containers._stop(name)
+        return True

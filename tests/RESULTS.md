@@ -1,5 +1,7 @@
 # Test results
 
+`box` is now called `krabice`. The results of rounds 1 to 4 keep the old name.
+
 ## Round 1: experiments (26 December 2026)
 
 Run as `boxtest`, an ordinary user without `sudo`, in its own login session. All containers, images and folders were made for the tests and removed afterwards.

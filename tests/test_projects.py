@@ -1,4 +1,4 @@
-"""Git protection and backups, and downloads shared by several boxes."""
+"""Git protection and backups, and downloads shared by several krabice."""
 
 import re
 
@@ -52,15 +52,15 @@ def test_git_still_works(world, name):
 
 
 def test_backup(world, name):
-    backups = world.root / "data/box/backups" / name
+    backups = world.root / "data/krabice/backups" / name
     before = set(backups.glob("*.bundle"))
     assert len(before) == 2  # made at the first open: the project and the one inside
-    world.box(name, "stop")
-    world.box(name, "open")
+    world.krabice(name, "stop")
+    world.krabice(name, "open")
     after = set(backups.glob("*.bundle"))
     assert len(after - before) == 2
-    world.box(name, "stop")
-    world.box(name, "open")
+    world.krabice(name, "stop")
+    world.krabice(name, "open")
     assert set(backups.glob("*.bundle")) == after  # nothing changed, nothing saved
     newest = max(p for p in after if p.name.startswith("alpha-"))
     restored = world.root / "restored"
@@ -73,10 +73,10 @@ def test_backup(world, name):
 
 def test_shared_downloads(world, name):
     other = world.new("second", world.folder("beta"))
-    cache = world.root / "data/box/shared/cache"
-    for box, folder in ((name, "alpha"), (other, "beta")):
-        result = world.agent(box, f"""
-            set -e; . /run/box/env; cd {world.work}/{folder}; mkdir js py; cd js
+    cache = world.root / "data/krabice/shared/cache"
+    for krabice, folder in ((name, "alpha"), (other, "beta")):
+        result = world.agent(krabice, f"""
+            set -e; . /run/krabice/env; cd {world.work}/{folder}; mkdir js py; cd js
             echo '{{"name":"x","dependencies":{{"is-odd":"3.0.1"}}}}' > package.json; pnpm install --silent
             node -e 'console.log(require("is-odd")(3))'
             cd ../py; uv venv -q; uv pip install -q six; .venv/bin/python -c 'import six; print(six.__file__)'
@@ -86,19 +86,19 @@ def test_shared_downloads(world, name):
         assert str(cache / "npm") in result.stdout and "../../../dists" in result.stdout
     link = (world.work / "beta/py/.venv").glob("lib/*/site-packages/six.py")
     assert next(link).resolve().is_relative_to(cache)  # stored once, only linked
-    # Deleting a box removes its Gradle folder, but never follows a planted link
+    # Deleting a krabice removes its Gradle folder, but never follows a planted link
     private = world.folder("private")
     (private / other).mkdir()
     (private / other / "secret").write_text(MARKER)
-    world.agent(other, f"cd {cache}/gradle && mv boxes old && ln -s {private} boxes")
-    world.box(other, "delete", "--yes")
+    world.agent(other, f"cd {cache}/gradle && mv krabice old && ln -s {private} krabice")
+    world.krabice(other, "delete", "--yes")
     assert (private / other / "secret").read_text() == MARKER
-    world.agent(name, f"cd {cache}/gradle && rm boxes && mv old boxes")
+    world.agent(name, f"cd {cache}/gradle && rm krabice && mv old krabice")
 
 
 def test_delete_removes_the_gradle_folder_and_keeps_backups(world, name):
-    gradle = world.root / "data/box/shared/cache/gradle"
-    assert (gradle / "boxes" / name).is_dir() and (gradle / "files-2.1").is_dir()
-    world.box(name, "delete", "--yes")
-    assert not (gradle / "boxes" / name).exists() and (gradle / "files-2.1").is_dir()
-    assert re.search("alpha-", " ".join(p.name for p in (world.root / "data/box/backups" / name).iterdir()))
+    gradle = world.root / "data/krabice/shared/cache/gradle"
+    assert (gradle / "krabice" / name).is_dir() and (gradle / "files-2.1").is_dir()
+    world.krabice(name, "delete", "--yes")
+    assert not (gradle / "krabice" / name).exists() and (gradle / "files-2.1").is_dir()
+    assert re.search("alpha-", " ".join(p.name for p in (world.root / "data/krabice/backups" / name).iterdir()))

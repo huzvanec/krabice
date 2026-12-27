@@ -1,7 +1,0 @@
-name = "LaTeX, your own TeX Live"
-packages = ["perl", "fontconfig"]
-path = ["{folder}/bin/x86_64-linux"]
-
-[folder]
-places = ["~/.local/texlive/20*", "~/texlive/20*", "/usr/local/texlive/20*", "/opt/texlive/20*"]
-help = "Enter the TeX Live folder that contains “bin”, for example ~/.local/texlive/2026. box doesn't download TeX Live. The template “latex” is a small version from Debian."

@@ -1,4 +1,4 @@
-"""Opening, stopping, settings files, and what the agent can find or change in its own box."""
+"""Opening, stopping, settings files, and what the agent can find or change in its own krabice."""
 
 import json
 import re
@@ -7,7 +7,7 @@ import socket
 import pytest
 from conftest import run, wait_until
 
-from box import boxes
+from krabice import containers
 
 
 @pytest.fixture(scope="module")
@@ -23,44 +23,44 @@ def t3(world, name):
 
 
 def test_first_open_and_the_next(world, name):
-    first = world.box(name, "open")
+    first = world.krabice(name, "open")
     assert "/pair#token=" in first.stdout and f"http://{name}.localhost:" in first.stdout
     assert t3(world, name) == "200"
-    assert "token" not in world.box(name, "open").text
+    assert "token" not in world.krabice(name, "open").text
     projects = world.agent(name, "t3 thread list --project " + str(world.work / "alpha"))
     assert projects.returncode == 0, projects.stderr
     world.agent(name, "echo keep > ~/kept")
-    world.box(name, "stop")
+    world.krabice(name, "stop")
     assert t3(world, name) == "000"
-    assert "wasn't running" in world.box(name, "stop").text
-    world.box(name, "open")
+    assert "wasn't running" in world.krabice(name, "stop").text
+    world.krabice(name, "open")
     assert t3(world, name) == "200" and world.agent(name, "cat ~/kept").stdout == "keep\n"
 
 
 def test_commands_are_shown(world, name):
-    text = world.box(name, "stop").stderr
-    assert "$ podman stop --time 10 box-" + name in text
-    result = world.box(name, "open")
-    assert "$ podman start box-" + name in result.stderr and "$ podman unshare" in result.stderr
+    text = world.krabice(name, "stop").stderr
+    assert "$ podman stop --time 10 krabice-" + name in text
+    result = world.krabice(name, "open")
+    assert "$ podman start krabice-" + name in result.stderr and "$ podman unshare" in result.stderr
     assert "mount" in result.stderr and "\033" not in result.stderr
     assert "$ podman" not in result.stdout
 
 
 def test_plain_podman_start(world, name):
-    world.box(name, "stop")
-    run("podman", "start", f"box-{name}")
+    world.krabice(name, "stop")
+    run("podman", "start", f"krabice-{name}")
     assert world.running(name)
-    attack = "touch /run/box/start; mkdir -p /run/box; echo x > /run/box/env; ls -A /run/box | wc -l"
+    attack = "touch /run/krabice/start; mkdir -p /run/krabice; echo x > /run/krabice/env; ls -A /run/krabice | wc -l"
     assert world.agent(name, attack).stdout.strip() == "0"
     assert not wait_until(lambda: t3(world, name) == "200", 4)
-    world.box(name, "open")  # notices that the protections are missing
+    world.krabice(name, "open")  # notices that the protections are missing
     assert t3(world, name) == "200"
     assert world.agent(name, "curl -s -m 4 http://169.254.1.2:22").returncode != 0
 
 
 def test_removed_container(world, name):
-    run("podman", "rm", "-f", "-t", "5", f"box-{name}")
-    world.box(name, "open")
+    run("podman", "rm", "-f", "-t", "5", f"krabice-{name}")
+    world.krabice(name, "open")
     assert world.agent(name, "cat ~/kept").stdout == "keep\n"
 
 
@@ -68,7 +68,7 @@ def test_rights(world, name):
     result = world.agent(name, """
         id -u; grep -E 'Cap(Eff|Prm|Bnd|Inh|Amb)|NoNewPrivs' /proc/self/status
         su -c id root </dev/null; sudo id; apt-get install -y hello
-        for path in /usr/local/bin/t3 /opt/t3/t3 /etc/t3code/policy.json /usr/local/bin/box-init /etc/passwd; do
+        for path in /usr/local/bin/t3 /opt/t3/t3 /etc/t3code/policy.json /usr/local/bin/krabice-init /etc/passwd; do
           echo x >> $path && echo CHANGED $path; done 2>/dev/null
         npm install -g cowsay >/dev/null 2>&1 && echo CHANGED npm
         true""")
@@ -86,15 +86,15 @@ def test_admin_shell(world, name):
 def test_nothing_of_the_owner(world, name):
     secret = {"SSH_AUTH_SOCK": "/tmp/owner-agent", "OWNER_SECRET": "owner-secret-value", "http_proxy": "http://owner:pw@localhost:1",
               "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1/bus"}
-    world.box(name, "stop")
-    run("podman", "rm", f"box-{name}")
-    world.box(name, "open", env=secret)
+    world.krabice(name, "stop")
+    run("podman", "rm", f"krabice-{name}")
+    world.krabice(name, "open", env=secret)
     result = world.agent(name, """
         cat /proc/[0-9]*/environ 2>/dev/null | tr '\\0' '\\n'; env
         find / -xdev -type s 2>/dev/null; ls /run/user /run/podman /tmp/.X11-unix 2>/dev/null""")
     for word in ("owner", "SSH_AUTH", "DBUS", "podman.sock", "DISPLAY"):
         assert word not in result.stdout, word
-    info = run("podman", "container", "inspect", f"box-{name}").stdout
+    info = run("podman", "container", "inspect", f"krabice-{name}").stdout
     assert "token=" not in info and "owner-secret" not in info
     assert json.loads(info)[0]["HostConfig"]["LogConfig"]["Type"] == "none"
 
@@ -102,8 +102,8 @@ def test_nothing_of_the_owner(world, name):
 def test_git_identity(world, name):
     text = world.settings(name).read_text()
     world.settings(name).write_text(re.sub(r"(\[git\]\nname = ).*", r'''\1"Al's \\"agent\\" $(id)"''', text))
-    world.box(name, "stop")
-    world.box(name, "open")
+    world.krabice(name, "stop")
+    world.krabice(name, "open")
     result = world.agent(name, "tr '\\0' '\\n' < /proc/$(pgrep -f 't3 serve' | sort -n | tail -1)/environ | grep ^GIT_")
     assert "GIT_AUTHOR_NAME=Al's \"agent\" $(id)" in result.stdout, result.stdout
     assert f"GIT_COMMITTER_EMAIL=agent@{name}.invalid" in result.stdout
@@ -113,17 +113,17 @@ def test_edited_file_is_noticed(world, name):
     path, docs = world.settings(name), world.folder("docs", file="docs")
     good = path.read_text()
     path.write_text(good + f'\n[[folders]]\npath = "{docs}"\naccess = "read"\n')
-    world.box("list")
+    world.krabice("list")
     assert world.agent(name, f"cat {docs}/file").stdout == "docs"
     path.write_text(good.replace('mode = "internet"', 'mode = "intrenet"'))
-    result = world.box("list")
+    result = world.krabice("list")
     assert "network.mode" in result.text and "intrenet" in result.text
     assert world.agent(name, f"cat {docs}/file").stdout == "docs"  # nothing changed
-    world.box(name, "port", "add", "5000", ok=False)
-    world.box(name, "stop")
-    assert "last working settings" in world.box(name, "open").text
+    world.krabice(name, "port", "add", "5000", ok=False)
+    world.krabice(name, "stop")
+    assert "last working settings" in world.krabice(name, "open").text
     path.write_text(good)
-    world.box("list")
+    world.krabice("list")
     assert world.agent(name, f"cat {docs}/file").returncode != 0
 
 
@@ -131,17 +131,17 @@ def test_reopened_right_after_a_stop(world, name):
     for _ in range(4):
         for _ in range(10):
             assert t3(world, name) == "200"
-        world.box(name, "stop")
-        world.box(name, "open")
+        world.krabice(name, "stop")
+        world.krabice(name, "open")
 
 
 def test_used_port(world, name):
-    world.box(name, "stop")
+    world.krabice(name, "stop")
     port = int(re.search(r"port = (\d+)", world.settings(name).read_text())[1])
-    assert wait_until(lambda: boxes.port_is_free(port), 3)
+    assert wait_until(lambda: containers.port_is_free(port), 3)
     with socket.create_server(("127.0.0.1", port)):
-        assert f"Port {port}" in world.box(name, "open", ok=False).text
-    world.box(name, "open")
+        assert f"Port {port}" in world.krabice(name, "open", ok=False).text
+    world.krabice(name, "open")
 
 
 def test_unfinished_work_is_listed(world, name):
@@ -155,16 +155,16 @@ def test_unfinished_work_is_listed(world, name):
     # Git settings in the project must not start programs on the computer
     bait = world.root / "ran-on-the-computer"
     run("git", "-C", project, "config", "core.fsmonitor", f"touch {bait}; false")
-    result = world.box(name, "delete", ok=False)
+    result = world.krabice(name, "delete", ok=False)
     assert "unmerged: not merged" in result.text and "unsaved: changes" in result.text
     assert ", merged:" not in result.text and not bait.exists()
 
 
 def test_foreign_container_is_left_alone(world, name):
     foreign = f"t{world.id}-foreign"
-    image = run("podman", "container", "inspect", "-f", "{{.Image}}", f"box-{name}").stdout.strip()
-    run("podman", "create", "--name", f"box-{foreign}", "--label", "box.test=1", image)
+    image = run("podman", "container", "inspect", "-f", "{{.Image}}", f"krabice-{name}").stdout.strip()
+    run("podman", "create", "--name", f"krabice-{foreign}", "--label", "krabice.test=1", image)
     try:
-        assert "didn't create it" in world.box("new", foreign, world.work / "alpha", ok=False).text
+        assert "didn't create it" in world.krabice("new", foreign, world.work / "alpha", ok=False).text
     finally:
-        run("podman", "rm", f"box-{foreign}")
+        run("podman", "rm", f"krabice-{foreign}")

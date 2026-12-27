@@ -6,21 +6,21 @@ from pathlib import Path
 
 import pytest
 
-from box import cli, common, folders, network, settings
-from box.common import BoxError
-from box.sites import covers, parse_site
+from krabice import cli, common, folders, network, settings
+from krabice.common import KrabiceError
+from krabice.sites import covers, parse_site
 
 
 @pytest.fixture(autouse=True)
 def own_home(tmp_path, monkeypatch):
     home = tmp_path / "anna"
-    for path in ("code/touchpad", ".ssh", ".config/niri", ".config/box", ".local/share/box"):
+    for path in ("code/touchpad", ".ssh", ".config/niri", ".config/krabice", ".local/share/krabice"):
         (home / path).mkdir(parents=True)
     for module in (common, folders, settings):
         monkeypatch.setattr(module, "HOME", home, raising=False)
-        monkeypatch.setattr(module, "CONFIG", home / ".config/box", raising=False)
-        monkeypatch.setattr(module, "DATA", home / ".local/share/box", raising=False)
-    monkeypatch.setattr(folders, "PRIVATE", [home / ".ssh", home / ".config/box", home / ".local/share/box"])
+        monkeypatch.setattr(module, "CONFIG", home / ".config/krabice", raising=False)
+        monkeypatch.setattr(module, "DATA", home / ".local/share/krabice", raising=False)
+    monkeypatch.setattr(folders, "PRIVATE", [home / ".ssh", home / ".config/krabice", home / ".local/share/krabice"])
     monkeypatch.setattr(folders, "STARTS_PROGRAMS", [home / ".config"])
     monkeypatch.setattr(folders, "SYSTEM", [Path("/etc"), Path("/usr"), Path("/proc")])
     return home
@@ -53,7 +53,7 @@ def test_sites(typed, stored):
     "x;}.com", "http://[broken", "https://",
 ])
 def test_refused_sites(typed):
-    with pytest.raises(BoxError):
+    with pytest.raises(KrabiceError):
         parse_site(typed)
 
 
@@ -66,7 +66,7 @@ def test_covers():
 
 @pytest.mark.parametrize("name", ["", "A", "1a", "a b", "a/b", "../x", "a.b", "-a", "a-", "new", "help", "a\n", "x" * 41, "ä"])
 def test_refused_names(name):
-    with pytest.raises(BoxError):
+    with pytest.raises(KrabiceError):
         common.check_name(name)
 
 
@@ -94,7 +94,7 @@ def test_firewall_order():
 def test_resolver():
     chosen = {"mode": "selected", "whitelist": ["github.com", "bad.org", "1.2.3.4"], "blacklist": ["bad.org", "x.github.com"]}
     text = network.resolver(chosen)
-    assert "server=/github.com/169.254.1.1" in text and "nftset=/github.com/4#inet#box#names" in text
+    assert "server=/github.com/169.254.1.1" in text and "nftset=/github.com/4#inet#krabice#names" in text
     assert "address=/x.github.com/" in text and "server=/bad.org" not in text and "1.2.3.4" not in text
     assert "\nserver=169" not in text
     assert "server=169.254.1.1" in network.resolver({**chosen, "mode": "internet"})
@@ -113,11 +113,11 @@ mode = "internet"
 
 @pytest.fixture
 def file(own_home, monkeypatch):
-    monkeypatch.setattr(settings, "settings_file", lambda name: own_home / f".config/box/boxes/{name}.toml")
-    monkeypatch.setattr(settings, "box_data", lambda name: own_home / f".local/share/box/boxes/{name}")
+    monkeypatch.setattr(settings, "settings_file", lambda name: own_home / f".config/krabice/krabice/{name}.toml")
+    monkeypatch.setattr(settings, "data_folder", lambda name: own_home / f".local/share/krabice/krabice/{name}")
 
     def write(text):
-        path = own_home / ".config/box/boxes/touchpad.toml"
+        path = own_home / ".config/krabice/krabice/touchpad.toml"
         path.parent.mkdir(exist_ok=True)
         path.write_text(text)
         return path
@@ -129,7 +129,7 @@ def test_missing_options_and_comments(file, own_home):
     values = settings.load("touchpad")
     assert values["idle"] == "1h" and values["t3"]["name"] == "touchpad" and values["folders"] == []
     settings.change("touchpad", lambda d: settings.add_entry(d, "folders", {"path": "~/code/touchpad", "access": "read"}))
-    settings.change("touchpad", lambda d: settings.add_entry(d, "ports", {"box": 5173, "computer": 5173}))
+    settings.change("touchpad", lambda d: settings.add_entry(d, "ports", {"krabice": 5173, "computer": 5173}))
     values = settings.change("touchpad", lambda d: settings.set_option(d, "network.mode", "selected"))
     assert values.folders == [{"path": str(own_home / "code/touchpad"), "readonly": True}]
     text = path.read_text()
@@ -155,8 +155,8 @@ def test_unknown_option_is_kept(file):
     ("idle = '5m'", "idle"), ("idle = 3", "idle"), ("version = 9", "newer"), ("version = true", "version"),
     ("idle = ", "line 1"), ("folders = [{ path = 'code' }]", "folders.path"), ("folders = 'x'", "folders"),
     ("folders = [{ path = '~/../bob' }]", "folders.path"), ("folders = [{ path = '~/a', access = 'all' }]", "folders.access"),
-    ("ports = [{ box = 0, computer = 5000 }]", "ports.box"), ("ports = [{ box = 80, computer = 80 }]", "1024"),
-    ("ports = [{ box = 1, computer = 4101 }]", "4101"), ("network = 3\nidle='1h'", "network"),
+    ("ports = [{ krabice = 0, computer = 5000 }]", "ports.krabice"), ("ports = [{ krabice = 80, computer = 80 }]", "1024"),
+    ("ports = [{ krabice = 1, computer = 4101 }]", "4101"), ("network = 3\nidle='1h'", "network"),
     ("git = { name = \"a\\nb\" }", "git.name"), ("network = { whitelist = ['*'] }", "network.whitelist"),
 ])
 def test_bad_files(file, wrong, told):
@@ -164,10 +164,10 @@ def test_bad_files(file, wrong, told):
     if "network" in wrong:
         text = text[:text.index("[network]")]
     path = file(wrong + "\n" + text)
-    with pytest.raises(BoxError, match=told):
+    with pytest.raises(KrabiceError, match=told):
         settings.load("touchpad")
     before = path.read_text()
-    with pytest.raises(BoxError):
+    with pytest.raises(KrabiceError):
         settings.change("touchpad", lambda d: settings.set_option(d, "idle", "1h"))
     assert path.read_text() == before
 
@@ -196,24 +196,24 @@ def test_folders(own_home):
 
 
 @pytest.mark.parametrize("path", [
-    "/", "/etc", "/etc/ssl", "/proc", "..", ".", ".ssh", ".config", ".config/box", ".local", ".local/share/box",
+    "/", "/etc", "/etc/ssl", "/proc", "..", ".", ".ssh", ".config", ".config/krabice", ".local", ".local/share/krabice",
     "sneaky", "code/../.ssh", "missing", "file",
 ])
 def test_refused_folders(own_home, path):
     (own_home / "sneaky").symlink_to(own_home / ".ssh")
     (own_home / "file").write_text("x")
-    with pytest.raises(BoxError):
+    with pytest.raises(KrabiceError):
         folders.check_folder(own_home / path)
 
 
 def test_mistakes_in_commands(monkeypatch):
     monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
     for words, told in [
-        (["touchpda"], "touchpad"), (["touchpad", "opne"], "open"), (["open", "touchpad"], "box touchpad open"),
+        (["touchpda"], "touchpad"), (["touchpad", "opne"], "open"), (["open", "touchpad"], "krabice touchpad open"),
         (["touchpad", "stop", "now"], "now"), (["touchpad", "port", "add", "x"], "isn't a port"),
     ]:
-        monkeypatch.setattr(cli.boxes, "sync_all", lambda: [])
-        with pytest.raises(BoxError, match=told):
+        monkeypatch.setattr(cli.containers, "sync_all", lambda: [])
+        with pytest.raises(KrabiceError, match=told):
             cli.dispatch(words)
 
 

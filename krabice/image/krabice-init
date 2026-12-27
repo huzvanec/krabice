@@ -1,0 +1,24 @@
+#!/bin/sh
+# The first program in a krabice. It waits until `krabice` has connected the folders and set the
+# network rules. After a plain `podman start` the marker is missing, so T3 never runs.
+until [ -f /run/krabice/start ]; do sleep 0.2; done
+. /run/krabice/env
+
+# Gradle's locks don't work between krabice, so each krabice has its own Gradle folder. Only Gradle
+# itself and the downloaded libraries are links to folders that all krabice share.
+if [ -n "$GRADLE_USER_HOME" ]; then
+  mkdir -p "$GRADLE_USER_HOME/wrapper" "$GRADLE_USER_HOME/caches/modules-2" \
+    "$GRADLE_USER_HOME/../../dists" "$GRADLE_USER_HOME/../../files-2.1"
+  [ -e "$GRADLE_USER_HOME/wrapper/dists" ] || ln -s ../../../dists "$GRADLE_USER_HOME/wrapper/dists"
+  [ -e "$GRADLE_USER_HOME/caches/modules-2/files-2.1" ] ||
+    ln -s ../../../../files-2.1 "$GRADLE_USER_HOME/caches/modules-2/files-2.1"
+  # One krabice must not clean up what another one uses.
+  [ -e "$GRADLE_USER_HOME/gradle.properties" ] ||
+    echo "org.gradle.cache.cleanup=false" > "$GRADLE_USER_HOME/gradle.properties"
+fi
+
+# Stops the krabice when nobody uses it.
+krabice-idle >/dev/null 2>/tmp/idle-errors.log &
+
+# T3 prints a sign-in link when it starts. Throw it away, `krabice` asks for a fresh one.
+exec t3 serve --host 0.0.0.0 --port 3773 >/dev/null 2>/tmp/t3-errors.log

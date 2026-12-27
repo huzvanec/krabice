@@ -1,0 +1,4 @@
+#!/bin/sh
+# Let T3 start, with the variables from the input. Run by `krabice` once the protections are in place.
+umask 022
+cat > /run/krabice/env && touch /run/krabice/start

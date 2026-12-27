@@ -5,13 +5,13 @@ import pty
 import subprocess
 import sys
 
-from box import progress
+from krabice import progress
 
 SLOW = "for i in 1 2 3 4 5 6 7 8; do echo step $i; sleep 0.15; done; printf '\\033]0;evil\\007\\033[31mred\\n'; exit {}"
 
 
 def watch(code, terminal):
-    program = f"import sys, os; from box import progress; r = progress.follow('Building', ['sh', '-c', {SLOW.format(code)!r}], dict(os.environ), 60); print(r)"
+    program = f"import sys, os; from krabice import progress; r = progress.follow('Building', ['sh', '-c', {SLOW.format(code)!r}], dict(os.environ), 60); print(r)"
     if not terminal:
         return subprocess.run([sys.executable, "-c", program], capture_output=True, text=True)
     outer, inner = pty.openpty()

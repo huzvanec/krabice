@@ -14,7 +14,7 @@ TOKEN = "fake-login-" + "x" * 70
 
 
 def template(world, name, text, **files):
-    folder = world.root / "config/box/templates" / name
+    folder = world.root / "config/krabice/templates" / name
     folder.mkdir(parents=True)
     (folder / "template.toml").write_text(text)
     for file, content in files.items():
@@ -47,10 +47,10 @@ def name(world):
         ''', in_sh=f'''
         id -u; echo "INSIDE=$INSIDE" > /etc/inside
         ls {world.work}/alpha/file && touch /etc/saw-project
-        ls {world.root}/data/box/logins/* && touch /etc/saw-logins
+        ls {world.root}/data/krabice/logins/* && touch /etc/saw-logins
         mount -t tmpfs none /mnt && touch /etc/could-mount
         true''')
-    skills = world.root / "config/box/skills/greet"
+    skills = world.root / "config/krabice/skills/greet"
     skills.mkdir(parents=True)
     (skills / "SKILL.md").write_text("a skill")
     return world.new("tools", world.folder("alpha", file="alpha"))
@@ -58,20 +58,20 @@ def name(world):
 
 def test_package(world, name):
     assert world.agent(name, "sl --version; figlet x").returncode != 0
-    refused = world.box(name, "install", "apt", "figlet", ok=False)  # nobody there to agree
+    refused = world.krabice(name, "install", "apt", "figlet", ok=False)  # nobody there to agree
     assert re.search(r"figlet needs [\d.]+ [kM]B", refused.text)
-    world.box(name, "install", "apt", "figlet", "--yes")
+    world.krabice(name, "install", "apt", "figlet", "--yes")
     assert world.agent(name, "figlet x").returncode == 0
     assert "figlet" in world.settings(name).read_text()
-    assert "Unable to locate" in world.box(name, "install", "apt", "no-such-package-x", "--yes", ok=False).text
-    world.box(name, "install", "apt", "figlet;id", "--yes", ok=False)
+    assert "Unable to locate" in world.krabice(name, "install", "apt", "no-such-package-x", "--yes", ok=False).text
+    world.krabice(name, "install", "apt", "figlet;id", "--yes", ok=False)
     assert "no-such" not in world.settings(name).read_text()
 
 
 def test_package_survives_a_new_container(world, name):
-    world.box(name, "stop")
-    run("podman", "rm", f"box-{name}")
-    world.box(name, "open")
+    world.krabice(name, "stop")
+    run("podman", "rm", f"krabice-{name}")
+    world.krabice(name, "open")
     assert world.agent(name, "figlet x").returncode == 0
 
 
@@ -80,37 +80,37 @@ def test_impossible_package_in_the_file(world, name):
     good = path.read_text()
     path.write_text(good.replace('apt = ["figlet"]', 'apt = ["figlet", "no-such-package-x"]'))
     assert "no-such-package-x" in path.read_text()
-    world.box(name, "stop")
-    assert "Unable to locate" in world.box(name, "open").text
+    world.krabice(name, "stop")
+    assert "Unable to locate" in world.krabice(name, "open").text
     assert world.agent(name, "figlet x").returncode == 0
     path.write_text(good)
 
 
 def test_selected_mode_allows_debian_only_while_installing(world, name):
-    world.box(name, "net", "mode", "selected")
+    world.krabice(name, "net", "mode", "selected")
     probe = "curl -s -m 5 -o /dev/null http://deb.debian.org/"
     assert world.agent(name, probe).returncode != 0
-    world.box(name, "install", "template", "inside", "--yes")
+    world.krabice(name, "install", "template", "inside", "--yes")
     assert world.agent(name, "hello").returncode == 0
     assert world.agent(name, probe).returncode != 0
-    world.box(name, "net", "mode", "internet")
+    world.krabice(name, "net", "mode", "internet")
 
 
 def test_script_in_a_new_container_sees_nothing(world, name):
     result = world.agent(name, "cat /etc/inside; ls /etc/could-mount /etc/saw-logins")
     assert result.stdout == "INSIDE=yes\n"
-    world.box(name, "stop")
-    run("podman", "rm", f"box-{name}")
-    world.box(name, "open")
+    world.krabice(name, "stop")
+    run("podman", "rm", f"krabice-{name}")
+    world.krabice(name, "open")
     assert world.agent(name, "cat /etc/inside; ls /etc/saw-project /etc/saw-logins").stdout == "INSIDE=yes\n"
 
 
 def test_agent_template_and_login(world, name):
-    result = world.box(name, "install", "template", "agent")
+    result = world.krabice(name, "install", "template", "agent")
     assert "restart" in result.text
     # Sign in, in a real terminal: decline every other agent
     outer, inner = pty.openpty()
-    child = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/box", "setup"], stdin=inner, stdout=inner, stderr=inner,
+    child = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/krabice", "setup"], stdin=inner, stdout=inner, stderr=inner,
                              env=world.env, start_new_session=True)
     os.close(inner)
     seen = question = ""
@@ -129,50 +129,50 @@ def test_agent_template_and_login(world, name):
         child.kill()
         code = "still running"
     assert code == 0, f"{code}: " + seen.replace(TOKEN, "…")
-    secret = world.root / "data/box/logins/agent/token"
+    secret = world.root / "data/krabice/logins/agent/token"
     assert secret.read_text() == TOKEN and secret.stat().st_mode & 0o77 == 0
-    world.box(name, "stop")
-    result = world.box(name, "open")
+    world.krabice(name, "stop")
+    result = world.krabice(name, "open")
     assert "signed in" not in result.text
-    info = run("podman", "container", "inspect", f"box-{name}").stdout
+    info = run("podman", "container", "inspect", f"krabice-{name}").stdout
     assert TOKEN not in result.text + info
     assert TOKEN not in world.settings(name).read_text()
     result = world.agent(name, """
-        . /run/box/env; echo "$FAKE_TOKEN"; echo "$QUIET"; fakeagent >/dev/null && echo runs
+        . /run/krabice/env; echo "$FAKE_TOKEN"; echo "$QUIET"; fakeagent >/dev/null && echo runs
         echo x > $(dirname $AGENT_HOME)/bin/fakeagent; cat ~/.agent/skills/greet/SKILL.md; echo; cat ~/.agent/config; echo
-        echo x > ~/.agent/skills/greet/SKILL.md; grep -c box ~/.agent/ABOUT.md
-        echo $AGENT_HOME; touch /opt/box/x""")
+        echo x > ~/.agent/skills/greet/SKILL.md; grep -c krabice ~/.agent/ABOUT.md
+        echo $AGENT_HOME; touch /opt/krabice/x""")
     lines = result.stdout.splitlines()
     assert lines[:3] == [TOKEN, "it's \"quiet\"", "runs"], len(lines)
-    assert lines[3:5] == ["a skill", "from the template"] and lines[-1] == "/opt/box/agent/x", lines[3:]
+    assert lines[3:5] == ["a skill", "from the template"] and lines[-1] == "/opt/krabice/agent/x", lines[3:]
     assert result.stderr.count("Read-only") == 3
     # a login terminal has the same programs
     assert world.agent(name, "bash -lc 'command -v fakeagent'").returncode == 0
 
 
-def test_login_only_for_boxes_with_the_template(world, name):
+def test_login_only_for_krabice_with_the_template(world, name):
     other = world.new("other", world.folder("beta"), opened=False)
     text = world.settings(other).read_text()
     world.settings(other).write_text(re.sub(r"templates = .*", "templates = []", text))
-    world.box(other, "open")
-    result = world.agent(other, f"cat /run/box/env; ls {world.root}/data/box/logins; ls {world.root}/data/box/shared /opt/box")
+    world.krabice(other, "open")
+    result = world.agent(other, f"cat /run/krabice/env; ls {world.root}/data/krabice/logins; ls {world.root}/data/krabice/shared /opt/krabice")
     assert "fake" not in result.stdout and "cache" in result.stdout.split() and result.stdout.split()[-1] == "skills"
-    world.box(other, "delete", "--yes")
+    world.krabice(other, "delete", "--yes")
 
 
 def test_removed_tools_are_gone(world, name):
-    world.box(name, "remove", "apt", "figlet")
-    world.box(name, "remove", "template", "inside")
+    world.krabice(name, "remove", "apt", "figlet")
+    world.krabice(name, "remove", "template", "inside")
     assert world.agent(name, "figlet x").returncode == 0
-    world.box(name, "stop")
-    world.box(name, "open")
+    world.krabice(name, "stop")
+    world.krabice(name, "open")
     assert world.agent(name, "figlet x; hello; cat /etc/inside").stdout == ""
 
 
 def test_failing_template_keeps_the_old_container(world, name):
-    before = run("podman", "container", "inspect", "-f", "{{.Id}}", f"box-{name}").stdout
+    before = run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout
     template(world, "broken", 'script = "b.sh"', b_sh="echo it is broken; exit 3")
-    assert "it is broken" in world.box(name, "install", "template", "broken", "--yes", ok=False).text
+    assert "it is broken" in world.krabice(name, "install", "template", "broken", "--yes", ok=False).text
     assert "broken" not in world.settings(name).read_text()
-    assert run("podman", "container", "inspect", "-f", "{{.Id}}", f"box-{name}").stdout == before
+    assert run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout == before
     assert world.agent(name, "true").returncode == 0

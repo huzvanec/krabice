@@ -1,10 +1,10 @@
-"""Web servers of a box, opened on the computer."""
+"""Web servers of a krabice, opened on the computer."""
 
 import re
 import socket
 
 import pytest
-from box.network import computer_addresses
+from krabice.network import computer_addresses
 from conftest import run, wait_until
 
 SERVER = """
@@ -26,7 +26,7 @@ def base(world):
 
 @pytest.fixture(scope="module")
 def name(world):
-    name = world.new("ports", world.folder("alpha", file="from the box"))
+    name = world.new("ports", world.folder("alpha", file="from the krabice"))
     world.agent(name, f"cd {world.work}/alpha" + SERVER.format("127.0.0.1", base(world)) + SERVER.format("::1", base(world) + 1))
     return name
 
@@ -34,23 +34,23 @@ def name(world):
 def test_open_and_close(world, name):
     port = base(world)
     assert get(port) == ""
-    for number in (port, port + 1):  # IPv4 and IPv6 in the box
-        assert f"http://localhost:{number}" in world.box(name, "port", "add", str(number)).text
-        assert wait_until(lambda: get(number) == "from the box")
+    for number in (port, port + 1):  # IPv4 and IPv6 in the krabice
+        assert f"http://localhost:{number}" in world.krabice(name, "port", "add", str(number)).text
+        assert wait_until(lambda: get(number) == "from the krabice")
     for address in computer_addresses():
         assert get(port, address) == ""  # not for other devices
-    world.box(name, "port", "remove", str(port + 1))
-    assert get(port + 1) == "" and get(port) == "from the box"
+    world.krabice(name, "port", "remove", str(port + 1))
+    assert get(port + 1) == "" and get(port) == "from the krabice"
 
 
 def test_taken_port_moves_on(world, name):
     port = base(world) + 10
     world.agent(name, f"cd {world.work}/alpha" + SERVER.format("127.0.0.1", port))
     with socket.create_server(("127.0.0.1", port)):
-        assert f"http://localhost:{port + 1}" in world.box(name, "port", "add", str(port)).text
-        assert get(port + 1) == "from the box"
-    assert "already open" in world.box(name, "port", "add", str(port), ok=False).text
-    world.box(name, "port", "remove", str(port))
+        assert f"http://localhost:{port + 1}" in world.krabice(name, "port", "add", str(port)).text
+        assert get(port + 1) == "from the krabice"
+    assert "already open" in world.krabice(name, "port", "add", str(port), ok=False).text
+    world.krabice(name, "port", "remove", str(port))
 
 
 def test_many_large_answers(world, name):
@@ -62,20 +62,20 @@ def test_many_large_answers(world, name):
 
 def test_reopened_after_a_restart_and_gone_after_a_stop(world, name):
     port = base(world)
-    world.box(name, "stop")
+    world.krabice(name, "stop")
     assert wait_until(lambda: run("pgrep", "-fc", f"forward.py .* {port}$").stdout.strip() == "0")
-    world.box(name, "open")
+    world.krabice(name, "open")
     world.agent(name, f"cd {world.work}/alpha" + SERVER.format("127.0.0.1", port))
-    assert wait_until(lambda: get(port) == "from the box")
+    assert wait_until(lambda: get(port) == "from the krabice")
     world.agent(name, "kill 1")  # the Stop button in T3
     assert wait_until(lambda: not world.running(name), 15)
     assert wait_until(lambda: run("pgrep", "-fc", f"forward.py .* {port}$").stdout.strip() == "0")
 
 
-def test_two_boxes_get_different_ports(world, name):
+def test_two_krabice_get_different_ports(world, name):
     others = [world.new(n, world.folder(n), opened=False, own_port=False) for n in ("second", "third")]
     ports = [re.search(r"port = (\d+)", world.settings(n).read_text())[1] for n in others]
     assert ports[0] != ports[1]
-    world.box(name, "port", "add", ports[1])
-    assert re.search(r"localhost:(\d+)", world.box(name).stdout.split("Port ")[1])
+    world.krabice(name, "port", "add", ports[1])
+    assert re.search(r"localhost:(\d+)", world.krabice(name).stdout.split("Port ")[1])
     assert f"computer = {ports[1]}" not in world.settings(name).read_text()

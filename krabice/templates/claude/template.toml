@@ -1,0 +1,23 @@
+name = "Claude Code"
+script = "install.sh"
+shared = "read"
+path = ["{shared}/bin"]
+sites = ["api.anthropic.com", "claude.ai", "platform.claude.com", "mcp-proxy.anthropic.com"]
+
+[env]
+# Updates come from "krabice update". No usage reports, error reports or surveys.
+DISABLE_UPDATES = "1"
+DISABLE_AUTOUPDATER = "1"
+DISABLE_TELEMETRY = "1"
+DISABLE_ERROR_REPORTING = "1"
+DISABLE_FEEDBACK_COMMAND = "1"
+CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY = "1"
+
+[home]
+".claude/skills" = "skills"
+".claude/CLAUDE.md" = "about"
+
+[login]
+command = ["claude", "setup-token"]
+variable = "CLAUDE_CODE_OAUTH_TOKEN"
+pattern = "sk-ant-oat[0-9]+-[A-Za-z0-9_-]{60,}"

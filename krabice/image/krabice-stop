@@ -1,0 +1,3 @@
+#!/bin/sh
+# The button "Stop krabice" in T3.
+exec krabice-idle stop

@@ -1,0 +1,258 @@
+"""The settings file of a krabice: reading, checking and changing it."""
+
+import copy
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import tomlkit
+from tomlkit.exceptions import TOMLKitError
+
+from krabice.common import CONFIG, KrabiceError, data_folder, expand, settings_file, short, write_file
+from krabice.sites import parse_site
+
+VERSION = 1
+# How long a krabice may be idle, in seconds. 0 means it never stops by itself.
+IDLE = {"never": 0, "10m": 600, "30m": 1800, "1h": 3600, "2h": 7200, "3h": 10800, "12h": 43200}
+MODES = ("selected", "internet", "everything")
+
+DEFAULTS = {
+    "version": VERSION,
+    "idle": "1h",
+    "t3": {"name": "", "theme": "", "port": 0},
+    "git": {"name": "", "email": ""},
+    "network": {"mode": "internet", "whitelist": [], "blacklist": []},
+    "tools": {"templates": [], "apt": [], "folders": {}},
+    "folders": [],
+    "ports": [],
+}
+ENTRIES = {
+    "folders": {"path": "", "access": "write"},
+    "ports": {"krabice": 0, "computer": 0},
+}
+CHOICES = {"idle": IDLE, "network.mode": MODES, "folders.access": ("write", "read")}
+KINDS = {str: "text in quotes", int: "a whole number", list: "a list", dict: "a section"}
+
+
+@dataclass
+class Settings:
+    name: str
+    values: dict
+    warnings: list[str] = field(default_factory=list)
+
+    def __getitem__(self, key):
+        return self.values[key]
+
+    @property
+    def folders(self) -> list[dict]:
+        """Folders with full paths, parents before the folders inside them."""
+        found = [
+            {"path": str(expand(entry["path"])), "readonly": entry["access"] == "read"}
+            for entry in self.values["folders"]
+        ]
+        return sorted(found, key=lambda entry: Path(entry["path"]).parts)
+
+
+def check(document, where: str) -> tuple[dict, list[str]]:
+    """Fill in defaults and refuse wrong values. Unknown options are only warned about."""
+    given = document.unwrap() if hasattr(document, "unwrap") else document
+    warnings: list[str] = []
+
+    def fail(option, problem):
+        raise KrabiceError(f"{where}, option “{option}”: {problem}")
+
+    def value(option, given_value, default):
+        kind = type(default)
+        if not isinstance(given_value, kind) or isinstance(given_value, bool):
+            fail(option, f"this must be {KINDS[kind]}.")
+        if option in CHOICES and given_value not in CHOICES[option]:
+            fail(option, f"“{given_value}” isn't possible. Choose one of: {', '.join(CHOICES[option])}.")
+        if kind is str and any(ord(letter) < 32 or ord(letter) == 127 for letter in given_value):
+            fail(option, "line breaks and control characters aren't allowed.")
+        if kind is list:
+            for item in given_value:
+                value(option, item, "")
+        return given_value
+
+    def section(prefix, given_section, defaults):
+        result = copy.deepcopy(defaults)
+        for key, given_value in given_section.items():
+            option = f"{prefix}{key}"
+            if key not in defaults:
+                warnings.append(f"{where}: the option “{option}” is unknown and has no effect.")
+            elif option in ENTRIES:
+                if not isinstance(given_value, list) or not all(isinstance(e, dict) for e in given_value):
+                    fail(option, f"write each entry as its own [[{option}]] section.")
+                result[key] = [section(f"{option}.", entry, ENTRIES[option]) for entry in given_value]
+            elif option == "tools.folders":  # any template may have an entry here
+                if not isinstance(given_value, dict):
+                    fail(option, "this must be a section.")
+                result[key] = {name: value(option, path, "") for name, path in given_value.items()}
+            elif isinstance(defaults[key], dict):
+                if not isinstance(given_value, dict):
+                    fail(option, "this must be a section.")
+                result[key] = section(f"{option}.", given_value, defaults[key])
+            else:
+                result[key] = value(option, given_value, defaults[key])
+        return result
+
+    result = section("", given, DEFAULTS)
+    if result["version"] > VERSION:
+        fail("version", "this file was made by a newer version of krabice. Update krabice first.")
+
+    for option in ("whitelist", "blacklist"):
+        entries = []
+        for entry in result["network"][option]:
+            try:
+                parsed, _ = parse_site(entry)
+            except KrabiceError as error:
+                fail(f"network.{option}", str(error))
+            if parsed not in entries:
+                entries.append(parsed)
+        result["network"][option] = entries
+
+    for package in result["tools"]["apt"]:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", package):
+            fail("tools.apt", f"“{package}” isn't a Debian package name.")
+
+    paths = set()
+    for entry in result["folders"]:
+        path = expand(entry["path"])
+        if not path.is_absolute() or ".." in path.parts:
+            fail("folders.path", f"“{entry['path']}” must start with / or ~/ and can't contain “..”.")
+        if path in paths:
+            fail("folders.path", f"“{entry['path']}” is listed twice.")
+        paths.add(path)
+
+    computer = set()
+    for entry in result["ports"]:
+        for side in ("krabice", "computer"):
+            if not 1 <= entry[side] <= 65535:
+                fail(f"ports.{side}", "this must be a port number from 1 to 65535.")
+        if entry["computer"] < 1024:
+            fail("ports.computer", "ports below 1024 are reserved. Use 1024 or higher.")
+        if entry["computer"] in computer:
+            fail("ports.computer", f"port {entry['computer']} is listed twice.")
+        computer.add(entry["computer"])
+    if result["t3"]["port"] and not 1024 <= result["t3"]["port"] <= 65535:
+        fail("t3.port", "this must be a port number from 1024 to 65535.")
+    if result["t3"]["port"] in computer:
+        fail("ports.computer", f"port {result['t3']['port']} is already used by this krabice's T3 page.")
+    return result, warnings
+
+
+def parse(text: str, where: str):
+    try:
+        return tomlkit.parse(text)
+    except TOMLKitError as error:
+        raise KrabiceError(f"{where} isn't valid: {error}") from None
+
+
+def read(path: Path):
+    try:
+        return parse(path.read_text(), short(path))
+    except UnicodeDecodeError:
+        raise KrabiceError(f"{short(path)} isn't a text file.") from None
+
+
+def names() -> list[str]:
+    folder = CONFIG / "krabice"
+    return sorted(path.stem for path in folder.glob("*.toml") if not path.name.startswith("."))
+
+
+def load(name: str) -> Settings:
+    """The settings as they are in the file. Raises KrabiceError if the file is bad."""
+    path = settings_file(name)
+    values, warnings = check(read(path), short(path))
+    if not values["t3"]["port"]:
+        raise KrabiceError(f"{short(path)}, option “t3.port”: it is missing. Krabice use ports from 4101 up.")
+    values["t3"]["name"] = values["t3"]["name"] or name
+    return Settings(name, values, warnings)
+
+
+def _last_good(name: str) -> Path:
+    return data_folder(name) / "last-good.toml"
+
+
+def remember(name: str) -> None:
+    """Keep a copy of settings that work, for when the file gets broken later."""
+    write_file(_last_good(name), settings_file(name).read_text())
+
+
+def load_working(name: str) -> Settings:
+    """The settings, or the last working ones together with a warning."""
+    try:
+        return load(name)
+    except KrabiceError as error:
+        try:
+            values, _ = check(read(_last_good(name)), "last working settings")
+        except (KrabiceError, OSError):
+            raise error from None
+        values["t3"]["name"] = values["t3"]["name"] or name
+        return Settings(name, values, [f"{error}\n  Using the last working settings until it is fixed: krabice {name} edit"])
+
+
+def defaults() -> dict:
+    """Defaults for new krabice, from config.toml."""
+    path = CONFIG / "config.toml"
+    values, _ = check(read(path) if path.exists() else {}, short(path))
+    return values
+
+
+def change(name: str, edit) -> Settings:
+    """Let `edit` change the document, check the result, then save it. Comments survive."""
+    load(name)  # never edit a file that is already broken
+    path = settings_file(name)
+    document = read(path)
+    edit(document)
+    text = tomlkit.dumps(document)
+    check(parse(text, short(path)), short(path))
+    write_file(path, text)
+    return load(name)
+
+
+def set_option(document, dotted: str, new_value) -> None:
+    *sections, key = dotted.split(".")
+    for section in sections:
+        if section not in document:
+            document[section] = tomlkit.table()
+        document = document[section]
+    document[key] = new_value
+
+
+def add_entry(document, kind: str, entry: dict) -> None:
+    if not document.get(kind):
+        document.pop(kind, None)
+        document[kind] = tomlkit.aot()
+    if isinstance(document[kind], tomlkit.items.AoT):
+        table = tomlkit.table()
+        table.update(entry)
+    else:  # written by hand as one list
+        table = tomlkit.inline_table()
+        table.update(entry)
+    document[kind].append(table)
+
+
+def remove_entry(document, kind: str, matches) -> None:
+    for index in reversed(range(len(document[kind]))):
+        if matches(document[kind][index]):
+            del document[kind][index]
+    if not len(document[kind]):
+        del document[kind]
+
+
+def new_document(values: dict) -> str:
+    """The text of a fresh settings file."""
+    document = tomlkit.document()
+    document["version"] = VERSION
+    document["idle"] = values["idle"]
+    document["idle"].comment(" ".join(IDLE))
+    for section in ("t3", "git", "network", "tools"):
+        table = tomlkit.table()
+        table.update({key: value for key, value in values[section].items() if value != {}})
+        document[section] = table
+    document["network"]["mode"].comment("selected, internet or everything")
+    for kind in ("folders", "ports"):
+        for entry in values[kind]:
+            add_entry(document, kind, entry)
+    return tomlkit.dumps(document)
