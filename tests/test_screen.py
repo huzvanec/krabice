@@ -42,6 +42,10 @@ def test_tabs_and_changes(app):
         assert app.typed.pop() == ["touchpad", "idle", "1h45m"]
         await press("enter", "end", "up", "enter")
         assert app.typed.pop() == ["touchpad", "idle", "never"]
+        await press("down", "enter", "end", "enter", *"2 GB", "enter")
+        assert app.typed.pop() == ["touchpad", "memory", "2g"]
+        await press("enter", "end", "up", "enter")
+        assert app.typed.pop() == ["touchpad", "memory", "unlimited"]
         await press("right")
         assert "/srv/docs" in text(app) and "read-only" in text(app)
         await press("enter", "enter")
@@ -213,7 +217,7 @@ def test_values_stand_next_to_their_labels(app):
         await press("down", "enter")
         await pilot.pause(0.5)
         shown = text(app).splitlines()
-        for label, value in (("Memory", "900 MB"), ("Stop when idle", "after 1 hour"), ("Open T3", "O"), ("agent/hello", "2 commits")):
+        for label, value in (("Memory ", "900 MB"), ("Stop when idle", "after 1 hour"), ("Memory limit", settings.memory_text(settings.DEFAULTS["memory"])), ("Open T3", "O"), ("agent/hello", "2 commits")):
             line = next(line for line in shown if label in line)
             assert 0 < line.rindex(value) - line.index(label) <= 24, line
         merged = next(line for line in shown if "merged project copies" in line)

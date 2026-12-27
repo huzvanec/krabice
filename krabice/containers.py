@@ -440,6 +440,7 @@ def prepare(name: str, values: settings.Settings) -> int:
         )
     mount(name, [])
     missing = ensure_container(name, values)
+    _set_memory(name, values)
     run("podman", "start", container(name), why=f"Start “{name}”. T3 waits until everything is in place", check="The container couldn't be started.")
     if any(missing.values()):  # before the krabice can see folders and logins
         _open_debian(name, values, missing)
@@ -638,6 +639,13 @@ def _set_idle(name: str, values: settings.Settings) -> None:
             why=f"Tell “{name}” when to stop by itself. The input is that time and the opened ports", check="The idle time couldn't be set.")
 
 
+def _set_memory(name: str, values: settings.Settings) -> None:
+    """Without extra swap space, because a computer that swaps gets very slow."""
+    limit = settings.memory_bytes(values["memory"])
+    run("podman", "update", "--memory", limit, "--memory-swap", limit, container(name),
+        why=f"Memory limit of “{name}”: {settings.memory_text(values['memory'])}", check="The memory limit couldn't be set.")
+
+
 def _wait_for_t3(name: str, port: int, process: int) -> None:
     for _ in range(240):
         try:
@@ -712,6 +720,9 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
         _remember_running(name, rules=_rules(values, process))
     problems = connect_folders(name, values)
     _set_idle(name, values)
+    limit_later = (_memory(info) or 0) > settings.memory_bytes(values["memory"])  # setting it now would end programs
+    if not limit_later:
+        _set_memory(name, values)
     problems += _sync_ports(name, values, process)
     problems += prepare_t3(name, values)
     if not problems:
@@ -721,6 +732,8 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
     gone = any(set(installed.get(kind, [])) - set(items) for kind, items in tools.wanted(values).items())
     if gone or running_note(name).get("started") != needs_restart(name, values):
         problems.append(f"Some changes need a restart. They apply after: krabice {name} restart")
+    elif limit_later:
+        problems.append(f"“{name}” uses more memory than that right now. The limit applies after: krabice {name} restart")
     return problems
 
 

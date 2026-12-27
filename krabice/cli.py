@@ -505,6 +505,26 @@ def idle(name: str, given: Input) -> None:
     given.tell(f"“{name}” never stops by itself now." if time == "never" else f"“{name}” now stops after {settings.idle_text(time)} without use.")
 
 
+def memory(name: str, given: Input) -> None:
+    if not given.words:
+        given.done(f"{name} memory [limit]")
+        limit = settings.load_working(name)["memory"]
+        row = next(row for row in containers.overview(disk=False) if row["name"] == name)
+        given.tell(memory_limit(name, limit))
+        given.tell(f"Now: {size(row['memory']) if row['memory'] else row['status']}")
+        return
+    limit = settings.memory_text(given.words.pop(0), short=True)
+    given.done(f"{name} memory [limit]")
+    containers.set_option(name, "memory", limit)
+    given.warn(containers.sync(name))
+    given.tell(memory_limit(name, limit))
+
+
+def memory_limit(name: str, limit: str) -> str:
+    shown = settings.memory_text(limit)
+    return f"“{name}” has no memory limit." if shown == "unlimited" else f"The memory limit of “{name}” is {shown}."
+
+
 def folder(name: str, given: Input) -> None:
     if not given.words:
         given.done(f"{name} folder")
@@ -763,7 +783,7 @@ def backup(name: str, given: Input) -> None:
 
 ACTIONS = {
     "open": open_krabice, "start": start_krabice, "stop": stop_krabice, "restart": restart, "shell": shell, "edit": edit, "clean": clean,
-    "delete": delete, "idle": idle, "folder": folder, "agent": agent, "bundle": bundle, "apt": apt, "net": net, "port": port,
+    "delete": delete, "idle": idle, "memory": memory, "folder": folder, "agent": agent, "bundle": bundle, "apt": apt, "net": net, "port": port,
     "host-port": host_port, "backup": backup,
 }
 

@@ -4,8 +4,8 @@ import pytest
 from screen_app import app, drive, text  # noqa: F401
 from textual.widgets import OptionList
 
-from krabice import cli, network, screen, bundles
-from krabice.questions import Choose, Dialog, Folder, Reach, Several
+from krabice import cli, network, screen, settings, bundles
+from krabice.questions import Choose, Dialog, Folder, Limit, Reach, Several
 
 
 @pytest.fixture
@@ -104,7 +104,8 @@ def test_other_answers(app, created):
         await press(*"api.github.com", "enter")
         assert "already always allowed" in text(app)
         await press("escape", "up", "enter")
-        await press("up", "enter", "enter", "enter")
+        await press("end", "enter", *"30m", "enter")  # an own time
+        await press("enter", "enter")
         answers = created[0]
         assert answers["agents"] == [] and answers["bundles"] == ["web"] and answers["idle"] == "30m"
         assert answers["network"] == {**network.PUBLIC_ONLY, "internet": False, "computer": True, "allowed": ["github.com"], "blocked": ["bad.example"]}
@@ -175,4 +176,37 @@ def test_a_typed_folder(app, created, tmp_path, monkeypatch):
         assert "spelling" in text(app)
         await press(*["backspace"] * 7, *"code/bluetooth", "enter")
         assert "New krabice, 2 of 8" in text(app) and app.screen.query_one("Input").value == "bluetooth"
+    drive(app, steps)
+
+
+@pytest.mark.parametrize("kind, usual, none, own, shown, refused", [
+    ("idle", "1h", "never", "3h", "3 hours", "4m"), ("memory", settings.DEFAULTS["memory"], "unlimited", "2.5g", "2.5 GB", "100m")])
+def test_limits_work_the_same(app, kind, usual, none, own, shown, refused):
+    answers = []
+
+    async def steps(press, pilot):
+        def rows():
+            menu = app.screen.query_one(OptionList)
+            return [str(menu.get_option_at_index(number).prompt) for number in range(menu.option_count)], menu.highlighted
+
+        async def ask(now):
+            app.push_screen(Limit(kind, now), answers.append)
+            await pilot.pause(0.2)
+
+        await ask(usual)
+        assert rows()[0][0].endswith(" (default)") and rows()[0][1:] == [none.capitalize(), "Custom…"] and rows()[1] == 0
+        await press("enter")
+        await ask(none)
+        assert rows()[1] == 1
+        await press("enter")
+        await ask(own)  # an own value is shown, and Enter changes it
+        assert rows()[0][2] == f"Custom ({shown})…" and len(rows()[0]) == 3 and rows()[1] == 2
+        await press("enter")
+        assert app.screen.query_one("Input").value == own
+        await press("escape")
+        assert rows()[1] == 2
+        await press("enter", *["backspace"] * len(own), *refused, "enter")
+        assert "too" in text(app)
+        await press(*["backspace"] * len(refused), *own, "enter")
+        assert answers == [usual, none, own]
     drive(app, steps)

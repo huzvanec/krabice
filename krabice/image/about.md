@@ -14,4 +14,5 @@ This is a container made by `krabice` for this project. You are an ordinary user
 - The network may be limited. If a site you need is blocked, ask the owner to run: `krabice NAME net allowed add SITE`
 - `localhost` is this krabice, not the owner's computer. If you need a server there, such as a database on port 5432, ask the owner to run: `krabice NAME host-port add 5432`. You then reach it at `localhost:5432`.
 - The owner opens a web server that you start here in their browser with: `krabice NAME port add PORT`
+- The memory is limited. If a program ends with “Killed” or exit code 137, it probably needed too much. Use fewer parallel jobs, or ask the owner to raise the limit, for example with: `krabice NAME memory 6g`
 - `.git/hooks` is read-only.

@@ -155,7 +155,7 @@ def test_unknown_option_is_kept(file):
 
 
 @pytest.mark.parametrize("wrong, told", [
-    ("idle = '4m'", "too short"), ("idle = 'soon'", "idle"), ("idle = 3", "idle"), ("version = 9", "newer"), ("version = true", "version"),
+    ("idle = '4m'", "too short"), ("idle = 'soon'", "idle"), ("idle = 3", "idle"), ("memory = '500m'", "too little"), ("memory = 'lots'", "memory"), ("memory = 4", "memory"), ("version = 9", "newer"), ("version = true", "version"),
     ("idle = ", "line 1"), ("folders = [{ path = 'code' }]", "folders.path"), ("folders = 'x'", "folders"),
     ("folders = [{ path = '~/../bob' }]", "folders.path"), ("folders = [{ path = '~/a', access = 'all' }]", "folders.access"),
     ("ports = [{ krabice = 0, computer = 5000 }]", "ports.krabice"), ("ports = [{ krabice = 80, computer = 80 }]", "1024"),
@@ -242,14 +242,14 @@ def test_nouns_show_their_state(monkeypatch, file, capsys, tmp_path):
     monkeypatch.setattr(cli.containers, "sync_all", lambda: [])
     monkeypatch.setattr(cli.containers, "is_open", lambda name, info: False)
     monkeypatch.setattr(cli.podman, "inspect", lambda name: None)
-    monkeypatch.setattr(cli.containers, "overview", lambda disk=True: [{"name": "touchpad", "status": "stopped"}])
+    monkeypatch.setattr(cli.containers, "overview", lambda disk=True: [{"name": "touchpad", "status": "stopped", "memory": None}])
     monkeypatch.setattr(tools, "BACKUPS", tmp_path)
     (tmp_path / "touchpad").mkdir()
     (tmp_path / "touchpad" / f"{tools._label('/srv/site')}-20261227-101500.bundle").write_text("x")
     monkeypatch.setattr(cli.containers, "state", lambda name: {"backups": {"/srv/site": "x"}})
     for noun, told in (("net", ["[x] internet", "100.64.0.0/10", "github.com"]), ("bundle", ["temurin-21-jdk", "Others that you can install", "libreoffice"]),
                        ("apt", ["gnuplot"]), ("host-port", ["localhost:5432"]), ("port", ["none"]), ("folder", ["none"]),
-                       ("agent", ["Claude Code"]), ("idle", ["without use", "stopped"]), ("backup", ["are off", "/srv/site", "-20261227-101500.bundle", "git clone"])):
+                       ("agent", ["Claude Code"]), ("idle", ["without use", "stopped"]), ("memory", [f"is {settings.memory_text(settings.DEFAULTS['memory'])}", "stopped"]), ("backup", ["are off", "/srv/site", "-20261227-101500.bundle", "git clone"])):
         cli.dispatch(["touchpad", noun])
         shown = capsys.readouterr().out
         assert all(part in shown for part in told), shown
@@ -291,6 +291,40 @@ def test_refused_idle_times(typed):
         settings.idle_seconds(typed)
 
 
+@pytest.mark.parametrize("typed, amount, stored, shown", [
+    ("4g", 4 * 2**30, "4g", "4 GB"), ("4 GB", 4 * 2**30, "4g", "4 GB"), ("1.5g", 1536 * 2**20, "1.5g", "1.5 GB"), ("1,5 gb", 1536 * 2**20, "1.5g", "1.5 GB"),
+    ("1500M", 1500 * 2**20, "1500m", "1500 MB"), ("2048m", 2 * 2**30, "2g", "2 GB"), ("Unlimited", settings.UNLIMITED, "unlimited", "unlimited"),
+])
+def test_amounts_of_memory(typed, amount, stored, shown):
+    assert settings.memory_bytes(typed) == amount == settings.memory_bytes(stored)
+    assert settings.memory_text(typed, short=True) == stored and settings.memory_text(typed) == shown
+
+
+@pytest.mark.parametrize("typed", ["", "4", "0", "0g", "0.9g", "1000m", "-4g", "g", "4t", "1.55g", "never", "much"])
+def test_refused_amounts_of_memory(typed):
+    with pytest.raises(KrabiceError):
+        settings.memory_bytes(typed)
+
+
+def test_usual_memory():
+    """Three quarters, rounded down to whole GB, from 1 to 8."""
+    sizes = {0.5: "1g", 2: "1g", 3.9: "2g", 4: "3g", 7.7: "5g", 10.6: "7g", 11: "8g", 64: "8g"}
+    assert {total: settings.usual_memory(int(total * 2**30)) for total in sizes} == sizes
+
+
+def test_new_file_has_the_memory_limit():
+    assert f'memory = "{settings.DEFAULTS["memory"]}" # the most it may use' in settings.new_document(settings.defaults())
+
+
+def test_memory_in_an_older_file(file):
+    """A file without the option gets the default, and a new line stands above the sections."""
+    path = file(FILE + "\n[[folders]]\npath = '~/a'\n")
+    assert settings.load("touchpad")["memory"] == settings.DEFAULTS["memory"]
+    assert settings.change("touchpad", lambda d: settings.set_option(d, "memory", "2g"))["memory"] == "2g"
+    text = path.read_text()
+    assert text.index("memory = ") < text.index("[t3]") and "# do not move" in text
+
+
 def test_sizes():
     assert [common.size(number) for number in (82, 82_000, 2_083_000, 310e6, 1.23e9, None)] == ["82 bytes", "82 kB", "2.1 MB", "310 MB", "1.2 GB", "-"]
 
@@ -330,6 +364,7 @@ def test_completion(monkeypatch, file, capsys):
     assert fits("touchpad", "bundle", "remove", "") == ["java21"]
     assert fits("touchpad", "net", "blocked", "remove", "") == ["bad.example"]
     assert fits("touchpad", "folder", "add", "~/co") == ["<folder>"] == fits("new", "name", "")
+    assert fits("touchpad", "idle", "") == ["1h", "never"] and fits("touchpad", "memory", "") == [settings.DEFAULTS["memory"], "unlimited"]
     assert fits("nobody", "") == [] and fits("help", "id") == ["idle"]
 
 

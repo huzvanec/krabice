@@ -25,6 +25,7 @@ krabice agents              sign-in | sign-out
 krabice <name>              the screen for one krabice
 krabice <name> open | start | stop | restart | shell | edit | clean | delete
 krabice <name> idle [3h]
+krabice <name> memory [4g]
 krabice <name> folder       add | remove
 krabice <name> agent        add | remove
 krabice <name> bundle       install | remove
@@ -72,6 +73,10 @@ ONE = {
         ["<name> idle", "<name> idle <time>"],
         "How long it may be unused before it stops by itself. A working agent or an open T3 page counts as use.",
         [("<name> idle 1h30m", ""), ("<name> idle never", "")]),
+    "memory": Command(
+        ["<name> memory", "<name> memory <limit>"],
+        "How much memory it may use. At the limit, a program in it is ended, and your computer keeps working.",
+        [("<name> memory 4g", ""), ("<name> memory unlimited", "")]),
     "folder": Command(
         ["<name> folder", "<name> folder add <folder> [--read-only]", "<name> folder remove <folder>"],
         "The folders of your computer that the agents see. Removing one here doesn't delete it."),

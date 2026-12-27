@@ -18,7 +18,7 @@ from textual.widgets.option_list import Option
 from krabice import bundles, cli, common, containers, network, podman, progress, settings, tools
 from krabice.common import HOME, Declined, KrabiceError, short
 from krabice.questions import (
-    ACCESS, ALWAYS, BACK, GRAY, KEY, Choose, Dialog, Folder, IdleTime, Message, Several, Write, add_your_own, Keys, new_krabice, shown_name, with_contents, wrapped, yes_or_no,
+    ACCESS, ALWAYS, BACK, GRAY, KEY, Choose, Dialog, Folder, Limit, Message, Several, Write, add_your_own, Keys, new_krabice, shown_name, with_contents, wrapped, yes_or_no,
 )
 
 DOTS = {"busy": ("●", "green"), "running": ("●", "cyan"), "idle": ("○", "yellow"), "stopped": (" ", "dim"), "problem": ("!", "red")}
@@ -418,7 +418,9 @@ class One(Page):
             self.pair("Disk", common.size(row["disk"])),
             self.heading("Settings"),
             self.pair("Stop when idle", label if label == "never" else f"after {label}", lambda: self.ask(
-                IdleTime("When should it stop by itself?", self.values["idle"]), lambda time: self.run_command("idle", time))),
+                Limit("idle", self.values["idle"]), lambda time: self.run_command("idle", time))),
+            self.pair("Memory limit", settings.memory_text(self.values["memory"]), lambda: self.ask(
+                Limit("memory", self.values["memory"]), lambda limit: self.run_command("memory", limit))),
             self.heading("Actions"),
             self.pair("Open T3" if running else "Open", Text("O", KEY), lambda: self.run_command("open")),
         ]

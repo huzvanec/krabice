@@ -55,7 +55,9 @@ def _for_action(action: str, rest: list[str], values: settings.Settings) -> list
     adding = rest[:1] == ["add"]
     match action, len(rest):
         case "idle", 0:
-            return ["30m", "1h", "2h", "3h", "12h", "never"]
+            return [settings.DEFAULTS["idle"], "never"]
+        case "memory", 0:
+            return [settings.DEFAULTS["memory"], "unlimited"]
         case ("folder" | "port" | "host-port" | "agent"), 0:
             return ["add", "remove"]
         case ("bundle" | "apt"), 0:

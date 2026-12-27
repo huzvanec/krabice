@@ -5,9 +5,12 @@ import re
 import socket
 import sqlite3
 import time
+from pathlib import Path
 
 import pytest
 from conftest import put_row, run, wait_until
+
+from krabice import settings
 
 
 @pytest.fixture(scope="module")
@@ -127,6 +130,30 @@ def test_unclear_means_busy(world, name):
     finally:
         with database(world, name) as opened:
             opened.execute("ALTER TABLE hidden RENAME TO scheduled_tasks")
+    rules(name, 0)
+
+
+def test_memory_limit(world, name):
+    """At the limit only the program that needs too much ends. A new limit needs no restart, unless more is in use already."""
+    def limit():
+        folder = run("podman", "container", "inspect", "-f", "{{.State.CgroupPath}}", f"krabice-{name}").stdout.strip()
+        return int(Path(f"/sys/fs/cgroup{folder}/memory.max").read_text())
+
+    def use(megabytes, then=""):
+        return world.agent(name, f"python3 -c 'import time; x = bytearray({megabytes} * 2**20); print(1, flush=True); {then}'")
+
+    before = run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout
+    assert limit() == settings.memory_bytes(settings.DEFAULTS["memory"])
+    assert f"The memory limit of “{name}” is 1 GB." in world.krabice(name, "memory", "1g").text and limit() == 2**30
+    assert use(1500).returncode == 137 and world.running(name)
+    assert "has no memory limit" in world.krabice(name, "memory", "unlimited").text
+    assert limit() > 2**50 and use(1500).returncode == 0
+    run("podman", "exec", "-d", f"krabice-{name}", "python3", "-c", "import time; x = bytearray(1300 * 2**20); time.sleep(300)")
+    assert wait_until(lambda: re.search(r"Now: 1\.\d GB", world.krabice(name, "memory").text))
+    assert f"applies after: krabice {name} restart" in world.krabice(name, "memory", "1g").text and limit() > 2**50
+    world.krabice(name, "restart", "--yes")
+    assert limit() == 2**30 and run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout == before
+    world.krabice(name, "memory", settings.DEFAULTS["memory"])
     rules(name, 0)
 
 

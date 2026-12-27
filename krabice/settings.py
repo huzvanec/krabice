@@ -1,6 +1,7 @@
 """The settings file of a krabice: reading, checking and changing it."""
 
 import copy
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -15,10 +16,20 @@ from krabice.sites import parse_site
 VERSION = 1
 MOST_BACKUPS = 50
 SHORTEST_IDLE = 5 * 60
+GB = 2**30
+COMPUTER_MEMORY = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+UNLIMITED = 2**60  # Podman ignores 0 for a container that already has a limit
+
+
+def usual_memory(computer: int) -> str:
+    """Three quarters of the computer's memory in whole GB, from 1 to 8."""
+    return f"{max(1, min(8, computer * 3 // 4 // GB))}g"
+
 
 DEFAULTS = {
     "version": VERSION,
     "idle": "1h",
+    "memory": usual_memory(COMPUTER_MEMORY),
     "backup": False,
     "backup_keep": 5,
     "agents": ["claude"],
@@ -68,6 +79,31 @@ def idle_text(text: str, short: bool = False) -> str:
     if short:
         return f"{hours}h" * bool(hours) + f"{minutes}m" * bool(minutes)
     return " ".join(f"{number} {word}{'s' * (number > 1)}" for number, word in ((hours, "hour"), (minutes, "minute")) if number)
+
+
+def _memory(text: str) -> tuple[float, str]:
+    typed = re.sub(r"\s", "", text.lower()).replace(",", ".")
+    if typed == "unlimited":
+        return 0, ""
+    found = re.fullmatch(r"(\d{1,5}(?:\.\d)?)([gm])b?", typed)
+    if not found:
+        raise KrabiceError(f"“{text}” isn't an amount of memory. Write it like 4g, 1.5g or 1500m, or write unlimited.")
+    number, unit = float(found[1]), found[2]
+    if number * (GB if unit == "g" else 2**20) < GB:
+        raise KrabiceError(f"“{text}” is too little. T3 and an agent need at least 1 GB.")
+    return (number / 1024, "g") if unit == "m" and number % 1024 == 0 else (number, unit)
+
+
+def memory_bytes(text: str) -> int:
+    """How much memory a krabice may use."""
+    number, unit = _memory(text)
+    return int(number * (GB if unit == "g" else 2**20)) if unit else UNLIMITED
+
+
+def memory_text(text: str, short: bool = False) -> str:
+    """The same amount for reading: “4 GB”, or for the settings file: “4g”."""
+    number, unit = _memory(text)
+    return "unlimited" if not unit else f"{number:g}{unit}" if short else f"{number:g} {unit.upper()}B"
 
 
 @dataclass
@@ -136,10 +172,11 @@ def check(document, where: str) -> tuple[dict, list[str]]:
     if result["version"] > VERSION:
         fail("version", "this file was made by a newer version of krabice. Update krabice first.")
 
-    try:
-        idle_seconds(result["idle"])
-    except KrabiceError as error:
-        fail("idle", str(error))
+    for option, read_value in (("idle", idle_seconds), ("memory", memory_bytes)):
+        try:
+            read_value(result[option])
+        except KrabiceError as error:
+            fail(option, str(error))
 
     if not 1 <= result["backup_keep"] <= MOST_BACKUPS:
         fail("backup_keep", f"this must be a number from 1 to {MOST_BACKUPS}.")
@@ -303,6 +340,8 @@ def new_document(values: dict) -> str:
     document["version"] = VERSION
     document["idle"] = values["idle"]
     document["idle"].comment("such as 45m, 1h30m or never")
+    document["memory"] = values["memory"]
+    document["memory"].comment("the most it may use, such as 4g, 1500m or unlimited")
     backup = tomlkit.item(values["backup"])
     backup.comment("true saves the commits of your projects at every start")
     document["backup"] = backup

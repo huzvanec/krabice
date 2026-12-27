@@ -58,9 +58,6 @@ def wrapped(label, value: str, width: int, room: int, indent: int = 2) -> Text:
     return text.append(" " * (width + indent + 1 - len(text))).append(("\n" + " " * (width + indent + 1)).join(parts), "dim")
 
 
-IDLE = ["10m", "30m", "1h", "2h", "3h", "12h", "never"]
-
-
 def shown_name(bundle: bundles.Bundle) -> Text:
     """The name of an agent or a bundle. The owner's own ones are marked."""
     return Text(bundle.name).append("  added by you" if bundle.own else "", "dim")
@@ -172,22 +169,33 @@ class Choose(Dialog):
         self.dismiss(self.options[event.option_index][0])
 
 
-class IdleTime(Choose):
-    """The usual times, and any other one."""
+class Limit(Choose):
+    """The default, no limit at all, or an own value."""
 
-    def __init__(self, title: str, now: str, help: str = ""):
-        now = settings.idle_text(now, short=True)
-        known = IDLE if now in IDLE else sorted([*IDLE, now], key=lambda text: settings.idle_seconds(text) or 1e9)
-        super().__init__(title, [*((time, settings.idle_text(time).capitalize()) for time in known), ("other", "Other…")], now, help)
+    KINDS = {
+        "idle": ("When should it stop by itself?", settings.idle_text, "never", "After how much time?",
+                 "For example 45m, 1h30m or 1:30. The shortest time is 5 minutes.",
+                 "Only when no agent works or waits, T3 is closed, and nobody uses an opened port."),
+        "memory": ("How much memory may it use?", settings.memory_text, "unlimited", "How much memory at most?",
+                   "For example 4g, 1.5g or 1500m. The smallest limit is 1 GB.",
+                   f"This computer has {settings.COMPUTER_MEMORY / settings.GB:.1f} GB. At the limit, a program in the krabice is ended, "
+                   "and your computer keeps working."),
+    }
+
+    def __init__(self, kind: str, now: str):
+        title, self.text, none, *self.own, help = self.KINDS[kind]
+        now, usual = self.text(now, short=True), settings.DEFAULTS[kind]
+        self.value = "" if now in (usual, none) else now
+        own = f"Custom ({self.text(now)})…" if self.value else "Custom…"
+        super().__init__(title, [(usual, f"{self.text(usual)} (default)"), (none, none.capitalize()), ("own", own)], "own" if self.value else now, help)
 
     def on_option_list_option_selected(self, event) -> None:
         chosen = self.options[event.option_index][0]
-        if chosen != "other":
+        if chosen != "own":
             self.dismiss(chosen)
             return
-        ask = Write("After how much time?", help="For example 45m, 1h30m or 1:30. The shortest time is 5 minutes.",
-                    check=lambda typed: settings.idle_text(typed, short=True))
-        self.answer_with(ask)
+        title, help = self.own
+        self.answer_with(Write(title, self.value, help, check=lambda typed: self.text(typed, short=True)))
 
 
 def yes_or_no(question: str, no: str = "No", yes: str = "Yes") -> Choose:
@@ -425,8 +433,7 @@ async def new_krabice(app, answers: dict) -> dict | None:
                                     answers["bundles"], help=f"{ALWAYS} You can add and remove software at any time. {add_your_own('bundles')}",
                                     careful={bundle.key: bundle.warning for bundle in bundles.software() if bundle.warning})),
         ("network", lambda: Reach("What may it reach in the network?", answers["network"])),
-        ("idle", lambda: IdleTime("When should it stop by itself?", answers["idle"],
-                                  help="Only when no agent works or waits, T3 is closed, and nobody uses an opened port.")),
+        ("idle", lambda: Limit("idle", answers["idle"])),
         ("git_name", lambda: Write("The agent's name in Git", answers["git_name"] or f"{answers['name']} agent",
                                    help="Its commits carry this name, so you can tell them from yours.")),
         ("git_email", lambda: Write("The agent's email in Git", answers["git_email"] or f"agent@{answers['name']}.invalid",
