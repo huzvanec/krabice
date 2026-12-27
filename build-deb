@@ -1,0 +1,12 @@
+#!/bin/sh
+# Builds dist/krabice_<version>_amd64.deb. Needs: sudo apt install debhelper dh-python
+# It works on a copy, so nothing but dist/ changes here.
+set -e
+cd "$(dirname "$0")"
+place=$(mktemp -d)
+trap 'rm -rf "$place"' EXIT
+mkdir "$place/source" dist 2>/dev/null || true
+git ls-files -z --cached --others --exclude-standard | tar --null --files-from=- -c | tar -x -C "$place/source"
+(cd "$place/source" && dpkg-buildpackage --build=binary --no-sign)
+mv "$place"/*.deb dist/
+ls dist

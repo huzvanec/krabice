@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pytest
 
-SOURCE = Path(__file__).resolve().parent.parent
+SOURCE = Path(os.environ.get("KRABICE_TEST_SOURCE") or Path(__file__).resolve().parent.parent)  # an installed one is in /usr/share/krabice
+sys.path.insert(0, str(SOURCE))
 MARKER = "PRIVATE-MARKER-7f3a"
 os.environ["PATH"] += ":/usr/sbin"
 

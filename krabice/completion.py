@@ -3,20 +3,7 @@
 from krabice import help, network, settings, bundles
 from krabice.common import KrabiceError
 
-# A later Debian package installs this for bash. It asks `krabice __complete …` for the words that fit.
-# “<folder>” lets bash complete folders itself.
-BASH = """\
-# Completes krabice commands with the Tab key
-_krabice() {
-    local IFS=$'\\n' program=${1/#\\~/$HOME}
-    COMPREPLY=($("$program" __complete "${COMP_WORDS[@]:1:COMP_CWORD}" 2>/dev/null))
-    if [[ ${COMPREPLY[0]} == "<folder>" ]]; then
-        compopt -o filenames
-        COMPREPLY=($(compgen -d -- "$2"))
-    fi
-}
-complete -F _krabice krabice"""
-
+# completions/krabice asks `krabice __complete …` for the words that fit. “<folder>” lets bash complete folders itself.
 FOLDER = ["<folder>"]
 
 

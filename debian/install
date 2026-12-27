@@ -1,0 +1,2 @@
+bin krabice usr/share/krabice
+completions/krabice usr/share/bash-completion/completions

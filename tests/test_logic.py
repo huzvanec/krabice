@@ -1,6 +1,7 @@
 """Fast tests of the logic. They start nothing."""
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -444,3 +445,12 @@ def test_a_krabice_called_like_a_command(monkeypatch, capsys):
     common.data_folder("agents")  # its data can still be found
     with pytest.raises(KrabiceError, match="is a command"):
         cli.new_name("agents")
+
+
+def test_version_is_the_same_everywhere():
+    source = Path(__file__).resolve().parent.parent
+    if not (source / "debian").exists():
+        pytest.skip("only in the source folder")
+    version = re.search(r'__version__ = "(.+)"', (source / "krabice/__init__.py").read_text())[1]
+    assert f'version = "{version}"' in (source / "pyproject.toml").read_text()
+    assert (source / "debian/changelog").read_text().startswith(f"krabice ({version}) ")
