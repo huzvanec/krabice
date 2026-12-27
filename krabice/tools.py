@@ -5,6 +5,7 @@ import hashlib
 import os
 import pty
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,7 +17,7 @@ from pathlib import Path
 from struct import pack
 
 from krabice import folders, network, podman, templates
-from krabice.common import CONFIG, DATA, HOME, KrabiceError, expand, lock, short, show, write_file
+from krabice.common import CONFIG, DATA, HOME, KrabiceError, expand, lock, short, show, size, write_file
 from krabice.podman import REDUCED_RIGHTS, container, execute, run
 from krabice.templates import INSIDE, SHARED, Template
 
@@ -27,9 +28,9 @@ BACKUPS = DATA / "backups"
 KEEP_BACKUPS = 5
 
 
-def make(folder: Path) -> Path:
+def make(folder: Path, why: str) -> Path:
     if not folder.is_dir():
-        show(f"# create {short(folder)}")
+        show(why, f"> create {short(folder)}")
         folder.mkdir(parents=True, mode=0o700)
     return folder
 
@@ -60,7 +61,8 @@ def owner_folder(template: Template, values) -> Path:
 def connections(values) -> list[dict]:
     """Folders of krabice itself that this krabice may see: caches, skills and shared tools."""
     # pnpm and uv link projects to the cache by its full path, so it has the computer's path in the krabice too.
-    found = [(make(CACHE), CACHE, False), (make(SKILLS), INSIDE / "skills", True)]
+    found = [(make(CACHE, "Downloaded libraries go here once, for all krabice"), CACHE, False),
+             (make(SKILLS, "Put your own skills for agents here. Every krabice can read them"), INSIDE / "skills", True)]
     for template in chosen(values):
         if template.shared:
             found.append((template.shared_folder, template.inside, template.shared == "read"))
@@ -113,14 +115,15 @@ def set_network(name: str, rules: dict, extra: list[str] = ()) -> None:
     """Load the firewall and restart the krabice's DNS server. The agent can change neither."""
     process = podman.inspect_any(name)["State"]["Pid"]
     text = network.firewall(rules, network.computer_addresses(), list(extra))
-    run("podman", "unshare", "nsenter", "-t", process, "-n", "nft", "-f", "-", stdin=text, note="with the network rules",
-        check="The network rules couldn't be set.")
-    execute(name, "krabice-dns", stdin=network.resolver(rules, list(extra)), note="with the allowed and blocked sites",
-            network=True, check="The krabice's DNS server couldn't be started.")
+    run("podman", "unshare", "nsenter", "-t", process, "-n", "nft", "-f", "-", stdin=text,
+        why=f"Limit what {name} can reach. The input is the network rules", check="The network rules couldn't be set.")
+    execute(name, "krabice-dns", stdin=network.resolver(rules, list(extra)), network=True,
+            why=f"Start the name server of {name}. The input is the allowed and blocked sites",
+            check="The krabice's DNS server couldn't be started.")
 
 
 @contextmanager
-def workshop(mounts: list[tuple[Path, Path, bool]], environment: dict):
+def workshop(mounts: list[tuple[Path, Path, bool]], environment: dict, why: str):
     """A short-lived container for installing agents and signing in. It sees no project and no krabice."""
     name = f"workshop.{os.getpid()}"
     options = [part for source, target, readonly in mounts for part in (
@@ -131,12 +134,13 @@ def workshop(mounts: list[tuple[Path, Path, bool]], environment: dict):
         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init", "--http-proxy=false", "--log-driver=none",
         "--network=pasta", "--dns=127.0.0.1", "--tmpfs", "/run/krabice:rw,mode=0755", "--env", "HOME=/tmp",
         "--workdir", "/tmp", *options, podman.base_image(), "sleep", "infinity",
+        why=f"{why}, in a short-lived container that sees none of your projects",
         check="A container for the installation couldn't be started.")
     try:
         set_network(name, {"mode": "internet", "whitelist": [], "blacklist": []})
         yield name
     finally:
-        run("podman", "rm", "--force", "--time", "0", container(name))
+        run("podman", "rm", "--force", "--time", "0", container(name), why="The short-lived container isn't needed any more")
 
 
 def fill(template: Template, agreed: bool = False) -> None:
@@ -159,16 +163,16 @@ def _fill(template: Template, agreed: bool, renew: bool = False) -> None:
     if template.agree and not agreed:
         raise KrabiceError(f"{template.agree}\n  Agree by installing it with: krabice <name> install template {template.key}")
     if not template.script:
-        make(target)
+        make(target, f"{template.name} stores its files here once, for all krabice")
         return
     staging = SHARED / f".{template.key}.new"
     if staging.exists():
         shutil.rmtree(staging)
-    make(staging)
-    with workshop([(staging, template.inside, False)], {"SHARED": str(template.inside)}) as name:
+    make(staging, f"{template.name} is prepared here first, so a failed download changes nothing")
+    with workshop([(staging, template.inside, False)], {"SHARED": str(template.inside)}, f"Install {template.name}") as name:
         code, output = podman.watch(
             f"Installing {template.name} for all krabice", ["podman", "exec", "--interactive", container(name), "sh"],
-            stdin=template.script_text, note=f"with {short(template.source / template.script)}")
+            f"Download {template.name}. The input is the script {short(template.source / template.script)}", stdin=template.script_text)
     if code:
         shutil.rmtree(staging)
         raise KrabiceError(f"{template.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
@@ -178,7 +182,7 @@ def _fill(template: Template, agreed: bool, renew: bool = False) -> None:
     if target.exists():
         target.rename(old)
     staging.rename(target)
-    show(f"# {'replace' if old.exists() else 'create'} {short(target)}")
+    show(f"{template.name} is complete, so all krabice can use it", f"> {'replace' if old.exists() else 'create'} {short(target)}")
     if old.exists():
         shutil.rmtree(old)
 
@@ -189,28 +193,30 @@ def admin(name: str) -> list[str]:
 
 def package_size(name: str, packages: list[str]) -> str:
     """What apt says about the size, or an error if a package doesn't exist."""
-    result = run(*admin(name), "krabice-install", "--size", *packages, timeout=180)
+    result = run(*admin(name), "krabice-install", "--size", *packages, timeout=180,
+                 why=f"How large is {', '.join(packages)}? This installs nothing")
     if errors := [line[3:] for line in result.stdout.splitlines() if line.startswith("E: ") and "Abort" not in line]:
         raise KrabiceError(f"Debian can't install this: {errors[0]}")
     if result.returncode:
         raise KrabiceError(f"Debian's package list couldn't be loaded:\n  {result.stderr.strip()[-300:]}")
-    size = re.search(r"([\d.,]+ \w?B) of additional disk space", result.stdout)
-    return size[1] if size else "no extra space"
+    found = re.search(r"([\d.,]+) (\w?)B of additional disk space", result.stdout)
+    return size(round(float(found[1].replace(",", "")) * {"k": 1e3, "M": 1e6, "G": 1e9}.get(found[2], 1))) if found else "no extra space"
 
 
 def install(name: str, what: dict, values) -> None:
     """Install packages and run scripts in a running container."""
     if what["packages"]:
         code, output = podman.watch(f"Installing {', '.join(what['packages'][:3])}{' and more' * (len(what['packages']) > 3)}",
-                                    [*admin(name), "krabice-install", *what["packages"]])
+                                    [*admin(name), "krabice-install", *what["packages"]], f"Install Debian packages in {name}")
         if code:
             errors = [line for line in output.splitlines() if line.startswith("E:")] or output.splitlines()[-1:]
             raise KrabiceError("The packages couldn't be installed:\n  " + "\n  ".join(errors))
     for key in what["scripts"]:
         template = templates.load(key)
         exports = "".join(f"export {k}='{v}'\n" for k, v in template.env.items() if "'" not in v)
-        code, output = podman.watch(f"Installing {template.name}", [*admin(name), "sh"], stdin=exports + template.script_text,
-                                    note=f"with {short(template.source / template.script)}")
+        code, output = podman.watch(f"Installing {template.name}", [*admin(name), "sh"],
+                                    f"Install {template.name}. The input is the script {short(template.source / template.script)}",
+                                    stdin=exports + template.script_text)
         if code:
             raise KrabiceError(f"{template.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
 
@@ -223,14 +229,14 @@ def sign_in(template: Template) -> None:
     programs = ":".join(template.fill(path, {}) for path in template.path)
     environment = {key: template.fill(value, {}) for key, value in template.env.items()}
     environment["PATH"] = f"{programs}:/usr/local/bin:/usr/bin:/bin"
-    with workshop([(template.shared_folder, template.inside, True)], environment) as name:
+    with workshop([(template.shared_folder, template.inside, True)], environment, f"Sign in to {template.name}") as name:
         command = ["podman", "exec", "--interactive", "--tty", container(name), *template.login["command"]]
-        podman.show_command(command)
+        podman.show_command(command, f"{template.name}'s own sign-in. krabice keeps the token it prints at the end")
         secret = _read_secret(command, template.login["pattern"])
     if not secret:
         raise KrabiceError(f"{template.name} wasn't signed in. Try again with: krabice setup")
-    make(template.secret.parent)
-    write_file(template.secret, secret)
+    make(template.secret.parent, f"Only your user can open this folder. It holds the sign-in for {template.name}")
+    write_file(template.secret, secret, f"Store the token of {template.name} for all krabice that may use it")
 
 
 def _read_secret(command: list[str], pattern: str) -> str:
@@ -264,7 +270,7 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
         if folder["readonly"]:
             continue
         for project in folders.repositories(Path(folder["path"])):
-            refs = execute(name, "git", "-C", project, "show-ref", "--head")
+            refs = execute(name, "git", "-C", project, "show-ref", "--head", why=f"Are there new commits in {short(project)} to back up?")
             if not refs.stdout.strip():
                 continue  # no commits yet
             state = hashlib.sha256(refs.stdout.encode()).hexdigest()[:16]
@@ -272,10 +278,10 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
             target = BACKUPS / name
             if done.get(str(project)) == state and any(target.glob(f"{label}-*.bundle")):
                 continue
-            make(target)
+            make(target, f"Backups of {name}. No krabice can see this folder")
             file = target / f"{label}-{time.strftime('%Y%m%d-%H%M%S')}.bundle"
             command = ["podman", "exec", container(name), "git", "-C", str(project), "bundle", "create", "--quiet", "-", "--all", "HEAD"]
-            podman.show_command(command, f"> {short(file)}")
+            show(f"Back up the commits of {short(project)}", f"$ {shlex.join(command)} > {short(file)}")
             unfinished = file.with_suffix(".part")
             with open(os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as output:
                 result = subprocess.run(command, stdout=output, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
@@ -286,7 +292,7 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
             unfinished.rename(file)
             done[str(project)] = state
             for old in sorted(target.glob(f"{label}-*.bundle"))[:-KEEP_BACKUPS]:
-                show(f"# delete {short(old)}")
+                show(f"Keep only the last {KEEP_BACKUPS} backups", f"> delete {short(old)}")
                 old.unlink()
     return done, warnings
 
@@ -299,13 +305,13 @@ KEEP_T3_BACKUPS = 2
 
 def back_up_t3(name: str, folder: Path) -> Path:
     """Save T3's conversations and settings of a stopped krabice."""
-    target = make(BACKUPS / name)
+    target = make(BACKUPS / name, f"Backups of {name}. No krabice can see this folder")
     file = target / f"t3-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
     run("tar", "--create", "--gzip", "--file", file, "--directory", folder, *(f"--exclude=./{path}" for path in NOT_IN_BACKUP), ".",
-        timeout=900, check="T3's data couldn't be backed up.")
+        why=f"Back up T3's conversations and settings of {name}", timeout=900, check="T3's data couldn't be backed up.")
     file.chmod(0o600)
     for old in sorted(target.glob("t3-*.tar.gz"))[:-KEEP_T3_BACKUPS]:
-        show(f"# delete {short(old)}")
+        show(f"Keep only the last {KEEP_T3_BACKUPS} of these backups", f"> delete {short(old)}")
         old.unlink()
     return file
 
@@ -313,10 +319,11 @@ def back_up_t3(name: str, folder: Path) -> Path:
 def restore_t3(file: Path, folder: Path) -> None:
     """Put T3's data back as it was. The failed version's data is moved aside until that worked."""
     aside = folder / "userdata.failed"
-    show(f"# move {short(folder / 'userdata')} to {short(aside)}")
+    show("Move the data of the version that failed aside", f"> move {short(folder / 'userdata')} to {short(aside)}")
     (folder / "userdata").rename(aside)
-    run("tar", "--extract", "--gzip", "--file", file, "--directory", folder, timeout=900, check="T3's data couldn't be restored.")
-    show(f"# delete {short(aside)}")
+    run("tar", "--extract", "--gzip", "--file", file, "--directory", folder, timeout=900,
+        why="Bring back T3's conversations and settings from the backup", check="T3's data couldn't be restored.")
+    show("The backup is restored, so the failed data can go", f"> delete {short(aside)}")
     shutil.rmtree(aside)
 
 
@@ -330,7 +337,7 @@ def remove_gradle_folder(name: str) -> None:
             os.close(parent)
             parent = following
         shutil.rmtree(name, dir_fd=parent)
-        show(f"# delete {short(CACHE / 'gradle/krabice' / name)}")
+        show(f"Only {name} used this Gradle folder", f"> delete {short(CACHE / 'gradle/krabice' / name)}")
     except OSError:
         pass  # this krabice never used Gradle, or somebody replaced the folder
     finally:

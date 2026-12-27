@@ -36,6 +36,7 @@ RUN set -e; mkdir /build; cd /build; \
 COPY policy.json /etc/t3code/policy.json
 COPY about.md /etc/krabice/about.md
 COPY profile.sh /etc/profile.d/krabice.sh
+COPY admin-shell /etc/krabice/admin-shell
 COPY --chmod=755 krabice-init krabice-dns krabice-start krabice-install krabice-home krabice-stop krabice-t3-settings /usr/local/bin/
 COPY --chmod=755 krabice_idle.py /usr/local/bin/krabice-idle
 

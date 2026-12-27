@@ -9,41 +9,10 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from krabice import containers, folders, podman, setup, settings, templates, tools, update
-from krabice.common import RESERVED, KrabiceError, check_name, settings_file, short
+from krabice import completion, containers, folders, help, podman, setup, settings, templates, tools, update
+from krabice.common import RESERVED, KrabiceError, check_name, settings_file, short, size
 from krabice.pick import pick
 from krabice.sites import covers, parse_site
-
-HELP = """\
-krabice gives each project its own locked-down container with T3 Code inside.
-
-  krabice                                   the screen with all krabice
-  krabice list                              all krabice, printed here
-  krabice new [name] [folder]               create a krabice, asks for what is missing
-  krabice update [--keep-old]               new versions for all krabice
-  krabice setup                             check this computer, prepare the first krabice, sign in agents
-  krabice help
-
-For a krabice that exists, its name comes first:
-
-  krabice touchpad                          the screen for this krabice
-  krabice touchpad open [--sign-in]         start the krabice and open T3 in the browser
-  krabice touchpad stop
-  krabice touchpad shell                    administrator shell inside the krabice
-  krabice touchpad edit                     open the settings file in $EDITOR
-  krabice touchpad delete
-  krabice touchpad clean                    remove working copies that are merged
-  krabice touchpad idle never|10m|30m|1h|2h|3h|12h
-  krabice touchpad folder add ~/code/docs [--read-only]
-  krabice touchpad folder remove ~/code/docs
-  krabice touchpad install|remove template latex
-  krabice touchpad install|remove apt gnuplot
-  krabice touchpad port add|remove 5173     open a web server of the krabice at localhost
-  krabice touchpad net mode selected|internet|everything
-  krabice touchpad net whitelist|blacklist add|remove github.com
-
-Add --yes to answer every question with yes. Dim lines starting with $ are the commands
-krabice runs on this computer. Dim lines starting with # are files and folders it changes."""
 
 
 class Input:
@@ -111,12 +80,6 @@ def browse(link: str) -> bool:
     return bool((os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and webbrowser.open(link))
 
 
-def size(number: int | None) -> str:
-    if number is None:
-        return "-"
-    return f"{number / 1e9:.1f} GB" if number >= 1e9 else f"{number / 1e6:.0f} MB"
-
-
 # ---------------------------------------------------------------- commands without a krabice
 
 def command_list(given: Input) -> None:
@@ -130,6 +93,29 @@ def command_list(given: Input) -> None:
     widths = [max(len(row[column]) for row in table) for column in range(5)]
     for row in table:
         given.tell("  ".join(text.ljust(width) for text, width in zip(row, widths)).rstrip())
+
+
+def command_help(words: list[str]) -> None:
+    """`help net`, `net --help` and `<name> net --help` all explain net."""
+    names = settings.names()
+    if len(words) > 1 and (words[0] in names or not help.about(words[0])):
+        words = words[1:]
+    if not words or words[0] in names:
+        print(help.overview())
+    elif text := help.about(words[0]):
+        print(text)
+    else:
+        raise KrabiceError(f"There is no command “{words[0]}”.{closest(words[0], [*help.GENERAL, *help.ONE])} "
+                           "See all commands with: krabice help")
+
+
+def command_completion(given: Input) -> None:
+    usage = "completion bash"
+    shell = given.take(usage)
+    given.done(usage)
+    if shell != "bash":
+        raise KrabiceError("Only bash is supported so far. Use it like this: krabice completion bash")
+    given.tell(completion.BASH)
 
 
 def ready() -> None:
@@ -244,7 +230,7 @@ def create(answers: dict, given: Input) -> None:
             else:
                 given.tell(f"{template.name} isn't signed in yet. Sign in with: krabice setup")
     if answers["idle"] != "never":
-        given.tell(f"It stops by itself after {answers['idle']} without use. Change that with: krabice {name} idle <time>")
+        given.tell(f"It stops by itself after {settings.idle_text(answers['idle'])} without use. Change that with: krabice {name} idle <time>")
     given.tell(f"The krabice “{name}” is ready. Open it with: krabice {name} open")
 
 
@@ -307,20 +293,22 @@ def shell(name: str, given: Input) -> None:
     given.done(f"{name} shell")
     if not containers.is_open(name, podman.inspect(name)):
         raise KrabiceError(f"{name} isn't running. Start it first with: krabice {name} open")
-    given.tell("You are the administrator of this krabice. Leave with: exit")
+    terminal = sys.stdin.isatty()
     command = [
-        "podman", "exec", "--interactive", *(["--tty"] if sys.stdin.isatty() else []),
+        "podman", "exec", "--interactive", *(["--tty"] if terminal else []),
         "--user", "0", "--privileged", "--env", "HOME=/root", "--workdir", "/root", podman.container(name),
-        *podman.REDUCED_RIGHTS, "bash",
+        *podman.REDUCED_RIGHTS, "bash", *(["--rcfile", "/etc/krabice/admin-shell"] if terminal else []),
     ]
-    podman.show_command(command)
+    podman.show_command(command, f"Open a terminal in {name}, as its administrator")
+    message = f"You are the administrator of {name}, not of your computer. Leave with: exit"
+    given.tell(f"\033[31m{message}\033[0m" if sys.stdout.isatty() and "NO_COLOR" not in os.environ else message)
     subprocess.run(command)
 
 
 def edit(name: str, given: Input) -> None:
     given.done(f"{name} edit")
     command = [*shlex.split(os.environ.get("VISUAL") or os.environ.get("EDITOR") or "nano"), str(settings_file(name))]
-    podman.show_command(command)
+    podman.show_command(command, f"Open the settings of {name} in your editor")
     try:
         subprocess.run(command)
     except FileNotFoundError:
@@ -366,12 +354,12 @@ def clean(name: str, given: Input) -> None:
 
 
 def idle(name: str, given: Input) -> None:
-    usage = f"{name} idle {'|'.join(settings.IDLE)}"
-    time = given.take(usage)
+    usage = f"{name} idle <time>, for example 45m, 1h30m or never"
+    time = settings.idle_text(given.take(usage), short=True)
     given.done(usage)
     containers.set_option(name, "idle", time)
     given.warn(containers.sync(name))
-    given.tell(f"{name} never stops by itself now." if time == "never" else f"{name} now stops after {time} without use.")
+    given.tell(f"{name} never stops by itself now." if time == "never" else f"{name} now stops after {settings.idle_text(time)} without use.")
 
 
 def folder(name: str, given: Input) -> None:
@@ -501,8 +489,14 @@ def closest(word: str, choices) -> str:
 
 
 def dispatch(words: list[str], kind: type[Input] = Input) -> None:
+    if words[:2] == ["completion", "words"]:  # asked by the shell, so options in there aren't for us
+        print("\n".join(completion.words(words[2:])))
+        return
     if any(word in ("--help", "-h") for word in words) or words[:1] == ["help"]:
-        print(HELP)
+        asked = [word for word in words if not word.startswith("-")]
+        if asked[:1] == ["help"] and (len(asked) > 1 or words == ["help"]):
+            asked = asked[1:]
+        command_help(asked)
         return
     given = kind(words)
     if not given.words:
@@ -517,7 +511,8 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
     if first in RESERVED:
         if first == "list":
             given.warn(containers.sync_all())
-        {"list": command_list, "new": command_new, "setup": command_setup, "update": command_update}[first](given)
+        {"list": command_list, "new": command_new, "setup": command_setup, "update": command_update,
+         "completion": command_completion}[first](given)
         return
     names = settings.names()
     if first not in names:

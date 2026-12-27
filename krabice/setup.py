@@ -35,7 +35,7 @@ def problems() -> list[str]:
     if not Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}").is_dir():
         found.append("There is no login session for your user. Log in normally, not with su or sudo.")
     if not missing:
-        version = podman.run("podman", "version", "--format", "{{.Client.Version}}")
+        version = podman.run("podman", "version", "--format", "{{.Client.Version}}", why="Does Podman work, and is it new enough?")
         if version.returncode:
             found.append(f"Podman doesn't work yet:\n  {version.stderr.strip()}")
         elif int(version.stdout.split(".")[0]) < 5:

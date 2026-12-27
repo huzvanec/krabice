@@ -2,7 +2,7 @@
 
 from krabice import containers, podman, settings, templates, tools
 from krabice.common import KrabiceError, data_folder, lock
-from krabice.podman import container, run
+from krabice.podman import container, exists, run
 
 
 def programs() -> list[templates.Template]:
@@ -40,8 +40,8 @@ def update_one(name: str, image: str) -> bool:
             return False
         was_open, notes, old = containers.is_open(name, before), containers.state(name), f"{name}.old"
         containers._stop(name)
-        if run("podman", "container", "exists", container(old)).returncode == 0:  # an update was interrupted
-            run("podman", "rm", "--force", "--time", "0", container(old), check="An old container couldn't be removed.")
+        if exists(old, "Did an interrupted update leave an old container?"):
+            run("podman", "rm", "--force", "--time", "0", container(old), why="Remove it, because a newer one replaced it", check="An old container couldn't be removed.")
         saved = tools.back_up_t3(name, containers.t3_data(name))
         for template in tools.chosen(values):
             tools.fill(template)
@@ -50,12 +50,13 @@ def update_one(name: str, image: str) -> bool:
         try:
             containers.start(name, values)
         except BaseException:
-            run("podman", "rm", "--force", "--time", "0", container(name))
-            run("podman", "rename", container(old), container(name), check="The old container couldn't be renamed back.")
+            run("podman", "rm", "--force", "--time", "0", container(name), why=f"The new container of {name} doesn't work. Remove it")
+            run("podman", "rename", container(old), container(name), why="Go back to the old container",
+                check="The old container couldn't be renamed back.")
             tools.restore_t3(saved, containers.t3_data(name))
-            containers.write_file(data_folder(name) / "state.json", containers.json.dumps(notes))
+            containers.write_file(data_folder(name) / "state.json", containers.json.dumps(notes), f"Remember what the old container of {name} has")
             raise
-        run("podman", "rm", container(old), check="The old container couldn't be removed.")
+        run("podman", "rm", container(old), why=f"{name} works with its new container, so the old one can go", check="The old container couldn't be removed.")
         if not was_open:
             containers._stop(name)
         return True

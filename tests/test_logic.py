@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, folders, network, podman, settings
+from krabice import cli, common, folders, help, network, podman, settings
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -152,7 +152,7 @@ def test_unknown_option_is_kept(file):
 
 
 @pytest.mark.parametrize("wrong, told", [
-    ("idle = '5m'", "idle"), ("idle = 3", "idle"), ("version = 9", "newer"), ("version = true", "version"),
+    ("idle = '4m'", "too short"), ("idle = 'soon'", "idle"), ("idle = 3", "idle"), ("version = 9", "newer"), ("version = true", "version"),
     ("idle = ", "line 1"), ("folders = [{ path = 'code' }]", "folders.path"), ("folders = 'x'", "folders"),
     ("folders = [{ path = '~/../bob' }]", "folders.path"), ("folders = [{ path = '~/a', access = 'all' }]", "folders.access"),
     ("ports = [{ krabice = 0, computer = 5000 }]", "ports.krabice"), ("ports = [{ krabice = 80, computer = 80 }]", "1024"),
@@ -223,6 +223,63 @@ def test_policy_turns_telemetry_off():
     text = (image / "Containerfile").read_text()
     for switch in ("DO_NOT_TRACK=1", "T3CODE_TELEMETRY_TIER=off", "T3CODE_TELEMETRY_ENABLED=false"):
         assert switch in text
+
+
+@pytest.mark.parametrize("typed, seconds, stored, shown", [
+    ("45m", 2700, "45m", "45 minutes"), ("1h30m", 5400, "1h30m", "1 hour 30 minutes"), ("1:30", 5400, "1h30m", "1 hour 30 minutes"),
+    ("90m", 5400, "1h30m", "1 hour 30 minutes"), ("2H", 7200, "2h", "2 hours"), ("5m", 300, "5m", "5 minutes"), ("Never", 0, "never", "never"),
+])
+def test_idle_times(typed, seconds, stored, shown):
+    assert settings.idle_seconds(typed) == seconds == settings.idle_seconds(stored)
+    assert settings.idle_text(typed, short=True) == stored and settings.idle_text(typed) == shown
+
+
+@pytest.mark.parametrize("typed", ["", "4m", "0m", "0h", "h", "1:5", "1:75", "-1h", "1h30", "ever", "10"])
+def test_refused_idle_times(typed):
+    with pytest.raises(KrabiceError):
+        settings.idle_seconds(typed)
+
+
+def test_sizes():
+    assert [common.size(number) for number in (82, 82_000, 2_083_000, 310e6, 1.23e9, None)] == ["82 bytes", "82 kB", "2.1 MB", "310 MB", "1.2 GB", "-"]
+
+
+def test_help_after_every_command(monkeypatch, capsys):
+    monkeypatch.setattr(settings, "names", lambda: ["website"])
+
+    def shown(*words):
+        cli.dispatch(list(words))
+        return capsys.readouterr().out
+
+    assert "What it can reach" in shown("help") or "what it can reach" in shown("help")
+    for action in filter(None, help.ONE):
+        text = shown("website", action, "--help")
+        assert text.startswith(f"krabice <name> {action}") and text == shown(action, "-h") == shown("help", action) == shown("unknown", action, "--help")
+        assert action in cli.ACTIONS and f"<name> {action}" in shown("--help")
+    assert set(cli.ACTIONS) == set(filter(None, help.ONE))
+    for command in filter(None, help.GENERAL):
+        assert shown(command, "--help").startswith(f"krabice {command}")
+        assert command in common.RESERVED
+    assert "touchpad" not in shown("help") and "blacklist" in shown("website", "net", "add", "x", "--help")
+    with pytest.raises(KrabiceError, match="Did you mean “net”"):
+        cli.dispatch(["nett", "--help"])
+
+
+def test_completion(monkeypatch, file, capsys):
+    file(FILE + "blacklist = ['bad.example']\n[tools]\ntemplates = ['java']\n")
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+
+    def fits(*typed):
+        cli.dispatch(["completion", "words", *typed])
+        return capsys.readouterr().out.split()
+
+    assert "touchpad" in fits("") and "new" in fits("") and fits("to") == ["touchpad"] and fits("up") == ["update"]
+    assert fits("touchpad", "st") == ["stop"] and fits("touchpad", "open", "--") == ["--sign-in", "--help"]
+    assert "latex" in fits("touchpad", "install", "template", "") and "java" not in fits("touchpad", "install", "template", "")
+    assert fits("touchpad", "remove", "template", "") == ["java"]
+    assert fits("touchpad", "net", "blacklist", "remove", "") == ["bad.example"]
+    assert fits("touchpad", "folder", "add", "~/co") == ["<folder>"] == fits("new", "name", "")
+    assert fits("nobody", "") == [] and fits("help", "id") == ["idle"]
 
 
 def test_a_new_base_is_always_the_newest():

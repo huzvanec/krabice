@@ -81,7 +81,7 @@ def git_folders(folder: Path) -> list[dict]:
         if hooks.is_symlink():
             continue
         if not hooks.is_dir():
-            show(f"# create {short(hooks)}")
+            show("This folder will be read-only for agents, so they can't leave a script that Git runs on your computer", f"> create {short(hooks)}")
             hooks.mkdir()
         found += [{"path": str(project / ".git"), "readonly": False}, {"path": str(hooks), "readonly": True}]
     return found

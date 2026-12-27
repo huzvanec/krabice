@@ -59,7 +59,7 @@ def name(world):
 def test_package(world, name):
     assert world.agent(name, "sl --version; figlet x").returncode != 0
     refused = world.krabice(name, "install", "apt", "figlet", ok=False)  # nobody there to agree
-    assert re.search(r"figlet needs [\d.]+ [kM]B", refused.text)
+    assert re.search(r"figlet needs [\d.]+ (kB|MB)", refused.text)
     world.krabice(name, "install", "apt", "figlet", "--yes")
     assert world.agent(name, "figlet x").returncode == 0
     assert "figlet" in world.settings(name).read_text()

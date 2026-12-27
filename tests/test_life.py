@@ -7,7 +7,7 @@ import socket
 import pytest
 from conftest import run, wait_until
 
-from krabice import containers
+from krabice import common, containers
 
 
 @pytest.fixture(scope="module")
@@ -39,11 +39,13 @@ def test_first_open_and_the_next(world, name):
 
 def test_commands_are_shown(world, name):
     text = world.krabice(name, "stop").stderr
-    assert "$ podman stop --time 10 krabice-" + name in text
+    assert "# Stop it, and give T3 10 seconds to finish\n$ podman stop --time 10 krabice-" + name in text
+    assert text.count("podman container inspect") == 2  # before asking about busy agents, and once more when nobody else can change it
     result = world.krabice(name, "open")
     assert "$ podman start krabice-" + name in result.stderr and "$ podman unshare" in result.stderr
     assert "mount" in result.stderr and "\033" not in result.stderr
     assert "$ podman" not in result.stdout
+    assert (common.RUNTIME / f"{name}.json").exists()
 
 
 def test_plain_podman_start(world, name):
@@ -79,6 +81,7 @@ def test_rights(world, name):
 def test_admin_shell(world, name):
     result = world.admin(name, "id -u; apt-get update -qq && apt-get install -y -qq hello >/dev/null 2>&1; hello; "
                                "mount -t tmpfs x /mnt && echo MOUNTED; grep CapEff /proc/self/status")
+    assert "administrator of " + name + ", not of your computer" in result.stdout
     assert result.stdout.splitlines()[1] == "0" and "Hello, world!" in result.stdout
     assert "MOUNTED" not in result.stdout
 

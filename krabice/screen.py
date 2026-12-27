@@ -17,7 +17,7 @@ from textual.widgets.option_list import Option
 from krabice import containers, cli, common, podman, progress, settings, templates
 from krabice.common import HOME, KrabiceError, short
 from krabice.questions import (
-    ACCESS, BACK, IDLE, NETWORK, Choose, Dialog, Folder, Message, Write, new_krabice, template_label, yes_or_no,
+    ACCESS, BACK, NETWORK, Choose, Dialog, Folder, IdleTime, Message, Write, new_krabice, template_label, yes_or_no,
 )
 
 DOTS = {"busy": ("●", "green"), "running": ("●", "cyan"), "idle": ("○", "yellow"), "stopped": (" ", "dim"), "problem": ("!", "red")}
@@ -91,7 +91,7 @@ class Activity(Static):
         elif app.result:
             lines += [Text(line, app.result_style) for line in app.result.splitlines()[-5:]]
         else:
-            lines.append(Text("krabice shows every command it runs here. L lists them all.", "dim"))
+            lines.append(Text("krabice shows here what it runs, and why. L shows everything.", "dim"))
         if (new := [line.plain for line in lines]) != self.shown:
             self.shown = new
             for line in lines:
@@ -175,8 +175,8 @@ class Home(Page):
     def line(self, row: dict) -> Table:
         dot, color = DOTS[row["kind"]]
         status = Text.assemble((dot, color), " ", (row["status"], "dim" if row["kind"] == "stopped" else ""))
-        return columns((Text(row["name"]), "left"), (status, "left"), (cli.size(row["memory"]), "right"),
-                       (cli.size(row["disk"]), "right"), widths=self.WIDTHS)
+        return columns((Text(row["name"]), "left"), (status, "left"), (common.size(row["memory"]), "right"),
+                       (common.size(row["disk"]), "right"), widths=self.WIDTHS)
 
     def current(self) -> str:
         at = self.query_one(OptionList).highlighted
@@ -290,13 +290,13 @@ class One(Page):
 
     def tab_overview(self, row: dict) -> list:
         running = row["kind"] not in ("stopped", "problem")
-        label = dict(IDLE)[self.values["idle"]]
+        label = settings.idle_text(self.values["idle"])
         rows = [
             self.pair("Status", row["status"]),
-            self.pair("Memory", cli.size(row["memory"])),
-            self.pair("Disk", cli.size(row["disk"])),
-            self.pair("Stop when idle", "never" if self.values["idle"] == "never" else f"after {label}", lambda: self.ask(
-                Choose("When should it stop by itself?", IDLE, self.values["idle"]), lambda time: self.run_command("idle", time))),
+            self.pair("Memory", common.size(row["memory"])),
+            self.pair("Disk", common.size(row["disk"])),
+            self.pair("Stop when idle", label if label == "never" else f"after {label}", lambda: self.ask(
+                IdleTime("When should it stop by itself?", self.values["idle"]), lambda time: self.run_command("idle", time))),
             self.heading(""),
             self.pair("Open T3" if running else "Open", "O", lambda: self.run_command("open")),
         ]
@@ -423,7 +423,7 @@ class One(Page):
                 Choose("T3's theme", THEMES, t3["theme"]), lambda theme: self.change("t3.theme", theme))),
             self.pair("Address", containers.address(self.krabice, t3["port"])),
             self.heading(""),
-            self.pair("Sign in this browser again", "opens T3 with a new link", lambda: self.run_command("open", "--sign-in")),
+            self.pair("Open in another browser", "with a new sign-in link", lambda: self.run_command("open", "--sign-in")),
             self.pair("Save as default for new krabice", "T3's settings, without logins", lambda: self.app.do("Saving T3's settings", self.save_t3)),
         ]
 
@@ -448,7 +448,7 @@ class Log(Screen):
         with Vertical(id="frame") as frame:
             frame.border_title = "What krabice did on this computer"
             yield RichLog(wrap=True)
-        yield Static(Text("↑↓ scroll   Esc back   # is a note or a file that krabice changed. Looking at the status isn't listed."), id="keys")
+        yield Static(Text("↑↓ scroll   Esc back   Looking at the status isn't listed, because it changes nothing."), id="keys")
 
     def on_mount(self) -> None:
         log = self.query_one(RichLog)

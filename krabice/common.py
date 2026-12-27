@@ -28,15 +28,27 @@ def quiet():
         _quiet.reset(before)
 
 
-def show(line: str) -> None:
-    """Tell the owner what krabice does on the computer, as a dim line."""
+def show(why: str, line: str = "") -> None:
+    """Tell the owner what krabice does on the computer, and why. It reads like a commented script:
+    a line with `#` says why, and below it is a command after `$`, or a changed file after `>`."""
     if _quiet.get():
         return
-    if listener:
-        listener(line)
-        return
     dim = sys.stderr.isatty() and "NO_COLOR" not in os.environ
-    print(f"\033[2m{line}\033[0m" if dim else line, file=sys.stderr, flush=True)
+    for text in filter(None, (why and f"# {why}", line)):
+        if listener:
+            listener(text)
+        else:
+            print(f"\033[2m{text}\033[0m" if dim else text, file=sys.stderr, flush=True)
+
+
+def size(number: int | None) -> str:
+    """Bytes the way people read them: 82 bytes, 340 kB, 2.1 MB, 310 MB, 1.2 GB."""
+    if number is None:
+        return "-"
+    for unit, word in ((1e9, "GB"), (1e6, "MB"), (1e3, "kB")):
+        if number >= unit:
+            return f"{number / unit:.{1 if number < 10 * unit or unit == 1e9 else 0}f} {word}"
+    return f"{number} bytes"
 
 
 HOME = Path.home().resolve()
@@ -52,14 +64,14 @@ CONFIG = _xdg("XDG_CONFIG_HOME", ".config") / "krabice"
 DATA = _xdg("XDG_DATA_HOME", ".local/share") / "krabice"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "krabice"
 
-RESERVED = {"new", "list", "update", "setup", "help"}
+RESERVED = {"new", "list", "update", "setup", "completion", "help"}
 
 
 def check_name(name: str) -> str:
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", name) or name.endswith("-"):
         raise KrabiceError(
             f"“{name}” can't be a krabice name. Use lowercase letters, digits and hyphens, "
-            "start with a letter, and keep it to 40 characters. For example: touchpad"
+            "start with a letter, and keep it to 40 characters. For example: my-project"
         )
     if name in RESERVED:
         raise KrabiceError(f"“{name}” is a command of krabice. Choose another name.")
@@ -81,14 +93,14 @@ def expand(path: str) -> Path:
 
 
 def short(path) -> str:
-    """Show a path the way people write it: ~/code/touchpad."""
+    """Show a path the way people write it: ~/code/project."""
     path = Path(path)
     return f"~/{path.relative_to(HOME)}" if path != HOME and path.is_relative_to(HOME) else str(path)
 
 
-def write_file(path: Path, text: str, mode: int = 0o600) -> None:
+def write_file(path: Path, text: str, why: str, mode: int = 0o600) -> None:
     """Replace a file in one step, so a crash never leaves half of it."""
-    show(f"# write {short(path)}")
+    show(why, f"> write {short(path)}")
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
@@ -112,6 +124,6 @@ def lock(name: str):
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            show("# wait for another krabice command to finish")
+            show("Wait, because another krabice command is changing the same thing right now")
             fcntl.flock(file, fcntl.LOCK_EX)
         yield

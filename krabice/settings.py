@@ -12,8 +12,7 @@ from krabice.common import CONFIG, KrabiceError, data_folder, expand, settings_f
 from krabice.sites import parse_site
 
 VERSION = 1
-# How long a krabice may be idle, in seconds. 0 means it never stops by itself.
-IDLE = {"never": 0, "10m": 600, "30m": 1800, "1h": 3600, "2h": 7200, "3h": 10800, "12h": 43200}
+SHORTEST_IDLE = 5 * 60
 MODES = ("selected", "internet", "everything")
 
 DEFAULTS = {
@@ -30,8 +29,32 @@ ENTRIES = {
     "folders": {"path": "", "access": "write"},
     "ports": {"krabice": 0, "computer": 0},
 }
-CHOICES = {"idle": IDLE, "network.mode": MODES, "folders.access": ("write", "read")}
+CHOICES = {"network.mode": MODES, "folders.access": ("write", "read")}
 KINDS = {str: "text in quotes", int: "a whole number", list: "a list", dict: "a section"}
+
+
+def idle_seconds(text: str) -> int:
+    """How long a krabice may be idle. 0 means it never stops by itself."""
+    typed = re.sub(r"\s", "", text.lower())
+    if typed == "never":
+        return 0
+    found = typed and (re.fullmatch(r"(?:(\d{1,3})h)?(?:(\d{1,4})m)?", typed) or re.fullmatch(r"(\d{1,3}):([0-5]\d)", typed))
+    if not found:
+        raise KrabiceError(f"“{text}” isn't a time. Write it like 45m, 2h, 1h30m or 1:30, or write never.")
+    seconds = int(found[1] or 0) * 3600 + int(found[2] or 0) * 60
+    if seconds < SHORTEST_IDLE:
+        raise KrabiceError(f"“{text}” is too short. The shortest time is {SHORTEST_IDLE // 60} minutes.")
+    return seconds
+
+
+def idle_text(text: str, short: bool = False) -> str:
+    """The same time for reading: “1 hour 30 minutes”, or for the settings file: “1h30m”."""
+    hours, minutes = divmod(idle_seconds(text) // 60, 60)
+    if not hours and not minutes:
+        return "never"
+    if short:
+        return f"{hours}h" * bool(hours) + f"{minutes}m" * bool(minutes)
+    return " ".join(f"{number} {word}{'s' * (number > 1)}" for number, word in ((hours, "hour"), (minutes, "minute")) if number)
 
 
 @dataclass
@@ -99,6 +122,11 @@ def check(document, where: str) -> tuple[dict, list[str]]:
     result = section("", given, DEFAULTS)
     if result["version"] > VERSION:
         fail("version", "this file was made by a newer version of krabice. Update krabice first.")
+
+    try:
+        idle_seconds(result["idle"])
+    except KrabiceError as error:
+        fail("idle", str(error))
 
     for option in ("whitelist", "blacklist"):
         entries = []
@@ -176,7 +204,7 @@ def _last_good(name: str) -> Path:
 
 def remember(name: str) -> None:
     """Keep a copy of settings that work, for when the file gets broken later."""
-    write_file(_last_good(name), settings_file(name).read_text())
+    write_file(_last_good(name), settings_file(name).read_text(), f"Keep a copy of the settings of {name}, because they work")
 
 
 def load_working(name: str) -> Settings:
@@ -207,7 +235,7 @@ def change(name: str, edit) -> Settings:
     edit(document)
     text = tomlkit.dumps(document)
     check(parse(text, short(path)), short(path))
-    write_file(path, text)
+    write_file(path, text, f"Save the settings of {name}")
     return load(name)
 
 
@@ -246,7 +274,7 @@ def new_document(values: dict) -> str:
     document = tomlkit.document()
     document["version"] = VERSION
     document["idle"] = values["idle"]
-    document["idle"].comment(" ".join(IDLE))
+    document["idle"].comment("such as 45m, 1h30m or never")
     for section in ("t3", "git", "network", "tools"):
         table = tomlkit.table()
         table.update({key: value for key, value in values[section].items() if value != {}})

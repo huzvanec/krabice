@@ -35,7 +35,7 @@ def database(world, name):
 
 def test_stops_when_idle_and_says_why(world, name):
     assert "idle for" in world.krabice("list").stdout or wait_until(lambda: "idle for" in world.krabice("list").stdout, 10)
-    assert "now stops after 10m" in world.krabice(name, "idle", "10m").text
+    assert "now stops after 10 minutes" in world.krabice(name, "idle", "10m").text
     assert "stops in 10 min" in world.krabice("list").stdout or wait_until(lambda: "stops in 10 min" in world.krabice("list").stdout, 8)
     rules(name, 3)
     assert wait_until(lambda: not world.running(name), 25)

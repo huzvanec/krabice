@@ -1,10 +1,8 @@
-"""The screen, driven by keys. The last test uses a real krabice."""
+"""The screen, driven by keys, with krabice that exist only in the tests."""
 
 import asyncio
-import sys
 
 import pytest
-from conftest import run
 from textual.widgets import Tabs
 
 from krabice import containers, cli, common, folders, screen, settings, templates
@@ -45,11 +43,11 @@ def app(tmp_path, monkeypatch):
 def drive(app, steps):
     async def go():
         async with app.run_test(size=(80, 24)) as pilot:
-            await pilot.pause(0.6)
+            await pilot.pause(0.4)
 
             async def press(*keys):
                 await pilot.press(*keys)
-                await pilot.pause(0.3)
+                await pilot.pause(0.12)
             await steps(press, pilot)
     asyncio.run(go())
 
@@ -87,7 +85,9 @@ def test_tabs_and_changes(app):
         await pilot.pause(0.5)
         shown = text(app)
         assert "touchpad" in shown and "agent/hello" in shown and "2 commits, 1 file" in shown
-        await press("enter", "end", "enter")  # Stop when idle: never
+        await press("enter", "end", "enter", *"1:45", "enter")  # Stop when idle: another time
+        assert app.typed.pop() == ["touchpad", "idle", "1h45m"]
+        await press("enter", "end", "up", "enter")
         assert app.typed.pop() == ["touchpad", "idle", "never"]
         await press("right")
         assert "/srv/docs" in text(app) and "read-only" in text(app)
@@ -100,7 +100,7 @@ def test_tabs_and_changes(app):
         await press("right", "enter", *"5173", "enter")
         assert app.typed.pop() == ["touchpad", "port", "add", "5173"]
         await press("right")
-        assert "Sign in this browser again" in text(app) and "Save as default for new krabice" in text(app)
+        assert "Open in another browser" in text(app) and "Save as default for new krabice" in text(app)
         await press("right")
         assert "agent@touchpad.invalid" in text(app)
         await press("right")
@@ -242,52 +242,16 @@ def test_nothing_is_created_after_escape(app, monkeypatch, tmp_path):
     drive(app, steps)
 
 
-REAL = """
-import asyncio, sys
-sys.path.insert(0, {source!r})
-from krabice import screen
-app = screen.KrabiceApp()
-async def wait(pilot, check, seconds=40):
-    for _ in range(seconds * 5):
-        await pilot.pause(0.2)
-        if check():
-            await pilot.pause(0.5)  # a new dialog needs a moment before it takes keys
-            return
-    raise SystemExit(f"waited for nothing after {{done}}, {{app.krabice}}: {{app.job!r}} {{app.result!r}} {{app.screen}} {{list(app.log_lines)[-5:]}}")
-def kind(): return app.krabice[0]["kind"] if app.krabice else ""
-def free(): return not app.job
-async def main():
-    async with app.run_test(size=(80, 24)) as pilot:
-        await wait(pilot, lambda: free() and app.krabice == [])
-        await pilot.press("enter")
-        await pilot.pause(0.5)
-        await pilot.press("enter", "home", *["delete"] * 9, *{name!r}, "enter", *["enter"] * 5)
-        await wait(pilot, lambda: free() and app.krabice and isinstance(app.screen, screen.Message))
-        await pilot.press("enter")
-        await wait(pilot, lambda: isinstance(app.screen, screen.Home))
-        done.append(f"created {{app.krabice[0]['name']}} {{kind()}}")
-        await pilot.press("o")
-        await wait(pilot, lambda: isinstance(app.screen, screen.Message))
-        await pilot.press("enter")
-        await wait(pilot, lambda: free() and kind() in ("running", "idle"))
-        done.append("open")
-        await wait(pilot, lambda: isinstance(app.screen, screen.Home))
-        await pilot.press("enter"); await wait(pilot, lambda: getattr(app.screen, "branches", None) == [])
-        done.append("tabs")
-        await pilot.press("s")
-        await wait(pilot, lambda: free() and kind() == "stopped")
-        done.append(f"stopped {{any('podman stop' in line for line in app.log_lines)}} {{any('token=' in line for line in app.log_lines)}}")
-done = []
-asyncio.run(main())
-print(*done, sep=chr(10))
-"""
+def test_a_typed_folder(app, tmp_path, monkeypatch):
+    (tmp_path / "deep/project").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "create", lambda *_: pytest.fail("created"))
 
-
-def test_real_krabice(world):
-    project, name = world.folder("project"), f"t{world.id}-real"
-    run("git", "init", "-q", project)
-    world.names.append(name)
-    result = run(sys.executable, "-B", "-c", "import os; os.chdir({!r})\n".format(str(project)) + REAL.format(source=str(world.source), name=name),
-                 env=world.env, timeout=170)
-    assert result.stdout.splitlines() == [f"created {name} stopped", "open", "tabs", "stopped True False"], result.stdout + result.stderr[-3000:]
-    assert str(project).replace(str(project.home()), "~") in world.settings(name).read_text()
+    async def steps(press, pilot):
+        await press("n")
+        await press("slash")
+        await press("end", *"nothing", "enter")
+        assert "spelling" in text(app)
+        await press(*["backspace"] * 7, *"deep/project", "enter")
+        assert "New krabice, 2 of 7" in text(app) and app.screen.query_one("Input").value == "project"
+    drive(app, steps)

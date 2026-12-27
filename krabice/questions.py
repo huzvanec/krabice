@@ -20,8 +20,7 @@ NETWORK = [
     ("selected", "Selected sites", "Only your whitelist and what the tools need"),
     ("everything", "Everything", "No limits, also this computer and your home network"),
 ]
-IDLE = [("10m", "10 minutes"), ("30m", "30 minutes"), ("1h", "1 hour"), ("2h", "2 hours"), ("3h", "3 hours"),
-        ("12h", "12 hours"), ("never", "Never")]
+IDLE = ["10m", "30m", "1h", "2h", "3h", "12h", "never"]
 
 
 class Dialog(ModalScreen):
@@ -49,6 +48,14 @@ class Dialog(ModalScreen):
 
     def action_back(self) -> None:
         self.dismiss(BACK)
+
+    def answer_with(self, dialog: "Dialog") -> None:
+        """Ask in another dialog, and use its answer for this one too."""
+        def use(answer) -> None:
+            if answer is not BACK:
+                self.dismiss(answer)
+
+        self.app.push_screen(dialog, use)
 
 
 class Message(Dialog):
@@ -78,6 +85,24 @@ class Choose(Dialog):
 
     def on_option_list_option_selected(self, event) -> None:
         self.dismiss(self.options[event.option_index][0])
+
+
+class IdleTime(Choose):
+    """The usual times, and any other one."""
+
+    def __init__(self, title: str, now: str, help: str = ""):
+        now = settings.idle_text(now, short=True)
+        known = IDLE if now in IDLE else sorted([*IDLE, now], key=lambda text: settings.idle_seconds(text) or 1e9)
+        super().__init__(title, [*((time, settings.idle_text(time).capitalize()) for time in known), ("other", "Other…")], now, help)
+
+    def on_option_list_option_selected(self, event) -> None:
+        chosen = self.options[event.option_index][0]
+        if chosen != "other":
+            self.dismiss(chosen)
+            return
+        ask = Write("After how much time?", help="For example 45m, 1h30m or 1:30. The shortest time is 5 minutes.",
+                    check=lambda typed: settings.idle_text(typed, short=True))
+        self.answer_with(ask)
 
 
 def yes_or_no(question: str) -> Choose:
@@ -182,8 +207,7 @@ class Folder(Dialog):
         def check(typed):
             return short(folders.check_folder(Path(typed).expanduser()))
 
-        self.app.push_screen(Write("Type a path", f"{short(self.place)}/", check=check),
-                             lambda found: None if found is BACK else self.dismiss(found))
+        self.answer_with(Write("Type a path", f"{short(self.place)}/", check=check))
 
 
 def template_label(template: templates.Template) -> str:
@@ -209,8 +233,8 @@ async def new_krabice(app, answers: dict) -> dict | None:
         ("templates", lambda: Several("Which tools does it need?", [(key, template_label(templates.load(key))) for key in templates.keys()],
                                       answers["templates"], help="You can add and remove tools at any time.")),
         ("mode", lambda: Choose("What may it reach in the network?", NETWORK, answers["mode"])),
-        ("idle", lambda: Choose("When should it stop by itself?", IDLE, answers["idle"],
-                                help="Only when no agent works or waits, T3 is closed, and nobody uses an opened port.")),
+        ("idle", lambda: IdleTime("When should it stop by itself?", answers["idle"],
+                                  help="Only when no agent works or waits, T3 is closed, and nobody uses an opened port.")),
         ("git_name", lambda: Write("The agent's name in Git", answers["git_name"] or f"{answers['name']} agent",
                                    help="Its commits carry this name, so you can tell them from yours.")),
         ("git_email", lambda: Write("The agent's email in Git", answers["git_email"] or f"agent@{answers['name']}.invalid",
@@ -235,4 +259,3 @@ async def new_krabice(app, answers: dict) -> dict | None:
 
 
 ACCESS = [("read", "Read-only", "The agents can look at it"), ("write", "Writable", "The agents can change everything in it")]
-assert set(settings.IDLE) == {value for value, _ in IDLE}

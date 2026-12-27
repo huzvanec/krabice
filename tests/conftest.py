@@ -61,6 +61,11 @@ class World:
         result = run(sys.executable, "-B", SOURCE / "bin/krabice", *words, env={**self.env, **(env or {})}, stdin=stdin)
         result.text = re.sub(r"token=[\w-]+", "token=…", result.stdout + result.stderr)
         assert "Traceback" not in result.text, result.text
+        lines = result.stderr.splitlines()
+        for number, line in enumerate(lines):  # every command says why, and shows no secret
+            if line.startswith("$ "):
+                assert number and lines[number - 1].startswith("# "), line
+        assert "token=" not in result.stderr
         if ok is not None:
             assert (result.returncode == 0) == ok, result.text
         return result

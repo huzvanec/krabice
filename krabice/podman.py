@@ -17,16 +17,17 @@ IMAGE_FOLDER = Path(__file__).parent / "image"
 PATH = os.environ.get("PATH", "") + ":/usr/sbin:/sbin"
 
 
-def show_command(command, note: str = "") -> None:
-    show("$ " + shlex.join(str(part) for part in command) + (f"  # {note}" if note else ""))
+def show_command(command, why: str) -> None:
+    show(why, "$ " + shlex.join(str(part) for part in command))
 
 
-def run(*command, stdin: str | None = None, note: str = "", check: str | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
+def run(*command, why: str, stdin: str | None = None, check: str | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
     """Show a command and run it. `check` is what to tell the owner when it fails.
 
-    Secrets go through `stdin`, never into the command, and `note` says in words what is sent.
+    `why` is for the owner. Secrets go through `stdin`, never into the command, and `why` says in
+    words what is sent.
     """
-    show_command(command, note)
+    show_command(command, why)
     environment = {**os.environ, "PATH": PATH}
     try:
         result = subprocess.run(
@@ -43,9 +44,9 @@ def run(*command, stdin: str | None = None, note: str = "", check: str | None = 
     return result
 
 
-def watch(title: str, command: list, stdin: str = "", note: str = "", timeout: int = 1800) -> tuple[int, str]:
+def watch(title: str, command: list, why: str, stdin: str = "", timeout: int = 1800) -> tuple[int, str]:
     """Show a slow command and what it prints while it runs."""
-    show_command(command, note)
+    show_command(command, why)
     return progress.follow(title, command, {**os.environ, "PATH": PATH}, timeout, stdin)
 
 
@@ -53,9 +54,9 @@ def container(name: str) -> str:
     return f"krabice-{name}"
 
 
-def inspect(name: str) -> dict | None:
+def inspect(name: str, why: str = "") -> dict | None:
     """What Podman knows about a krabice's container. Containers that aren't from krabice are refused."""
-    result = run("podman", "container", "inspect", container(name))
+    result = run("podman", "container", "inspect", container(name), why=why or f"Is {name} running?")
     if result.returncode:
         if "no such container" in result.stderr.lower():
             return None
@@ -70,26 +71,31 @@ def inspect(name: str) -> dict | None:
 
 
 def inspect_any(name: str) -> dict:
-    return json.loads(run("podman", "container", "inspect", container(name), check="The container is gone.").stdout)[0]
+    return json.loads(run("podman", "container", "inspect", container(name), why=f"Find the network of {name}",
+                          check="The container is gone.").stdout)[0]
 
 
-def execute(name: str, *command, stdin: str | None = None, note: str = "", root: bool = False, network: bool = False,
+def exists(name: str, why: str) -> bool:
+    return run("podman", "container", "exists", container(name), why=why).returncode == 0
+
+
+def execute(name: str, *command, why: str, stdin: str | None = None, root: bool = False, network: bool = False,
             check: str | None = None, timeout: int = 60) -> subprocess.CompletedProcess:
     options = ["--interactive"] if stdin is not None else []
     if root or network:
         options += ["--user", "0"]
     if network:
         options += ["--privileged"]
-    return run("podman", "exec", *options, container(name), *command, stdin=stdin, note=note, check=check, timeout=timeout)
+    return run("podman", "exec", *options, container(name), *command, why=why, stdin=stdin, check=check, timeout=timeout)
 
 
-def in_podman(program: Path, request: dict):
+def in_podman(program: Path, request: dict, why: str):
     """Run one of krabice's helper files where Podman keeps its mounts."""
     result = run("podman", "unshare", sys.executable, "-I", program, stdin=json.dumps(request),
-                 note="with the list of folders", check="The krabice's folders couldn't be changed.")
+                 why=f"{why}. The input is the list of folders", check="The krabice's folders couldn't be changed.")
     answer = json.loads(result.stdout)
     for line in answer["done"]:
-        show(f"#   {line}")
+        show("", f"> {line}")
     return answer["problems"]
 
 
@@ -110,7 +116,8 @@ def base_image() -> str:
 
 def _bases(label: str) -> list[str]:
     """The bases with this label, oldest first."""
-    result = run("podman", "images", "--filter", f"label={label}", "--format", "json", check="Podman can't list its images.")
+    result = run("podman", "images", "--filter", f"label={label}", "--format", "json",
+                 why="Which bases for krabice are there?", check="Podman can't list its images.")
     return sorted((tag for image in json.loads(result.stdout or "[]") for tag in image.get("Names") or []
                    if tag.startswith("localhost/krabice:")), key=_age)
 
@@ -137,7 +144,8 @@ def new_base() -> str:
 
 def remove_old_bases() -> list[str]:
     """Delete the bases that no container uses any more, except the newest. Returns those still in use."""
-    return [tag for tag in _bases("krabice.recipe")[:-1] if run("podman", "rmi", tag).returncode]  # refused while in use
+    return [tag for tag in _bases("krabice.recipe")[:-1] if run(
+        "podman", "rmi", tag, why="Delete an old base. Podman refuses that while a krabice still uses it").returncode]
 
 
 def _build_base(*options: str) -> str:
@@ -146,10 +154,10 @@ def _build_base(*options: str) -> str:
     tag = _next_tag(f"localhost/krabice:{date.today():%Y%m%d}", _bases("krabice.recipe"))
     code, output = watch("Building the base for all krabice", [
         "podman", "build", "--layers=false", "--http-proxy=false", *options, "--label", f"krabice.recipe={recipe()}",
-        "--tag", tag, IMAGE_FOLDER])
+        "--tag", tag, IMAGE_FOLDER], "Build the base that all krabice share: Debian, T3 Code and small tools")
     if code:
         log = DATA / "build.log"
-        write_file(log, output)
+        write_file(log, output, "Keep what the build printed, to find the problem")
         last = (output.splitlines() or ["No reason was given."])[-1]
         raise KrabiceError(f"The base couldn't be built:\n  {last}\n  Check your internet connection. Details: {short(log)}")
     return tag
