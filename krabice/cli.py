@@ -10,7 +10,7 @@ import webbrowser
 from pathlib import Path
 
 from krabice import completion, containers, folders, help, network, podman, setup, settings, templates, tools, update
-from krabice.common import RESERVED, KrabiceError, ago, check_name, settings_file, short, size
+from krabice.common import RESERVED, Declined, KrabiceError, ago, check_name, collect, settings_file, short, show, size
 from krabice.pick import pick, tick
 from krabice.sites import covers, parse_site
 
@@ -143,11 +143,14 @@ def ready() -> None:
 
 def command_setup(given: Input) -> None:
     given.done("setup")
-    ready()
+    with collect() as lines:
+        ready()
     if given.interactive:
         from krabice import screen
-        screen.run(welcome=True)
+        screen.run(welcome=True, lines=lines)
         return
+    for line in lines:
+        show("", line)
     given.tell("Everything is ready. Create a krabice with: krabice new")
     for template in templates.agents():
         if not template.secret.exists():
@@ -194,14 +197,14 @@ def allow_folder(path: Path, given: Input) -> None:
     if folders.starts_programs(real) and not given.confirm(
         f"Files in {short(real)} can start programs on your computer, so a mistake there reaches outside "
         "the krabice. Add it anyway?"):
-        raise KrabiceError("Nothing was changed.")
+        raise Declined()
 
 
 def allow_template(template: templates.Template, given: Input) -> str:
     """Ask what a template needs from the owner. Returns the folder it uses, if any."""
     if template.agree and not template.shared_folder.exists():
         if not given.confirm(f"{template.agree}\nDo you accept it?"):
-            raise KrabiceError("Nothing was changed.")
+            raise Declined()
         tools.fill(template, agreed=True)
     if not template.folder:
         return ""
@@ -249,7 +252,8 @@ def command_new(given: Input) -> None:
     name = given.words.pop(0) if given.words else ""
     folder = given.words.pop(0) if given.words else ""
     given.done("new [name] [folder]")
-    ready()
+    with collect() as lines:
+        ready()
     if name:
         new_name(name)
     answers = proposal(name, folder)
@@ -258,6 +262,8 @@ def command_new(given: Input) -> None:
         answers = screen.ask_for_krabice(answers)
         if not answers:
             raise KeyboardInterrupt
+    for line in lines:
+        show("", line)
     create(answers, given)
 
 
@@ -568,7 +574,7 @@ def install(name: str, given: Input) -> None:
             given.tell(template.script_text)
             if not given.confirm("This script runs as administrator inside the krabice, which can see its folders and logins. "
                            "Run it?"):
-                raise KrabiceError("Nothing was changed.")
+                raise Declined()
         done = containers.add_template(name, what, lambda size: given.confirm(f"{template.name} needs {size}. Install it?"), place)
         what = template.name
     else:
@@ -588,7 +594,7 @@ def remove(name: str, given: Input) -> None:
         raise KrabiceError(f"Use it like this: krabice {usage}")
     if kind == "template" and what in settings.load(name)["tools"]["templates"] and (warning := templates.load(what).warning):
         if not given.confirm(f"Remove {templates.load(what).name}?\n{warning}"):
-            raise KrabiceError("Nothing was changed.")
+            raise Declined()
     containers.remove_tool(name, "templates" if kind == "template" else "apt", what)
     given.warn(containers.sync(name))
     given.tell(f"{what} is removed from the settings of {name}. The next open makes a new container without it.")
@@ -640,9 +646,10 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
         if not given.interactive:
             command_list(given)
             return
-        ready()
+        with collect() as lines:  # the screen has a place for them
+            ready()
         from krabice import screen
-        screen.run()
+        screen.run(lines=lines)
         return
     first = given.words.pop(0)
     if first in RESERVED:
@@ -657,11 +664,11 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
             raise KrabiceError(f"The krabice's name comes first: krabice {given.words[0]} {first}")
         raise KrabiceError(f"There is no krabice called “{first}”.{closest(first, [*names, *RESERVED])} See all krabice with: krabice list")
     if not given.words:
-        given.warn(containers.sync_all())
-        if given.interactive:
+        if given.interactive:  # the screen looks at the settings files itself
             from krabice import screen
             screen.run(first)
         else:
+            given.warn(containers.sync_all())
             show_one(first, given)
         return
     action = given.words.pop(0)
@@ -683,6 +690,9 @@ def main() -> int:
     try:
         dispatch(sys.argv[1:])
         return 0
+    except Declined as answer:
+        print(answer)
+        return 1
     except KrabiceError as error:
         print(error, file=sys.stderr)
         return 1

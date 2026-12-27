@@ -15,6 +15,13 @@ class KrabiceError(Exception):
     """A problem to show to the owner: plain words, and a next step."""
 
 
+class Declined(KrabiceError):
+    """The owner said no. That isn't a problem, so it isn't shown like one."""
+
+    def __init__(self, text: str = "Nothing was changed."):
+        super().__init__(text)
+
+
 listener = None  # the screen takes the lines here instead of the terminal
 _quiet = ContextVar("quiet", default=False)
 
@@ -27,6 +34,18 @@ def quiet():
         yield
     finally:
         _quiet.reset(before)
+
+
+@contextmanager
+def collect():
+    """Keep the lines instead of printing them, for what runs just before the screen opens."""
+    global listener
+    lines: list[str] = []
+    before, listener = listener, lines.append
+    try:
+        yield lines
+    finally:
+        listener = before
 
 
 def show(why: str, line: str = "") -> None:
@@ -127,14 +146,18 @@ def write_file(path: Path, text: str, why: str, mode: int = 0o600) -> None:
 
 
 @contextmanager
-def lock(name: str):
-    """Only one krabice command at a time may change a krabice."""
+def lock(name: str, wait: bool = True):
+    """Only one krabice command at a time may change a krabice. Yields whether it is locked now, which
+    without `wait` can be False."""
     folder = DATA / "locks"
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(folder / name, "w") as file:
         try:
             fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if not wait:
+                yield False
+                return
             show("Wait, because another krabice command is changing the same thing right now")
             fcntl.flock(file, fcntl.LOCK_EX)
-        yield
+        yield True

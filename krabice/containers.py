@@ -21,7 +21,7 @@ from krabice.common import (
     CONFIG, DATA, HOME, RUNTIME, KrabiceError, data_folder, check_name, expand, lock, settings_file, short, show, write_file,
 )
 from krabice.image import krabice_idle
-from krabice.podman import container, execute, exists, run
+from krabice.podman import container, execute, leftover, run
 
 HERE = Path(__file__).parent
 FIRST_PORT = 4101
@@ -51,8 +51,7 @@ def state(name: str) -> dict:
 
 
 NOTES = {"installed": "which tools its container has", "backups": "which commits are backed up", "projects": "which projects T3 knows",
-         "t3_settings": "that T3 got its first settings", "t3_name": "T3's name", "t3_theme": "T3's theme",
-         "signed_in": "that a browser is signed in"}
+         "t3_settings": "that T3 got its first settings", "t3_name": "T3's name", "t3_theme": "T3's theme"}
 
 
 def note(name: str, **changes) -> None:
@@ -310,7 +309,7 @@ def ensure_container(name: str, values: settings.Settings, image: str = "") -> d
     if info and not current and not image:  # krabice itself is newer, and so may be T3
         tools.back_up_t3(name, t3_data(name))
     keep_old, image, fresh = bool(image), image or podman.base_image(), f"{name}.new"
-    if exists(fresh, "Is there a half-made container from an earlier try?"):
+    if leftover(name, "new", "Is there a half-made container from an earlier try?"):
         run("podman", "rm", "--force", "--time", "0", container(fresh), why="Remove it and start again", check="A half-made container couldn't be removed.")
     run("podman", "create", "--name", container(fresh), "--label", f"krabice.options={fingerprint(options)}", *options, image,
         why=f"Create the container of {name}. It can't do more than these options allow", check="The container couldn't be created.")
@@ -319,7 +318,7 @@ def ensure_container(name: str, values: settings.Settings, image: str = "") -> d
             mount(name, [])
             run("podman", "start", container(fresh), why="Start it to install its tools. It sees no project and no sign-in yet",
                 check="The container couldn't be started.")
-            tools.set_network(fresh, values["network"], [*tools.DEBIAN, *tools.sites(values)])
+            _open_debian(fresh, values)
             tools.install(fresh, wanted, values)
             run("podman", "stop", "--time", "2", container(fresh), why="All tools are installed", check="The container couldn't be stopped.")
     except BaseException as error:
@@ -391,16 +390,26 @@ def prepare(name: str, values: settings.Settings) -> int:
     missing = ensure_container(name, values)
     run("podman", "start", container(name), why=f"Start {name}. T3 waits until everything is in place", check="The container couldn't be started.")
     if any(missing.values()):  # before the krabice can see folders and logins
-        tools.set_network(name, values["network"], [*tools.DEBIAN, *tools.sites(values)])
+        _open_debian(name, values)
         try:
             tools.install(name, missing, values)
             _installed(name, missing)
         except KrabiceError as error:  # the krabice is still useful without it
             values.warnings.append(str(error))
-    tools.set_network(name, values["network"], tools.sites(values))
+    if not any(missing.values()) or not values["network"]["internet"]:
+        tools.set_network(name, values["network"], tools.sites(values))
     if problems := connect_folders(name, values):
         raise _folder_problem(name, problems)
     return podman.inspect(name)["State"]["Pid"]
+
+
+def _open_debian(name: str, values: settings.Settings, more: list[str] = ()) -> None:
+    """Network rules for an installation. With the whole internet allowed, they are the usual ones."""
+    if values["network"]["internet"]:
+        tools.set_network(name, values["network"], tools.sites(values))
+    else:
+        tools.set_network(name, values["network"], [*tools.DEBIAN, *tools.sites(values), *more],
+                          f"The internet is off for {name}. Allow Debian's servers while something is installed")
 
 
 def _folder_problem(name: str, problems) -> KrabiceError:
@@ -440,7 +449,7 @@ def _first_t3_settings(name: str) -> None:
     if state(name).get("t3_settings"):
         return
     wanted = {}
-    if T3_DEFAULTS.exists() and not state(name).get("signed_in"):  # only for a new krabice
+    if T3_DEFAULTS.exists() and not state(name).get("t3_name"):  # only for a new krabice
         try:
             wanted = json.loads(T3_DEFAULTS.read_text())
         except ValueError:
@@ -521,9 +530,8 @@ def open_krabice(name: str, sign_in: bool = False) -> tuple[str, list[str]]:
         else:
             warnings += _sync(name, values, info)
         link = address(name, values["t3"]["port"])
-        if sign_in or not state(name).get("signed_in"):
+        if sign_in or not signed_in(name):
             link += _pairing(name)
-            note(name, signed_in=True)
         return link, warnings
 
 
@@ -557,7 +565,7 @@ def start(name: str, values: settings.Settings) -> None:
     except BaseException:
         _stop(name)
         raise
-    _remember_running(name, applied=_applied(values, process), started=needs_restart(name, values))
+    _remember_running(name, applied=_applied(values, process), rules=_rules(values, process), started=needs_restart(name, values))
 
 
 def _set_idle(name: str, values: settings.Settings) -> None:
@@ -583,6 +591,15 @@ def _wait_for_t3(name: str, port: int, process: int) -> None:
         if not Path(f"/proc/{process}").exists():
             break
     raise KrabiceError(f"T3 didn't start. Try again, and look inside the krabice with: krabice {name} shell")
+
+
+def signed_in(name: str) -> bool:
+    """Whether any browser is signed in to T3. Only T3 knows, because a sign-in link may never be used."""
+    result = execute(name, "t3", "auth", "session", "list", "--json", why="Is a browser signed in to T3 already?")
+    try:
+        return bool(json.loads(result.stdout))
+    except ValueError:
+        return False  # a new link does no harm
 
 
 def _pairing(name: str) -> str:
@@ -618,12 +635,18 @@ def _applied(values: settings.Settings, process: int) -> str:
     return hashlib.sha256(json.dumps([process, values.values]).encode()).hexdigest()
 
 
+def _rules(values: settings.Settings, process: int) -> str:
+    return hashlib.sha256(json.dumps([process, values["network"], tools.sites(values)]).encode()).hexdigest()
+
+
 def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = False) -> list[str]:
     process = info["State"]["Pid"]
     if running_note(name).get("applied") == _applied(values, process):
         return _sync_ports(name, values, process) if ports_too else []
     # Network first: a stricter rule shouldn't wait for anything else.
-    tools.set_network(name, values["network"], tools.sites(values))
+    if running_note(name).get("rules") != _rules(values, process):
+        tools.set_network(name, values["network"], tools.sites(values))
+        _remember_running(name, rules=_rules(values, process))
     problems = connect_folders(name, values)
     _set_idle(name, values)
     problems += _sync_ports(name, values, process)
@@ -651,11 +674,36 @@ def sync(name: str, ports_too: bool = False) -> list[str]:
         return values.warnings
 
 
+LABELS = "{{.Names}} {{.Pid}} " + " ".join('{{or (index .Labels "krabice.%s") "-"}}' % label for label in ("name", "workshop"))
+
+
+def _repair(rows: list[list[str]]) -> dict[str, str]:
+    """Tidy up after commands that were killed, and return the processes of the running krabice. Only
+    containers with krabice's own label count, whatever their name is."""
+    running, known = {}, settings.names()
+    for found, process, name, workshop in rows:
+        if workshop != "-":
+            tools.remove_workshop(found, workshop)
+        elif name in known and found == container(name):
+            running[name] = process
+        elif name in known and found == container(f"{name}.new"):
+            with lock(name, wait=False) as locked:
+                if locked:
+                    run("podman", "rm", "--force", "--time", "0", found, why=f"A krabice command was killed and left this half-made container of {name}. Remove it")
+    for name in running:
+        if not running_note(name).get("applied"):  # normal while it starts, and then it is locked
+            with lock(name, wait=False) as locked:
+                if locked and (info := podman.inspect(name)) and info["State"]["Running"] and not is_open(name, info):
+                    show(f"{name} runs only halfway, because a krabice command was killed or it was started without krabice")
+                    _stop(name, info)
+    return running
+
+
 def sync_all() -> list[str]:
-    """Notice settings files that were changed in an editor."""
-    result = run("podman", "ps", "--filter", "label=krabice.name", "--format", "{{.Names}} {{.Pid}}",
+    """Notice settings files that were changed in an editor, and tidy up after commands that were killed."""
+    result = run("podman", "ps", "--filter", "name=^krabice-", "--format", LABELS,
                  why="Which krabice are running? Changes in their settings files are applied now")
-    running = dict(line.removeprefix("krabice-").split() for line in result.stdout.splitlines())
+    running = _repair([line.split() for line in result.stdout.splitlines()])
     problems = []
     for name in settings.names():
         if name in running:
@@ -829,13 +877,16 @@ def install_tool(name: str, packages: list[str], scripts: list[str], confirm, sa
     with lock(name):
         values = settings.load(name)
         started = not is_open(name, podman.inspect(name))
-        extra = tools.sites(values)
+        # With the whole internet open, Debian's servers are open too.
+        closed, before = not values["network"]["internet"], {key: running_note(name).get(key, "") for key in ("applied", "rules")}
         try:
             if started:
                 _stop(name)
                 prepare(name, values)
-            more = [site for key in scripts for site in templates.load(key).sites]
-            tools.set_network(name, values["network"], [*tools.DEBIAN, *extra, *more])
+            if closed:
+                if not started:  # if this command is killed, the next one sees that the rules aren't as they should be
+                    _remember_running(name, applied="", rules="")
+                _open_debian(name, values, [site for key in scripts for site in templates.load(key).sites])
             if packages and not confirm(tools.package_size(name, packages)):
                 return False
             what = {"packages": packages, "scripts": scripts}
@@ -845,8 +896,9 @@ def install_tool(name: str, packages: list[str], scripts: list[str], confirm, sa
         finally:
             if started:
                 _stop(name)
-            else:
-                tools.set_network(name, values["network"], extra)
+            elif closed:
+                tools.set_network(name, values["network"], tools.sites(values), f"Close Debian's servers for {name} again")
+                _remember_running(name, **before)
     return True
 
 
@@ -1008,9 +1060,9 @@ def delete(name: str) -> None:
         _stop(name)
         if podman.inspect(name):
             run("podman", "rm", container(name), why=f"Remove the container of {name}", check="The container couldn't be removed.")
-        for half in (f"{name}.old", f"{name}.new"):  # left by an interrupted update
-            if exists(half, "Did an interrupted update leave another container?"):
-                run("podman", "rm", "--force", "--time", "0", container(half), why="Remove it too", check="An old container couldn't be removed.")
+        for half in ("old", "new"):  # left by an interrupted update
+            if leftover(name, half, "Did an interrupted update leave another container?"):
+                run("podman", "rm", "--force", "--time", "0", container(f"{name}.{half}"), why="Remove it too", check="An old container couldn't be removed.")
         # The real project folders are mounted below this folder. Nothing is deleted while one is left.
         left = podman.in_podman(HERE / "mounts.py", {"clear": str(data)}, "Disconnect your project folders first, so they can't be deleted")
         points = [line.split()[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()]

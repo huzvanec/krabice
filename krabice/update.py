@@ -2,7 +2,7 @@
 
 from krabice import containers, podman, settings, templates, tools
 from krabice.common import KrabiceError, data_folder, lock
-from krabice.podman import container, exists, run
+from krabice.podman import container, leftover, run
 
 
 def programs() -> list[templates.Template]:
@@ -40,7 +40,7 @@ def update_one(name: str, image: str) -> bool:
             return False
         was_open, notes, old = containers.is_open(name, before), containers.state(name), f"{name}.old"
         containers._stop(name)
-        if exists(old, "Did an interrupted update leave an old container?"):
+        if leftover(name, "old", "Did an interrupted update leave an old container?"):
             run("podman", "rm", "--force", "--time", "0", container(old), why="Remove it, because a newer one replaced it", check="An old container couldn't be removed.")
         saved = tools.back_up_t3(name, containers.t3_data(name))
         for template in tools.chosen(values):

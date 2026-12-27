@@ -26,7 +26,10 @@ def test_first_open_and_the_next(world, name):
     first = world.krabice(name, "open")
     assert "/pair#token=" in first.stdout and f"http://{name}.localhost:" in first.stdout
     assert t3(world, name) == "200"
+    assert "/pair#token=" in world.krabice(name, "open").stdout  # nobody used the first link
+    assert world.agent(name, "t3 auth session issue >/dev/null").returncode == 0  # like a browser that signs in
     assert "token" not in world.krabice(name, "open").text
+    assert "/pair#token=" in world.krabice(name, "open", "--sign-in").stdout
     projects = world.agent(name, "t3 thread list --project " + str(world.work / "alpha"))
     assert projects.returncode == 0, projects.stderr
     world.agent(name, "echo keep > ~/kept")
@@ -171,3 +174,30 @@ def test_foreign_container_is_left_alone(world, name):
         assert "didn't create it" in world.krabice("new", foreign, world.work / "alpha", ok=False).text
     finally:
         run("podman", "rm", f"krabice-{foreign}")
+
+
+@pytest.mark.parametrize("half", ["old", "new"])
+def test_only_own_leftovers_are_removed(world, name, half):
+    """An interrupted update leaves a second container. Somebody else's container with that name must stay."""
+    image = run("podman", "container", "inspect", "-f", "{{.Image}}", f"krabice-{name}").stdout.strip()
+    second = world.new(half, world.folder(half))
+    theirs, ours = f"krabice-{second}.{half}", f"krabice-{second}.{'new' if half == 'old' else 'old'}"
+    run("podman", "create", "--name", theirs, "--label", "krabice.test=1", image, "sleep", "60")
+    run("podman", "create", "--name", ours, "--label", f"krabice.name={second}", image, "sleep", "60")
+    try:
+        run("podman", "start", theirs)
+        world.krabice("list")
+        world.krabice(second, "delete", "--yes")
+        assert run("podman", "container", "inspect", "-f", "{{.State.Running}}", theirs).stdout.strip() == "true"
+        assert run("podman", "container", "exists", ours).returncode == 1
+    finally:
+        run("podman", "rm", "-f", "-t", "0", theirs, ours)
+
+
+def test_half_started_krabice_is_stopped(world, name):
+    """Started by Podman alone, or by a command that was killed: the protections are missing."""
+    world.krabice(name, "stop")
+    run("podman", "start", f"krabice-{name}")
+    assert "runs only halfway" in world.krabice("list").stderr and not world.running(name)
+    world.krabice(name, "open")
+    assert "halfway" not in world.krabice("list").stderr and world.running(name)

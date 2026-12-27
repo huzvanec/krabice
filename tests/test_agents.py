@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 
+import pytest
 from conftest import SOURCE, run, wait_until
 
 
@@ -47,14 +48,16 @@ def test_two_krabice_prepare_the_same_shared_folder(world):
     assert 'openjdk version "21' in result.stdout and "android-sdk-license" in result.stdout and not result.stderr
 
 
-def test_closed_terminal_leaves_nothing_behind(world):
-    folder = world.root / "config/krabice/templates/slow"
+@pytest.mark.parametrize("signal", [1, 9])
+def test_ended_command_leaves_nothing_behind(world, signal):
+    """A closed terminal lets krabice tidy up. After a hard kill, the next command does it."""
+    folder = world.root / "config/krabice/templates" / f"slow{signal}"
     folder.mkdir(parents=True)
     (folder / "template.toml").write_text('script = "s.sh"\nshared = "read"\n')
     (folder / "s.sh").write_text("echo started; sleep 300")
-    name = world.new("slow", world.folder("slow"), opened=False)
+    name = world.new(f"slow{signal}", world.folder(f"slow{signal}"), opened=False)
     text = world.settings(name).read_text()
-    world.settings(name).write_text(text.replace("templates = []", 'templates = ["slow"]'))
+    world.settings(name).write_text(text.replace("templates = []", f'templates = ["slow{signal}"]'))
     process = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/krabice", name, "open"], env=world.env,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -63,7 +66,11 @@ def test_closed_terminal_leaves_nothing_behind(world):
 
     assert wait_until(workshop, 30)
     time.sleep(2)
-    process.send_signal(1)
-    assert process.wait(30) == 130
+    world.krabice("list")
+    assert workshop()  # the command still runs, so this is not a left-over
+    process.send_signal(signal)
+    assert process.wait(30) == (130 if signal == 1 else -9)
+    if signal == 9:
+        assert workshop() and "was killed" in world.krabice("list").stderr
     assert not workshop() and not world.running(name)
-    assert not (world.root / "data/krabice/shared/slow").exists()
+    assert not (world.root / "data/krabice/shared" / f"slow{signal}").exists()

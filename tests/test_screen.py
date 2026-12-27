@@ -5,6 +5,7 @@ from screen_app import ROWS, app, drive, text  # noqa: F401
 from textual.widgets import Tabs
 
 from krabice import cli, common, containers, screen, settings
+from krabice.cli import dispatch as real_dispatch
 from krabice.common import KrabiceError
 from krabice.questions import Choose, Message
 
@@ -127,6 +128,33 @@ def test_question_and_problem_from_a_command(app, monkeypatch):
         await press("o", "escape", "enter")
         assert answers == [True, False]
     drive(app, steps)
+
+
+def test_no_is_not_a_problem(app, monkeypatch):
+    def command(words, kind):
+        if not kind(words).confirm("Really?"):
+            raise common.Declined()
+
+    monkeypatch.setattr(cli, "dispatch", command)
+
+    async def steps(press, pilot):
+        for answer in ("escape", "enter"):
+            await press("o")
+            assert isinstance(app.screen, Choose)
+            await press(answer)
+            assert isinstance(app.screen, screen.Home)
+            assert "Nothing was changed." in text(app) and "didn't work" not in text(app)
+    drive(app, steps)
+
+
+def test_lines_from_before_the_screen_are_in_the_log(app, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "ready", lambda: common.show("Look at the machine", "$ podman info"))
+    monkeypatch.setattr(screen.KrabiceApp, "run", lambda self: app.typed.append(list(self.log_lines)))
+    monkeypatch.setattr(cli.Input, "interactive", True)
+    real_dispatch([], cli.Input)
+    assert app.typed == [["# Look at the machine", "$ podman info"]]
+    printed = capsys.readouterr()
+    assert not printed.out and not printed.err
 
 
 def test_one_thing_at_a_time(app, monkeypatch):

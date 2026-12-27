@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 import pytest
-from conftest import SOURCE, run
+from conftest import SOURCE, run, wait_until
 
 TOKEN = "fake-login-" + "x" * 70
 
@@ -96,6 +96,30 @@ def test_debian_is_open_only_while_installing(world, name):
     world.krabice(name, "net", "internet", "on")
 
 
+def test_network_stays_as_it_is_when_debian_is_open_anyway(world, name):
+    text = world.krabice(name, "install", "apt", "hello", "--yes").stderr
+    assert "nft" not in text and "Debian's servers" not in text
+    text = world.krabice(name, "remove", "apt", "hello").stderr
+    assert "nft" not in text
+
+
+def test_killed_installation_does_not_leave_debian_open(world, name):
+    template(world, "waits", 'script = "in.sh"', in_sh="touch /etc/waits; sleep 15")
+    world.krabice(name, "net", "internet", "off")
+    process = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/krabice", name, "install", "template", "waits", "--yes"],
+                               env=world.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    probe = "curl -s -m 5 -o /dev/null http://deb.debian.org/"
+    try:
+        assert wait_until(lambda: world.agent(name, "ls /etc/waits").returncode == 0, 60)
+        assert world.agent(name, probe).returncode == 0
+    finally:
+        process.kill()
+        process.wait()
+    assert "Limit what" in world.krabice("list").stderr
+    assert world.agent(name, probe).returncode != 0
+    world.krabice(name, "net", "internet", "on")
+
+
 def test_script_in_a_new_container_sees_nothing(world, name):
     result = world.agent(name, "cat /etc/inside; ls /etc/could-mount /etc/saw-logins")
     assert result.stdout == "INSIDE=yes\n"
@@ -129,7 +153,7 @@ def test_agent_template_and_login(world, name):
     assert secret.read_text() == TOKEN and secret.stat().st_mode & 0o77 == 0
     world.krabice(name, "stop")
     result = world.krabice(name, "open")
-    assert "signed in" not in result.text
+    assert "isn't signed in" not in result.text
     info = run("podman", "container", "inspect", f"krabice-{name}").stdout
     assert TOKEN not in result.text + info
     assert TOKEN not in world.settings(name).read_text()

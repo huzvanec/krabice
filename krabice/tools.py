@@ -119,26 +119,42 @@ def home_files(values) -> dict:
 
 # ---------------------------------------------------------------- installing
 
-def set_network(name: str, rules: dict, extra: list[str] = ()) -> None:
+def set_network(name: str, rules: dict, extra: list[str] = (), why: str = "") -> None:
     """Load the firewall and restart the krabice's DNS server. The agent can change neither."""
     process = podman.inspect_any(name)["State"]["Pid"]
     text = network.firewall(rules, network.computer_addresses(), list(extra))
     run("podman", "unshare", "nsenter", "-t", process, "-n", "nft", "-f", "-", stdin=text,
-        why=f"Limit what {name} can reach. The input is the network rules", check="The network rules couldn't be set.")
+        why=f"{why or f'Limit what {name} can reach'}. The input is the network rules", check="The network rules couldn't be set.")
     execute(name, "krabice-dns", stdin=network.resolver(rules, list(extra)), network=True,
             why=f"Start the name server of {name}. The input is the allowed and blocked sites",
             check="The krabice's DNS server couldn't be started.")
+
+
+def started(process: int) -> str:
+    """When a process started. With its number this is unique, because numbers are used again."""
+    try:
+        return Path(f"/proc/{process}/stat").read_text().rpartition(")")[2].split()[19]
+    except OSError:
+        return ""
+
+
+def remove_workshop(name: str, owner: str) -> None:
+    """Remove a short-lived container whose krabice command was killed."""
+    process, _, since = owner.partition("-")
+    if process.isdecimal() and since and started(int(process)) != since:
+        run("podman", "rm", "--force", "--time", "0", name, why="A krabice command was killed and left this short-lived container. Remove it")
 
 
 @contextmanager
 def workshop(mounts: list[tuple[Path, Path, bool]], environment: dict, why: str):
     """A short-lived container for installing agents and signing in. It sees no project and no krabice."""
     name = f"workshop.{os.getpid()}"
+    owner = f"{os.getpid()}-{started(os.getpid())}"
     options = [part for source, target, readonly in mounts for part in (
         "--mount", f"type=bind,source={source},destination={target}" + (",ro=true" if readonly else ""))]
     for key, value in environment.items():
         options += ["--env", f"{key}={value}"]
-    run("podman", "run", "--detach", "--rm", "--name", container(name), "--label", "krabice.workshop=1", "--userns=keep-id",
+    run("podman", "run", "--detach", "--rm", "--name", container(name), "--label", f"krabice.workshop={owner}", "--userns=keep-id",
         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init", "--http-proxy=false", "--log-driver=none",
         "--network=pasta", "--dns=127.0.0.1", "--tmpfs", "/run/krabice:rw,mode=0755", "--env", "HOME=/tmp",
         "--workdir", "/tmp", *options, podman.base_image(), "sleep", "infinity",

@@ -15,7 +15,7 @@ from textual.widgets import OptionList, RichLog, Static, Tab, Tabs
 from textual.widgets.option_list import Option
 
 from krabice import cli, common, containers, network, podman, progress, settings, templates, tools
-from krabice.common import HOME, KrabiceError, short
+from krabice.common import HOME, Declined, KrabiceError, short
 from krabice.questions import (
     ACCESS, ALWAYS, BACK, KEY, Choose, Dialog, Folder, IdleTime, Message, Several, Write, add_your_own, keys_text, new_krabice, shown_name, yes_or_no,
 )
@@ -60,13 +60,13 @@ class Questions(cli.Input):
     def ask(self, question: str, default: str) -> str:
         answer = self.app.wait_for(Write(question, default))
         if answer is BACK:
-            raise KrabiceError("Nothing was changed.")
+            raise Declined()
         return answer or default
 
     def tick(self, question: str, options: list[str]) -> list[int]:
         answer = self.app.wait_for(Several(question, [(str(number), text) for number, text in enumerate(options)], []))
         if answer is BACK:
-            raise KrabiceError("Nothing was deleted.")
+            raise Declined("Nothing was deleted.")
         return [int(number) for number in answer]
 
     def confirm(self, question: str, no: str = "No", yes: str = "Yes") -> bool:
@@ -683,6 +683,8 @@ class KrabiceApp(App):
         given.app = self
         try:
             work(given)
+        except Declined as answer:
+            self.said.append(str(answer))
         except KrabiceError as problem:
             error = str(problem)
         except CancelledError:
@@ -754,8 +756,10 @@ class KrabiceApp(App):
             self.exit()
 
 
-def run(first: str = "", welcome: bool = False) -> None:
-    KrabiceApp(first, welcome=welcome).run()
+def run(first: str = "", welcome: bool = False, lines: list[str] = ()) -> None:
+    app = KrabiceApp(first, welcome=welcome)
+    app.log_lines.extend(lines)
+    app.run()
 
 
 def ask_for_krabice(answers: dict) -> dict | None:

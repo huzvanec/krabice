@@ -75,8 +75,11 @@ def inspect_any(name: str) -> dict:
                           check="The container is gone.").stdout)[0]
 
 
-def exists(name: str, why: str) -> bool:
-    return run("podman", "container", "exists", container(name), why=why).returncode == 0
+def leftover(name: str, half: str, why: str) -> bool:
+    """Whether an interrupted command left a second container of this krabice, called .old or .new.
+    One with that name from somebody else isn't ours, so it doesn't count."""
+    result = run("podman", "container", "inspect", "--format", '{{index .Config.Labels "krabice.name"}}', container(f"{name}.{half}"), why=why)
+    return result.returncode == 0 and result.stdout.strip() == name
 
 
 def execute(name: str, *command, why: str, stdin: str | None = None, root: bool = False, network: bool = False,
