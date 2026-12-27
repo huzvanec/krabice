@@ -369,3 +369,14 @@ After every command, the tests also check that each printed command has a reason
 | `test_ports.py` | Adding a port says how to see the port forwarders |
 
 All other tests ran again too. The new installers weren't tested with a wrong checksum.
+
+## T3 updates itself, and names like commands (27 December 2026)
+
+| Test file | What is new in it |
+| --- | --- |
+| `test_update.py` | A pretend server with releases of T3: the newest one is installed, one whose tables krabice can't read is skipped, a wrong checksum stops the build, and it never goes back to an older T3. If krabice can't read a krabice's data after an update, the old container comes back |
+| `test_logic.py` | `krabice -- <name>` reaches a krabice that is called like a command |
+
+Building the base also starts the real T3 (0.1.18 now) once and reads its tables.
+
+In one full run, a command whose terminal was closed during an installation didn't end within 30 seconds. It ended within a second in all 77 repeats, and so did the progress display alone in 1500 more. The reason isn't known. The test now shows what such a command waits for.

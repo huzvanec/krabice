@@ -53,6 +53,8 @@ After a crash or a killed command, the next command tidies up what was left behi
 
 A krabice stops by itself after an hour without use. Change that with `krabice website idle 3h`, `1h30m` or `never`. The shortest time is 5 minutes. It counts as used while an agent works or waits for your answer, T3 is open in a browser, something is connected to an opened port, or T3 has an active scheduled task. If you leave T3 open in a tab, the krabice keeps running.
 
+A krabice can't be called like a command, such as `list`. If a later version has a new command with the name of one of your krabice, two dashes reach it: `krabice -- website open`.
+
 `restart` stops and starts it. Everything that runs in it ends, but files and conversations stay. Some changes, such as a removed package, need a new container. Then `restart` makes one, and tells you before. **What you changed yourself in the root shell (`krabice website shell`) is lost with a new container**, except in the home folder. `krabice update` always makes new containers.
 
 T3 also has a button **Stop krabice**, among the project's scripts. It stops the krabice at once, even while an agent works.
@@ -157,7 +159,7 @@ Before `krabice update`, and when a newer `krabice` replaces a container, it als
 
 ## Updating
 
-`krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, Node.js (with long-term support), npm, pnpm and uv, and recreates every krabice with them. Those that run stop for a moment. What is already the newest version isn't downloaded again. If T3 doesn't start in a new container, that krabice goes back to its old one. T3 itself gets newer only with a newer `krabice`.
+`krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, Node.js (with long-term support), npm, pnpm and uv, and recreates every krabice with them. Those that run stop for a moment. What is already the newest version isn't downloaded again. If T3 doesn't start in a new container, that krabice goes back to its old one. T3 is updated too. `krabice` reads a few tables of T3's database, for example to see whether an agent is working, so it starts every new T3 once and checks that this still works. If not, your krabice keep the T3 they have, and the update says so.
 
 ## The sign-in for Claude Code
 
