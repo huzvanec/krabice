@@ -121,7 +121,7 @@ def base_image() -> str:
     """The base for new containers. Builds it when this version of krabice doesn't have one yet."""
     if tag := _find_base():
         return tag
-    with lock("base"):  # another krabice command may be building it right now
+    with lock(".base"):  # another krabice command may be building it right now
         return _find_base() or _build_base()
 
 
@@ -149,7 +149,7 @@ def _age(tag: str) -> list[int]:
 
 def new_base(tell) -> str:
     """Build the base again, with Debian's newest packages and the newest T3."""
-    with lock("base"):
+    with lock(".base"):
         return _build_base("--pull=newer", tell=tell)
 
 

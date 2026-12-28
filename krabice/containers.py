@@ -243,7 +243,7 @@ def host_ports(except_for: str = "") -> dict[int, str]:
 def create(name: str, folder: Path | None, network_options: dict, idle: str, git_name: str, git_email: str,
            agents: list[str] = (), chosen: list[str] = (), places: dict | None = None) -> None:
     check_new_name(name)
-    with lock("all"):
+    with lock(".all"):
         if name in settings.names():
             raise KrabiceError(f"The krabice “{name}” exists already. Open it with: krabice {name} open")
         if data_folder(name).exists() or podman.inspect(name):

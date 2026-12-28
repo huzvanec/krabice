@@ -73,6 +73,16 @@ def test_refused_names(name):
         common.check_new_name(name)
 
 
+def test_internal_locks_never_have_the_name_of_a_krabice():
+    """A krabice called “shared” would wait for its own lock otherwise."""
+    source = Path(common.__file__).parent
+    found = {name for file in source.glob("*.py") for name in re.findall(r"""\block\(["']([^"']+)""", file.read_text())}
+    assert len(found) >= 3
+    for name in found:
+        with pytest.raises(KrabiceError):
+            common.check_name(name)
+
+
 def rules(*ticks, allowed=(), blocked=(), computer=("8.8.4.4",)):
     return network.firewall({**{tick: tick in ticks for tick in network.TICKS}, "allowed": list(allowed), "blocked": list(blocked)}, list(computer))
 

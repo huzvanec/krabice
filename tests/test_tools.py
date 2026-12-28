@@ -219,3 +219,17 @@ def test_failing_bundle_keeps_the_old_container(world, name):
     assert "broken" not in world.settings(name).read_text()
     assert run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout == before
     assert world.agent(name, "true").returncode == 0
+
+
+def test_krabice_called_shared(world):
+    """The name of something that krabice locks itself. World.krabice has a time limit, so a wrong lock fails here and doesn't hang."""
+    bundle(world, "first", 'script = "in.sh"\nshared = "read"', in_sh="echo it works > $SHARED/file")
+    world.names.append("shared")
+    world.krabice("new", "shared", world.folder("shared"))
+    path = world.settings("shared")
+    text = path.read_text()
+    assert "bundles = []" in text
+    path.write_text(text.replace("bundles = []", 'bundles = ["first"]'))
+    world.krabice("shared", "open")
+    assert world.agent("shared", "cat /opt/krabice/first/file").stdout == "it works\n"
+    world.krabice("shared", "delete", "--yes")

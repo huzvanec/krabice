@@ -170,13 +170,13 @@ def workshop(mounts: list[tuple[Path, Path, bool]], environment: dict, why: str)
 def fill(bundle: Bundle, agreed: bool = False) -> None:
     """Prepare the folder that all krabice share. This happens once per bundle."""
     if bundle.shared and not bundle.shared_folder.exists():
-        with lock("shared"):  # another krabice may be preparing the same folder right now
+        with lock(".shared"):  # another krabice may be preparing the same folder right now
             _fill(bundle, agreed)
 
 
 def renew(bundle: Bundle) -> None:
     """Install the newest version for all krabice. The old one stays in use if that fails."""
-    with lock("shared"):
+    with lock(".shared"):
         _fill(bundle, True, renew=True)
 
 
