@@ -200,7 +200,8 @@ T3 can only merge pull requests on a host such as GitHub. To merge a branch loca
 
 - An agent can change or delete everything in its writable folders. Keep a copy of your work elsewhere, for example with `git push`.
 - `.git/hooks` is read-only in a krabice, so an agent doesn't leave a script there by accident that runs on your computer. It is no barrier against an agent that wants to. `krabice` looks for Git projects when it starts a krabice and when you add a folder. A hook that is there already stays and still runs. Not protected are:
-  - Git projects made after that, and those deeper than two levels inside an added folder
+  - Git projects made after that, and those deeper than two levels inside an added folder. Outside your home, a project that is new since the last start is protected after the next one, which makes a new container
+  - outside your home, a project whose path has a comma, a colon or a quotation mark. `krabice` warns about it
   - submodules, and a `.git/hooks` that is a link
   - `core.hooksPath` and similar settings in `.git/config`, and a `.git/commondir` file
 - T3's telemetry is off and locked, and its settings switch off Claude Code's usage reports. T3 still fetches a public file from `raw.githubusercontent.com`.

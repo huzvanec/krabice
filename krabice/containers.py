@@ -54,6 +54,7 @@ def state(name: str) -> dict:
 
 NOTES = {"installed": "which software its container has", "backups": "which commits are backed up", "projects": "which projects T3 knows",
          "t3_settings": "that T3 got its first settings", "t3_name": "T3's name", "t3_theme": "T3's theme",
+         "outside_git": "which Git projects outside your home it protects",
          "replaced": "whether it may have to go back to its old container"}
 
 
@@ -297,6 +298,26 @@ def outside(values: settings.Settings) -> list[dict]:
             if not any(Path(folder["target"]).is_relative_to(place) for place in (HOME, bundles.INSIDE))]
 
 
+def _find_outside_git(name: str, values: settings.Settings) -> None:
+    """Look once per start for writable Git projects outside the home. Their mounts are part of the container too, and
+    everything else only reads this note."""
+    there, found = {Path(folder["path"]): folder["readonly"] for folder in outside(values)}, {}
+    writable = [Path(folder["path"]) for folder in values.folders if not there.get(Path(folder["path"]), True)]
+    for project in sorted({project for folder in writable for project in folders.repositories(folder)}):
+        nearest = max((place for place in there if project.is_relative_to(place)), key=lambda place: len(place.parts))
+        if there[nearest]:
+            continue  # the owner made this part read-only
+        if re.search(r'[,:"\n]', str(project)):
+            values.warnings.append(f"Agents can leave Git hooks in {short(project)}, because Podman can't protect a path with a comma, "
+                                   "a colon or a quotation mark. Rename the folder to change that.")
+            continue
+        try:
+            found.update((place["path"], place) for place in folders.protect_hooks(project))
+        except OSError as error:
+            values.warnings.append(f"The Git hooks in {short(project)} aren't protected, because .git/hooks can't be created: {error.strerror}.")
+    note(name, outside_git=[place for path, place in found.items() if Path(path) not in there] or None)  # the owner's own choice comes first
+
+
 def own_folders(name: str) -> list[str]:
     return [str(t3_data(name))] if t3_data(name).is_relative_to(HOME) else []
 
@@ -317,7 +338,7 @@ def container_options(name: str, values: settings.Settings) -> list[str]:
         "--mount", f"type=bind,source={tools_hub(name)},destination={bundles.INSIDE},bind-propagation=rslave,ro=true",
         "--workdir", str(HOME),
     ]
-    for folder in outside(values):
+    for folder in [*outside(values), *state(name).get("outside_git", [])]:
         rights = ",ro=true" if folder["readonly"] else ""
         options += ["--mount", f"type=bind,source={folder['path']},destination={folder['path']}{rights}"]
     return options
@@ -485,7 +506,7 @@ def mount(name: str, wanted: list[dict]) -> list[str]:
 def connect_folders(name: str, values: settings.Settings) -> list[str]:
     """Connect the folders in the home, disconnect all others. Folders with a problem are left out."""
     bad = check_folders(values)
-    wanted, chosen = [], {folder["path"] for folder in values.folders}
+    wanted, chosen = [], {folder["path"] for folder in values.folders} - {folder["path"] for folder in outside(values)}
     for folder in connections(values):
         if folder["path"] not in bad:
             wanted.append(folder)
@@ -513,6 +534,7 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
             f"or change “port” under [t3] with: krabice {name} edit"
         )
     mount(name, [])
+    _find_outside_git(name, values)
     with _or_go_back(name, image):
         missing = ensure_container(name, values, image)
         _set_memory(name, values)

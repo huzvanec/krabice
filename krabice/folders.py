@@ -76,18 +76,20 @@ def repositories(folder: Path) -> list[Path]:
 
 
 def git_folders(folder: Path) -> list[dict]:
+    """The mounts for all Git projects in a folder."""
+    return [place for project in repositories(folder) for place in protect_hooks(project)]
+
+
+def protect_hooks(project: Path) -> list[dict]:
     """Mounts that keep an agent from leaving a Git hook, which would run on the computer. The .git
     folder is mounted on itself, because the agent could rename it otherwise."""
-    found = []
-    for project in repositories(folder):
-        hooks = project / ".git/hooks"
-        if hooks.is_symlink():
-            continue
-        if not hooks.is_dir():
-            show("This folder will be read-only for agents, so they can't leave a script that Git runs on your computer", f"> create {short(hooks)}")
-            hooks.mkdir()
-        found += [{"path": str(project / ".git"), "readonly": False}, {"path": str(hooks), "readonly": True}]
-    return found
+    hooks = project / ".git/hooks"
+    if hooks.is_symlink():
+        return []
+    if not hooks.is_dir():
+        show("This folder will be read-only for agents, so they can't leave a script that Git runs on your computer", f"> create {short(hooks)}")
+        hooks.mkdir()
+    return [{"path": str(project / ".git"), "readonly": False}, {"path": str(hooks), "readonly": True}]
 
 
 def starts_programs(path: Path) -> bool:

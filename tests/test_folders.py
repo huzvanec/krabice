@@ -1,9 +1,11 @@
 """What a krabice sees of the computer's files, and that deleting it never deletes a project."""
 
 import os
+import shutil
+from pathlib import Path
 
 import pytest
-from conftest import MARKER, run, wait_until
+from conftest import MARKER, repository, run, wait_until
 
 
 @pytest.fixture(scope="module")
@@ -167,13 +169,69 @@ def test_admin_files_are_deleted_too(world):
     assert not world.data(name).exists()
 
 
-@pytest.mark.skipif("KRABICE_TEST_OUTSIDE" not in os.environ, reason="set KRABICE_TEST_OUTSIDE to a folder of yours outside the home")
-def test_folder_outside_the_home(world):
-    outside = os.environ["KRABICE_TEST_OUTSIDE"]
+@pytest.fixture
+def outside(world):
+    if "KRABICE_TEST_OUTSIDE" not in os.environ:
+        pytest.skip("set KRABICE_TEST_OUTSIDE to a folder of yours outside the home")
+    place = Path(os.environ["KRABICE_TEST_OUTSIDE"]) / world.id
+    place.mkdir()
+    yield place
+    shutil.rmtree(place)
+
+
+def test_folder_outside_the_home(world, outside):
     name = world.new("outside", world.folder("delta"))
+    repository(outside / "project")
     assert "restart" in world.krabice(name, "folder", "add", outside, "--read-only").text
     world.krabice(name, "stop")
     world.krabice(name, "open")
-    assert world.agent(name, f"ls {outside} && ! touch {outside}/x").returncode == 0
+    assert world.agent(name, f"ls {outside} && ! touch {outside}/x && ! touch {outside}/project/.git/x && ! touch {outside}/project/.git/hooks/x").returncode == 0
     world.krabice(name, "delete", "--yes")
-    assert os.path.isdir(outside)
+    assert (outside / "project/file").exists()
+
+
+def container_id(name):
+    return run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout
+
+
+def leaves_a_hook(world, name, project):
+    script = f"cd {project}; echo x > .git/hooks/post-commit; mv .git .moved; mv .git/hooks .git/old; rm -rf .git/hooks"
+    world.agent(name, script)
+    return (project / ".git/hooks/post-commit").exists() or (project / ".git/old").exists() or not (project / ".git").exists()
+
+
+def test_git_hooks_outside_the_home(world, outside):
+    project, gone, linked, comma, fixed = (outside / part for part in ("project", "gone", "linked", "a,b:c", "fixed"))
+    for place in (project, gone, linked, comma, fixed):
+        repository(place)
+    shutil.rmtree(project / ".git/hooks")  # not every Git project has this folder
+    name = world.new("hooks", world.folder("epsilon"), opened=False)
+    world.krabice(name, "folder", "add", outside)
+    world.krabice(name, "folder", "add", fixed, "--read-only")
+    assert not (project / ".git/hooks").exists()
+    shown = world.krabice(name, "open").text
+    for place in (project, gone, linked):
+        assert not leaves_a_hook(world, name, place)
+    assert f"Agents can leave Git hooks in {comma}" in shown and shown.count("Agents can leave") == 1
+    done = world.agent(name, f"cd {project} && echo two > file && . /run/krabice/env && git commit -qam two && git log --format=%s -1")
+    assert done.stdout == "two\n", done.stderr
+    assert world.agent(name, f"touch {fixed}/x || touch {fixed}/.git/x").returncode != 0  # the owner's choice comes first
+    # looking at a krabice searches nothing, and nothing changed, so the container stays
+    before = container_id(name)
+    shutil.rmtree(gone / ".git/hooks")
+    world.krabice("list")
+    world.krabice(name)
+    assert not (gone / ".git/hooks").exists()
+    world.krabice(name, "restart", "--yes")
+    assert container_id(name) == before and (gone / ".git/hooks").is_dir()
+    # projects that are gone or different at the next start
+    world.krabice(name, "stop")
+    shutil.rmtree(gone)
+    shutil.rmtree(linked / ".git/hooks")
+    (linked / ".git/hooks").symlink_to("../file")
+    late = outside / "late"
+    repository(late)
+    world.krabice(name, "open")
+    assert not leaves_a_hook(world, name, project) and not leaves_a_hook(world, name, late)
+    world.krabice(name, "delete", "--yes")
+    assert (project / "file").read_text() == "two\n"

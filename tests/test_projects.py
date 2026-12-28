@@ -3,18 +3,9 @@
 import re
 
 import pytest
-from conftest import MARKER, run, snapshot, tamper
+from conftest import MARKER, repository, run, snapshot, tamper
 
 IDENTITY = ("export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a@x.invalid GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a@x.invalid\n")
-
-
-def repository(path):
-    run("git", "init", "-q", "-b", "main", path)
-    run("git", "-C", path, "config", "user.name", "Owner")
-    run("git", "-C", path, "config", "user.email", "owner@x.invalid")
-    (path / "file").write_text("one")
-    run("git", "-C", path, "add", "file")
-    assert run("git", "-C", path, "commit", "-qm", "one").returncode == 0
 
 
 @pytest.fixture(scope="module")

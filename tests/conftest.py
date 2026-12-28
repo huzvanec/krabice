@@ -47,6 +47,15 @@ def tamper(folder):
         """
 
 
+def repository(path):
+    run("git", "init", "-q", "-b", "main", path)
+    run("git", "-C", path, "config", "user.name", "Owner")
+    run("git", "-C", path, "config", "user.email", "owner@x.invalid")
+    (path / "file").write_text("one")
+    run("git", "-C", path, "add", "file")
+    assert run("git", "-C", path, "commit", "-qm", "one").returncode == 0
+
+
 def put_row(opened, table, **values):
     """Add a row to T3's database, with something in every column that needs a value."""
     columns = opened.execute(f"PRAGMA table_info({table})").fetchall()
