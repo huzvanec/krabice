@@ -209,6 +209,7 @@ def test_update_after_an_interrupted_replacement(world, name):
 
 def test_software_installed_after_a_changed_setting(world, name):
     """This makes the new container without starting T3, so the old one stays until the next start."""
+    world.krabice(name, "stop")
     change_port(world, name)
     world.krabice(name, "apt", "install", "hello", "--yes")
     assert run("podman", "container", "exists", f"krabice-{name}.old").returncode == 0

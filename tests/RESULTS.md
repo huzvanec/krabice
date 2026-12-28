@@ -468,3 +468,19 @@ Tested on Debian's official cloud image of Debian 13.8, in a virtual machine wit
 | All tests against the installed package | Passed, after three tests were corrected that depended on the source folder, on the user's name, or on no other krabice command running at the same time. Six tests need the stand-in devices or a folder outside the home, and one needs IPv6. They were skipped there and passed on the usual computer |
 
 The conversations themselves were only checked as T3's projects and sign-ins, because without an agent there are none.
+
+## Round 7: four bugs from a review (28 December 2026)
+
+Tested as `boxtest` on the usual computer, without a real agent. A “crash” is a krabice command that ends in the middle of a step, not a real power-off. For each bug, the new tests fail without the fix.
+
+| Bug | Result |
+| --- | --- |
+| A new container wasn't always reverted | Fixed. The old container stays until T3 has started in the new one, for `update`, a new version and a changed setting. A changed setting keeps its base, also when the newest base has a damaged T3. `test_replace.py` tries a T3 that doesn't start, one whose data krabice can't read, and crashes at ten steps of replacing and going back. Each time the container, T3's data and `state.json` fit together after the next start |
+| T3's backup couldn't be restored after an interrupted try | Fixed. It is unpacked first and then swapped. Leftovers, a missing `userdata`, planted links, a damaged backup and a stop at every move are in `test_logic.py` |
+| Git hooks weren't protected outside the home | Fixed. A hook is refused there and `git commit` works. Projects that were deleted, new, or got a link as `.git/hooks` between two starts don't stop the krabice. A path with a comma, a colon or a quotation mark stays unprotected, with a warning |
+| `~/.cargo` and `~/.gradle` could be added | Fixed. They are refused, and `~/.cargo/registry` and `~/.gradle/caches` still work |
+| A krabice called `shared` or `base` waited for its own lock | Fixed. `shared` was tried with a real krabice, `base` and `all` only by the names of the locks |
+
+Found but not changed: in the home, a read-only folder inside a writable one gets a writable `.git`, if it is a Git project.
+
+All 356 tests pass, and one is skipped as before.
