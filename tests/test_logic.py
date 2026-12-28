@@ -213,9 +213,12 @@ def test_refused_folders(own_home, path):
 
 
 def test_logins_of_other_programs():
-    for path in (".ssh", ".claude", ".codex", ".gemini", ".azure", ".config/gcloud", ".config/rclone", ".var/app", ".m2"):
+    for path in (".ssh", ".claude", ".codex", ".gemini", ".azure", ".config/gcloud", ".config/rclone", ".var/app", ".m2",
+                 ".cargo", ".gradle"):
         assert any(folders.overlaps(HOME / path, private) for private in PRIVATE), path
-    assert not any(folders.overlaps(HOME / "code/project", private) for private in PRIVATE)
+    assert {HOME / ".cargo/credentials.toml", HOME / ".cargo/credentials", HOME / ".gradle/gradle.properties"} <= set(PRIVATE)
+    for path in ("code/project", ".cargo/registry", ".gradle/caches"):
+        assert not any(folders.overlaps(HOME / path, private) for private in PRIVATE), path
 
 
 def test_mistakes_in_commands(monkeypatch):

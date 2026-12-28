@@ -14,6 +14,7 @@ PRIVATE = [CONFIG, DATA] + [
         ".config/BraveSoftware", ".config/gh", ".config/containers",
         ".local/share/keyrings", ".local/share/containers", ".local/share/kwalletd",
         ".claude", ".codex", ".gemini", ".azure", ".m2", ".config/gcloud", ".config/github-copilot", ".config/rclone",
+        ".cargo/credentials.toml", ".cargo/credentials", ".gradle/gradle.properties",  # the rest of these folders may be added
         ".var/app", "snap",  # the data of Flatpak's and Snap's programs, such as browsers
     )
 ]
