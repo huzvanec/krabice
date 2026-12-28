@@ -231,6 +231,93 @@ def test_logins_of_other_programs():
         assert not any(folders.overlaps(HOME / path, private) for private in PRIVATE), path
 
 
+def files(folder):
+    return {str(path.relative_to(folder)): path.read_text() for path in folder.rglob("*") if path.is_file()}
+
+
+@pytest.fixture
+def saved(tmp_path, monkeypatch):
+    """T3's data, its backup, and then what a newer T3 made of it."""
+    monkeypatch.setattr(tools, "BACKUPS", tmp_path / "backups")
+    folder = tmp_path / "t3"
+    for file, text in {"userdata/db": "good", "userdata/secrets/key": "good", "id": "good", "worktrees/copy": "work"}.items():
+        (folder / file).parent.mkdir(parents=True, exist_ok=True)
+        (folder / file).write_text(text)
+    before, backup = files(folder), tools.back_up_t3("touchpad", folder)
+    (folder / "userdata/db").write_text("converted")
+    (folder / "userdata/more").write_text("converted")
+    (folder / "id").write_text("converted")
+    return folder, backup, before
+
+
+@pytest.mark.parametrize("left", ["nothing", "failed", "failed only", "both", "no userdata", "links"])
+def test_restore_after_an_interrupted_one(saved, tmp_path, left):
+    folder, backup, before = saved
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "file").write_text("private")
+    if left in ("failed", "both"):
+        (folder / "userdata.failed/logs").mkdir(parents=True)
+    if left == "failed only":
+        (folder / "userdata").rename(folder / "userdata.failed")
+    if left == "both":
+        (folder / "userdata.restored/userdata").mkdir(parents=True)
+        (folder / "userdata.restored/userdata/db").write_text("half")
+    if left == "no userdata":
+        subprocess.run(["rm", "-r", folder / "userdata"], check=True)
+    if left == "links":
+        subprocess.run(["rm", "-r", folder / "userdata"], check=True)
+        for name in ("userdata", "userdata.failed", "userdata.restored"):
+            (folder / name).symlink_to(private)
+    tools.restore_t3(backup, folder)
+    assert files(folder) == before and not (folder / "userdata").is_symlink()
+    assert files(private) == {"file": "private"} and backup.exists()
+
+
+@pytest.mark.parametrize("stop", range(4))  # two things are moved away, and two into their place
+def test_restore_can_be_interrupted_at_every_move(saved, monkeypatch, stop):
+    folder, backup, before = saved
+    real, moves = Path.rename, []
+
+    def counted(path, target):
+        if len(moves) == stop:
+            raise KeyboardInterrupt
+        moves.append(path)
+        return real(path, target)
+
+    monkeypatch.setattr(Path, "rename", counted)
+    with pytest.raises(KeyboardInterrupt):
+        tools.restore_t3(backup, folder)
+    assert backup.exists()
+    monkeypatch.setattr(Path, "rename", real)
+    tools.restore_t3(backup, folder)
+    assert files(folder) == before
+
+
+def test_damaged_backup_changes_nothing(saved):
+    folder, backup, _ = saved
+    present = files(folder)
+    backup.write_bytes(backup.read_bytes()[:100])
+    with pytest.raises(KrabiceError, match="couldn't be restored"):
+        tools.restore_t3(backup, folder)
+    assert {path: text for path, text in files(folder).items() if not path.startswith("userdata.restored")} == present
+
+
+def test_half_a_backup_does_not_count(saved, monkeypatch):
+    """An interrupted backup must not push out a good one."""
+    folder, backup, _ = saved
+
+    def interrupted(*command, **_):
+        Path(command[command.index("--file") + 1]).write_text("half")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(tools, "run", interrupted)
+    for _ in range(3):
+        with pytest.raises(KeyboardInterrupt):
+            tools.back_up_t3("touchpad", folder)
+    assert [one["file"] for one in tools.t3_backups("touchpad")] == [backup]
+
+
 def test_mistakes_in_commands(monkeypatch):
     monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
     for words, told in [

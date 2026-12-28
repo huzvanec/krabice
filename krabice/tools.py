@@ -399,17 +399,21 @@ def forget_backups(name: str, keep: int) -> None:
 
 # T3's data without what is large and can be made again. Working copies are in the projects' Git data,
 # except uncommitted changes.
-NOT_IN_BACKUP = ("worktrees", "caches", "userdata/logs", "userdata/provider-processes")
+RESTORED, FAILED = "userdata.restored", "userdata.failed"  # only there while a backup is restored
+NOT_IN_BACKUP = ("worktrees", "caches", "userdata/logs", "userdata/provider-processes", RESTORED, FAILED)
 KEEP_T3_BACKUPS = 2
 
 
 def back_up_t3(name: str, folder: Path) -> Path:
     """Save T3's conversations and settings of a stopped krabice."""
     target = make(BACKUPS / name, f"Backups of “{name}”. No krabice can see this folder")
-    file = target / f"t3-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz"
-    run("tar", "--create", "--gzip", "--file", file, "--directory", folder, *(f"--exclude=./{path}" for path in NOT_IN_BACKUP), ".",
+    file, unfinished = target / f"t3-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz", target / "t3.part"
+    run("tar", "--create", "--gzip", "--file", unfinished, "--directory", folder, *(f"--exclude=./{path}" for path in NOT_IN_BACKUP), ".",
         why=f"Back up T3's conversations and settings of “{name}”", timeout=900, check="T3's data couldn't be backed up.")
-    file.chmod(0o600)
+    unfinished.chmod(0o600)
+    with open(unfinished) as written:
+        os.fsync(written.fileno())  # a new T3 may convert the data right after this
+    unfinished.rename(file)
     for old in sorted(target.glob("t3-*.tar.gz"))[:-KEEP_T3_BACKUPS]:
         show(f"Keep only the last {KEEP_T3_BACKUPS} of these backups", f"> delete {short(old)}")
         old.unlink()
@@ -417,14 +421,34 @@ def back_up_t3(name: str, folder: Path) -> Path:
 
 
 def restore_t3(file: Path, folder: Path) -> None:
-    """Put T3's data back as it was. The failed version's data is moved aside until that worked."""
-    aside = folder / "userdata.failed"
-    show("Move the data of the version that failed aside", f"> move {short(folder / 'userdata')} to {short(aside)}")
-    (folder / "userdata").rename(aside)
-    run("tar", "--extract", "--gzip", "--file", file, "--directory", folder, timeout=900,
-        why="Bring back T3's conversations and settings from the backup", check="T3's data couldn't be restored.")
-    show("The backup is restored, so the failed data can go", f"> delete {short(aside)}")
-    shutil.rmtree(aside)
+    """Put T3's data back as it was. It is unpacked completely before anything is replaced, and the backup stays,
+    so this can be done again after a crash. Agents can write in this folder, so nothing here follows a link."""
+    fresh, aside = folder / RESTORED, folder / FAILED
+    _discard(fresh, "An earlier try to restore the backup was interrupted. Start again")
+    make(fresh, "Unpack the backup here first, so a problem changes nothing")
+    run("tar", "--extract", "--gzip", "--file", file, "--directory", fresh, timeout=900, why="Bring back T3's conversations and settings from the backup",
+        check=f"T3's data couldn't be restored from {short(file)}. Make sure that there is free disk space, and try again.")
+    os.sync()
+    _discard(aside, "An earlier try left this, and the backup is complete")
+    make(aside, "The data of the version that failed goes here")
+    for part in sorted({"userdata", *os.listdir(fresh)} - {RESTORED, FAILED}):
+        if os.path.lexists(folder / part):
+            if (folder / part).lstat().st_uid != os.getuid():
+                continue  # somebody made it in the root shell, so it isn't T3's
+            show("", f"> move {short(folder / part)} to {short(aside / part)}")
+            (folder / part).rename(aside / part)
+        if os.path.lexists(fresh / part):
+            show("", f"> move {short(fresh / part)} to {short(folder / part)}")
+            (fresh / part).rename(folder / part)
+    for left in (aside, fresh):
+        _discard(left, "The backup is restored, so this can go")
+
+
+def _discard(folder: Path, why: str) -> None:
+    """Delete something in a krabice's own data. Its administrator may have made files there that only root may delete."""
+    if os.path.lexists(folder):
+        run("unshare", "--user", "--map-auto", "--map-root-user", "--mount", "rm", "-rf", "--one-file-system", "--", folder,
+            timeout=600, why=why, check=f"{short(folder)} couldn't be deleted.")
 
 
 def remove_gradle_folder(name: str) -> None:

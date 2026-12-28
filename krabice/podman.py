@@ -133,6 +133,10 @@ def _bases(label: str) -> list[str]:
                    if tag.startswith("localhost/krabice:")), key=_age)
 
 
+def has_base(tag: str) -> bool:
+    return run("podman", "image", "exists", tag, why="Is the krabice's present base still there?").returncode == 0
+
+
 def _find_base() -> str:
     return (_bases(f"krabice.recipe={recipe()}") or [""])[-1]
 

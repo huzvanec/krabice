@@ -15,6 +15,7 @@ import sqlite3
 import stat
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from krabice import folders, network, podman, settings, bundles, tools
@@ -52,19 +53,23 @@ def state(name: str) -> dict:
 
 
 NOTES = {"installed": "which software its container has", "backups": "which commits are backed up", "projects": "which projects T3 knows",
-         "t3_settings": "that T3 got its first settings", "t3_name": "T3's name", "t3_theme": "T3's theme"}
+         "t3_settings": "that T3 got its first settings", "t3_name": "T3's name", "t3_theme": "T3's theme",
+         "replaced": "whether it may have to go back to its old container"}
 
 
 def note(name: str, **changes) -> None:
+    """Add to the notes. None removes one."""
     before = state(name)
     if any(before.get(key) != value for key, value in changes.items()):
-        write_file(data_folder(name) / "state.json", json.dumps({**before, **changes}),
+        after = {key: value for key, value in {**before, **changes}.items() if value is not None}
+        write_file(data_folder(name) / "state.json", json.dumps(after),
                    f"Remember about “{name}”: {', '.join(NOTES[key] for key in changes)}")
 
 
 def is_open(name: str, info: dict | None) -> bool:
-    """Running, with folders and network rules in place and T3 allowed to start."""
-    return bool(info and info["State"]["Running"]) and execute(
+    """Running, with folders and network rules in place and T3 allowed to start. A new container whose first
+    start was interrupted doesn't count, so the next command starts it again and checks it."""
+    return bool(info and info["State"]["Running"]) and "replaced" not in state(name) and execute(
         name, "test", "-e", "/run/krabice/start", why="Is it protected and ready, or was it only started with Podman?").returncode == 0
 
 
@@ -338,24 +343,26 @@ def needs_new_container(name: str) -> bool:
 def ensure_container(name: str, values: settings.Settings, image: str = "") -> dict:
     """Create the container, or replace a stopped one if something changed or was removed.
 
-    Returns what still has to be installed. The old container stays until the new one is complete.
-    With `image` there is always a new one, and the old one is kept as `<name>.old`.
+    Returns what still has to be installed. The old container is kept as `<name>.old` until T3 has started in
+    the new one, see `_or_go_back` and `_keep_new_container`. With `image` there is always a new one, from that base.
     """
     options = container_options(name, values)
     for option in (str(HOME), *(folder["path"] for folder in outside(values))):
         if "," in option or ":" in option:
             raise KrabiceError(f"Podman can't use “{option}”, because its name contains a comma or a colon. Rename it.")
-    info, wanted, have = podman.inspect(name), tools.wanted(values), state(name).get("installed", {})
-    current = bool(info) and info["Config"]["Labels"].get("krabice.recipe") == podman.recipe()
+    info = _finish_interrupted(name, values, image)
+    wanted, have = tools.wanted(values), state(name).get("installed", {})
     if info and not image and _fits(name, values, info):
         return {kind: [item for item in wanted[kind] if item not in have[kind]] for kind in wanted}
 
-    keep_old, image, fresh = bool(image), image or podman.base_image(), f"{name}.new"
-    if info and not keep_old and info["ImageName"] != image:  # another base may have a newer T3
-        tools.back_up_t3(name, t3_data(name))
+    new_recipe = bool(info) and info["Config"]["Labels"].get("krabice.recipe") != podman.recipe()
+    present = info["ImageName"] if info and not new_recipe else ""
+    # Another base may have a newer T3, so only an update or a new recipe changes it.
+    base = image or (present if present and podman.has_base(present) else podman.base_image())
+    fresh, backup = f"{name}.new", ""
     if leftover(name, "new", "Is there a half-made container from an earlier try?"):
         run("podman", "rm", "--force", "--time", "0", container(fresh), why="Remove it and start again", check="A half-made container couldn't be removed.")
-    run("podman", "create", "--name", container(fresh), "--label", f"krabice.options={fingerprint(options)}", *options, image,
+    run("podman", "create", "--name", container(fresh), "--label", f"krabice.options={fingerprint(options)}", *options, base,
         why=f"Create the container of “{name}”. It can't do more than these options allow", check="The container couldn't be created.")
     try:
         if any(wanted.values()):
@@ -365,22 +372,89 @@ def ensure_container(name: str, values: settings.Settings, image: str = "") -> d
             _open_debian(fresh, values, wanted)
             tools.install(fresh, wanted, values)
             run("podman", "stop", "--time", "2", container(fresh), why="Everything is installed", check="The container couldn't be stopped.")
+        if info and (image or info["ImageName"] != base):
+            backup = tools.back_up_t3(name, t3_data(name)).name
     except BaseException as error:
         run("podman", "rm", "--force", "--time", "0", container(fresh), why="That didn't work, so remove the half-made container")
         if isinstance(error, KrabiceError) and info:
-            raise KrabiceError(f"{error}\n  The old container is unchanged. Undo the last change to use it again.") from None
+            raise KrabiceError(str(error) + _way_back(new_recipe, image)) from None
         raise
-    if info and keep_old:
-        run("podman", "rename", container(name), container(f"{name}.old"), why="Keep the old container until the new one works",
+    if info:
+        _remove_old_container(name)  # its name is needed now
+        note(name, replaced={"state": state(name), "backup": backup, "new_recipe": new_recipe})
+        run("podman", "rename", container(name), container(f"{name}.old"), why="Keep the old container until T3 has started in the new one",
             check="The old container couldn't be renamed.")
-    elif info:
-        run("podman", "rm", container(name), why=f"Remove the old container of “{name}”. Its data is stored outside", check="The old container couldn't be removed.")
     run("podman", "rename", container(fresh), container(name), why="The new container is ready. Give it its final name",
         check="The new container couldn't be renamed.")
     note(name, installed={"id": podman.inspect(name)["Id"], **wanted})
-    if info and not current and not keep_old:
-        podman.remove_old_bases()
     return {kind: [] for kind in wanted}
+
+
+def _way_back(new_recipe: bool, image: str) -> str:
+    """What the owner can do after a container couldn't be replaced. An update says it itself."""
+    if new_recipe:
+        return ("\n  The old container and all conversations are kept, but this version of krabice can't use that container. "
+                "Try again, or install the previous version of krabice, which makes it work again.")
+    return "" if image else "\n  The old container is kept. Undo the last change to use it again."
+
+
+def _finish_interrupted(name: str, values: settings.Settings, image: str) -> dict | None:
+    """Tidy up when a command ended before T3 had started in a new container. Returns the container to go on with:
+    the new one gets another try if it still fits. Otherwise it is the old one."""
+    info, replaced = podman.inspect(name), state(name).get("replaced")
+    if info and not replaced:
+        return info
+    if not leftover(name, "old", "Is there an old container from an interrupted command?"):
+        note(name, replaced=None)  # it ended before anything was replaced
+        return info
+    if info and not image and _fits(name, values, info):
+        return info
+    _go_back(name)
+    return podman.inspect(name)
+
+
+def _go_back(name: str) -> None:
+    """Bring back the old container, with its T3 data and its notes. After a crash this can be done again from the start."""
+    run("podman", "rm", "--force", "--time", "0", container(name), why=f"T3 never started in the new container of “{name}”. Remove it",
+        check="The new container couldn't be removed.")
+    if replaced := state(name).get("replaced"):
+        if replaced["backup"]:
+            tools.restore_t3(tools.BACKUPS / name / replaced["backup"], t3_data(name))
+        write_file(data_folder(name) / "state.json", json.dumps(replaced["state"]), f"Remember what the old container of “{name}” has")
+    run("podman", "rename", container(f"{name}.old"), container(name), why="Go back to the old container",
+        check="The old container couldn't be renamed back.")
+
+
+@contextmanager
+def _or_go_back(name: str, image: str):
+    """When a start fails, stop the krabice. If its container is new, bring back the old one."""
+    try:
+        yield
+    except BaseException as error:
+        _stop(name)
+        replaced = state(name).get("replaced")
+        if not replaced or not leftover(name, "old", "Is the old container still there?"):
+            raise
+        _go_back(name)
+        if isinstance(error, KrabiceError):
+            raise KrabiceError(str(error) + _way_back(replaced["new_recipe"], image)) from None
+        raise
+
+
+def _keep_new_container(name: str, image: str) -> None:
+    """T3 has started. Forget the way back first, so that no crash can bring back old conversations later."""
+    replaced = state(name).get("replaced")
+    if replaced and replaced["backup"]:
+        check_t3_data(name)
+    note(name, replaced=None)
+    _remove_old_container(name)
+    if replaced and replaced["new_recipe"] and not image:
+        podman.remove_old_bases()
+
+
+def _remove_old_container(name: str) -> None:
+    if leftover(name, "old", "Is there an old container that isn't needed any more?"):
+        run("podman", "rm", "--force", "--time", "0", container(f"{name}.old"), why=f"“{name}” works with a newer container, so the old one can go")
 
 
 def check_folders(values: settings.Settings) -> dict[str, str]:
@@ -421,8 +495,8 @@ def connect_folders(name: str, values: settings.Settings) -> list[str]:
     return [*bad.values(), *mount(name, list(unique.values()))]
 
 
-def prepare(name: str, values: settings.Settings) -> int:
-    """Start the container with its protections and tools, but don't let T3 start yet."""
+def prepare(name: str, values: settings.Settings, image: str = "") -> int:
+    """Start the container with its protections and tools, but don't let T3 start yet. With `image` it is a new one."""
     if problems := check_folders(values):
         raise _folder_problem(name, problems.values())
     for bundle in tools.chosen(values):
@@ -439,20 +513,21 @@ def prepare(name: str, values: settings.Settings) -> int:
             f"or change “port” under [t3] with: krabice {name} edit"
         )
     mount(name, [])
-    missing = ensure_container(name, values)
-    _set_memory(name, values)
-    run("podman", "start", container(name), why=f"Start “{name}”. T3 waits until everything is in place", check="The container couldn't be started.")
-    if any(missing.values()):  # before the krabice can see folders and logins
-        _open_debian(name, values, missing)
-        try:
-            tools.install(name, missing, values)
-            _installed(name, missing)
-        except KrabiceError as error:  # the krabice is still useful without it
-            values.warnings.append(str(error))
-    if not any(missing.values()) or not values["network"]["internet"]:
-        tools.set_network(name, values["network"], tools.sites(values))
-    if problems := connect_folders(name, values):
-        raise _folder_problem(name, problems)
+    with _or_go_back(name, image):
+        missing = ensure_container(name, values, image)
+        _set_memory(name, values)
+        run("podman", "start", container(name), why=f"Start “{name}”. T3 waits until everything is in place", check="The container couldn't be started.")
+        if any(missing.values()):  # before the krabice can see folders and logins
+            _open_debian(name, values, missing)
+            try:
+                tools.install(name, missing, values)
+                _installed(name, missing)
+            except KrabiceError as error:  # the krabice is still useful without it
+                values.warnings.append(str(error))
+        if not any(missing.values()) or not values["network"]["internet"]:
+            tools.set_network(name, values["network"], tools.sites(values))
+        if problems := connect_folders(name, values):
+            raise _folder_problem(name, problems)
     return podman.inspect(name)["State"]["Pid"]
 
 
@@ -599,11 +674,11 @@ def why_stopped(name: str) -> str:
     return f"The krabice stopped by itself on {when}, because nobody used it. Change that with: krabice {name} idle <time>"
 
 
-def start(name: str, values: settings.Settings) -> None:
-    """Start a stopped krabice completely. Adds warnings to the settings."""
+def start(name: str, values: settings.Settings, image: str = "") -> None:
+    """Start a stopped krabice completely, with `image` in a new container from that base. Adds warnings to the settings."""
     _forget_running(name)  # it may have stopped by itself
-    try:
-        process = prepare(name, values)
+    process = prepare(name, values, image)
+    with _or_go_back(name, image):
         values.warnings += _back_up(name, values) if values["backup"] else []
         values.warnings += tools.variables(name, values)[1]
         _first_t3_settings(name)
@@ -612,11 +687,9 @@ def start(name: str, values: settings.Settings) -> None:
         execute(name, "krabice-start", stdin=environment(name, values), root=True, check="T3 couldn't be started.",
                 why="Everything is protected now, so T3 may start. The input is the agent's Git name, its sign-in and other variables")
         _wait_for_t3(name, values["t3"]["port"], process)
+        _keep_new_container(name, image)
         if _port_services(name, values, process):
             values.warnings += _sync_ports(name, values, process)
-    except BaseException:
-        _stop(name)
-        raise
     _remember_running(name, applied=_applied(values, process), rules=_rules(values, process), started=needs_restart(name, values))
 
 
@@ -1137,8 +1210,8 @@ def delete(name: str) -> None:
         _stop(name)
         if podman.inspect(name):
             run("podman", "rm", container(name), why=f"Remove the container of “{name}”", check="The container couldn't be removed.")
-        for half in ("old", "new"):  # left by an interrupted update
-            if leftover(name, half, "Did an interrupted update leave another container?"):
+        for half in ("old", "new"):  # left by an interrupted command
+            if leftover(name, half, "Did an interrupted command leave another container?"):
                 run("podman", "rm", "--force", "--time", "0", container(f"{name}.{half}"), why="Remove it too", check="An old container couldn't be removed.")
         # The real project folders are mounted below this folder. Nothing is deleted while one is left.
         left = podman.in_podman(HERE / "mounts.py", {"clear": str(data)}, "Disconnect your project folders first, so they can't be deleted")

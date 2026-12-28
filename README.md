@@ -170,11 +170,15 @@ Git backups are off at first. After `krabice website backup on`, `krabice` saves
 
 `krabice website backup` lists them. To get one back, run `git clone <file> restored`.
 
-Before `krabice update`, and when a newer `krabice` replaces a container, it also saves T3's conversations and settings there, as `t3-<time>.tar.gz`. It keeps the last two.
+Before `krabice update`, and when a krabice gets another base for another reason, it also saves T3's conversations and settings there, as `t3-<time>.tar.gz`. It keeps the last two.
 
 ## Updating
 
-`krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, Node.js (with long-term support), npm, pnpm and uv, and recreates every krabice with them. Those that run stop for a moment. What is already the newest version isn't downloaded again. If T3 doesn't start in a new container, that krabice goes back to its old one. T3 is updated too. `krabice` reads a few tables of T3's database, for example to see whether an agent is working, so it starts every new T3 once and checks that this still works. If not, your krabice keep the T3 they have, and the update says so.
+`krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, Node.js (with long-term support), npm, pnpm and uv, and recreates every krabice with them. Those that run stop for a moment. What is already the newest version isn't downloaded again. T3 is updated too. `krabice` reads a few tables of T3's database, for example to see whether an agent is working, so it starts every new T3 once and checks that this still works. If not, your krabice keep the T3 they have, and the update says so.
+
+Whenever a krabice gets a new container, `krabice` keeps the old one until T3 has started in the new one. If that fails, the krabice goes back to its old container, and T3's conversations and settings go back too if the base was a new one. After a crash in between, the next start finishes this. This applies to `krabice update`, to a changed setting, and to a newer version of `krabice`. In the last case the new version can't use the old container, so it tries again at every start. The krabice works again after you install the previous version of `krabice`.
+
+A changed setting keeps the base that the krabice has. Only `krabice update`, or a newer version of `krabice` that needs one, gives it another base and with it another T3.
 
 ## The sign-in for Claude Code
 
@@ -205,7 +209,7 @@ T3 can only merge pull requests on a host such as GitHub. To merge a branch loca
 
 ```
 python3 -m pytest tests/test_logic.py      # fast
-python3 -m pytest tests                    # starts real krabice, takes about 15 minutes
+python3 -m pytest tests                    # starts real krabice, takes about 20 minutes
 ```
 
 Run them as an ordinary user. They make their own folder in your home and remove it again.
