@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from krabice import settings
-from krabice.common import CONFIG, DATA, HOME, KrabiceError, short
+from krabice.common import CONFIG, DATA, HOME, PACKAGE, KrabiceError, short
 from krabice.sites import parse_site
 
 PLACES = (CONFIG, Path(__file__).parent)  # the owner's own ones win over the ready-made ones
@@ -16,7 +16,6 @@ FILES = {"agents": "agent.toml", "bundles": "bundle.toml"}
 SHARED = DATA / "shared"
 INSIDE = Path("/opt/krabice")  # where a krabice sees shared software
 LOGINS = DATA / "logins"
-PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
 
 
 @dataclass

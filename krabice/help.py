@@ -88,8 +88,8 @@ ONE = {
         "Ready-made sets of software. Without more words you see all of them.",
         [("<name> bundle install latex", "")]),
     "apt": Command(
-        ["<name> apt", "<name> apt install <package>", "<name> apt remove <package>"], "Single packages from Debian.",
-        [("<name> apt install gnuplot", "")]),
+        ["<name> apt", "<name> apt install <package>...", "<name> apt remove <package>..."], "Single packages from Debian.",
+        [("<name> apt install gnuplot figlet", "")]),
     "net": Command(
         ["<name> net", "<name> net internet|computer|local on|off", "<name> net allowed|blocked add|remove <site>"],
         "What it can reach. “allowed” and “blocked” are exceptions for sites, IPv4 addresses and ranges, and “blocked” always wins.",

@@ -16,12 +16,13 @@ import stat
 import sys
 import time
 import zoneinfo
+from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
 from krabice import folders, network, podman, settings, bundles, tools
 from krabice.common import (
-    CONFIG, DATA, HOME, RUNTIME, KrabiceError, data_folder, check_new_name, expand, lock, settings_file, short, show, write_file,
+    CONFIG, DATA, HOME, PACKAGE, RUNTIME, KrabiceError, data_folder, check_new_name, expand, listed, lock, settings_file, short, show, write_file,
 )
 from krabice.image import krabice_idle
 from krabice.podman import container, execute, leftover, run
@@ -1134,12 +1135,19 @@ def install_software(name: str, packages: list[str], scripts: list[str], confirm
     return True
 
 
-def add_package(name: str, package: str, confirm) -> bool:
-    if not bundles.PACKAGE.fullmatch(package):
-        raise KrabiceError(f"“{package}” isn't a Debian package name. For example: gnuplot")
-    if package in settings.load(name)["software"]["apt"]:
-        raise KrabiceError(f"{package} is already installed in “{name}”.")
-    return install_software(name, [package], [], confirm, lambda: _change_list(name, "software.apt", add=package))
+def check_packages(packages: list[str]) -> None:
+    for package in packages:
+        if not PACKAGE.fullmatch(package):
+            raise KrabiceError(f"“{package}” isn't a Debian package name. For example: gnuplot")
+
+
+def add_packages(name: str, packages: list[str], confirm) -> bool:
+    """Install all of them, or none."""
+    check_packages(packages)
+    before = settings.load(name)["software"]["apt"]
+    if there := [package for package in packages if package in before]:
+        raise KrabiceError(f"{listed(there)} {'is' if len(there) == 1 else 'are'} already installed in “{name}”.")
+    return install_software(name, packages, [], confirm, lambda: _change_list(name, "software.apt", add=packages))
 
 
 def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
@@ -1153,7 +1161,7 @@ def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
     def save():
         if place:
             settings.change(name, lambda document: settings.set_option(document, f"software.folders.{key}", place))
-        _change_list(name, "software.bundles", add=key)
+        _change_list(name, "software.bundles", add=[key])
 
     scripts = [key] if bundle.script and not bundle.shared else []
     if not bundle.packages and not scripts:
@@ -1162,10 +1170,12 @@ def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
     return install_software(name, bundle.packages, scripts, confirm, save)
 
 
-def remove_software(name: str, kind: str, item: str) -> None:
-    if item not in settings.load(name)["software"][kind]:
-        raise KrabiceError(f"{item} isn't installed in “{name}”. See what is with: krabice {name} {'apt' if kind == 'apt' else 'bundle'}")
-    _change_list(name, f"software.{kind}", remove=item)
+def remove_software(name: str, kind: str, items: list[str]) -> None:
+    """Remove all of them, or none."""
+    before = settings.load(name)["software"][kind]
+    if missing := [item for item in items if item not in before]:
+        raise KrabiceError(f"{listed(missing)} {'is' if len(missing) == 1 else 'are'}n't installed in “{name}”. See what is with: krabice {name} {'apt' if kind == 'apt' else 'bundle'}")
+    _change_list(name, f"software.{kind}", remove=items)
 
 
 def add_agent(name: str, key: str) -> None:
@@ -1175,20 +1185,20 @@ def add_agent(name: str, key: str) -> None:
     if key in settings.load(name)["agents"]:
         raise KrabiceError(f"“{name}” may already use {bundle.name}.")
     tools.fill(bundle)
-    _change_list(name, "agents", add=key)
+    _change_list(name, "agents", add=[key])
 
 
 def remove_agent(name: str, key: str) -> None:
     if key not in settings.load(name)["agents"]:
         raise KrabiceError(f"“{name}” doesn't use {key}. See its agents with: krabice {name}")
-    _change_list(name, "agents", remove=key)
+    _change_list(name, "agents", remove=[key])
 
 
-def _change_list(name: str, option: str, add: str = "", remove: str = "") -> None:
+def _change_list(name: str, option: str, add: Sequence[str] = (), remove: Sequence[str] = ()) -> None:
     items = settings.load(name).values
     for part in option.split("."):
         items = items[part]
-    items = [item for item in items if item != remove] + ([add] if add else [])
+    items = [item for item in items if item not in remove] + list(add)
     settings.change(name, lambda document: settings.set_option(document, option, items))
 
 

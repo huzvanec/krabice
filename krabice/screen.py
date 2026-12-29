@@ -502,9 +502,9 @@ class One(Page):
         rows += [(wrapped(self.name_of(key), contents, width, self.size.width - 6), lambda key=key: self.remove_software("bundle", key)) for key, contents in chosen.items()]
         rows += [self.pair("+ Install a bundle", "", self.add_bundle, "cyan"), self.heading("Debian packages (apt)")]
         rows += [self.pair(package, "", lambda package=package: self.remove_software("apt", package)) for package in self.values["software"]["apt"]]
-        rows += [self.pair("+ Install a Debian package", "", lambda: self.ask(
-            Write("Which Debian package?", example="gnuplot", help="krabice shows its size and asks before installing."),
-            lambda name: self.run_command("apt", "install", name)), "cyan")]
+        rows += [self.pair("+ Install Debian packages", "", lambda: self.ask(
+            Write("Which Debian packages?", example="gnuplot", help="Put spaces between several. krabice shows their size and asks before installing."),
+            lambda names: self.run_command("apt", "install", *names.split())), "cyan")]
         return rows + [(Text(f"\n{ALWAYS}", "dim"), None)]
 
     @staticmethod

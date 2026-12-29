@@ -345,7 +345,9 @@ def test_mistakes_in_commands(monkeypatch):
         (["touchpad", "port", "add"], r"^Usage: krabice touchpad port add <port> \[--as <port>\] \[--network\]$"),
         (["touchpad", "bundles"], "Did you mean “bundle”"), (["touchpad", "folders", "add"], "Did you mean “folder”"),
         (["touchpad", "bundle", "instal", "latex"], "Did you mean “install”"), (["touchpad", "bundle", "install", "latx"], "Did you mean “latex”"),
-        (["touchpad", "apt", "install", "a;b"], "isn't a Debian package"), (["touchpad", "net", "local"], "Usage: krabice touchpad net local on"),
+        (["touchpad", "apt", "install", "a;b"], "isn't a Debian package"),
+        (["touchpad", "apt", "install", "gnuplot", "a;b"], "“a;b” isn't a Debian package"), (["touchpad", "apt", "install", "gnuplot", "curl-"], "“curl-” isn't a Debian package"),
+        (["touchpad", "apt", "install"], r"^Usage: krabice touchpad apt install <package>\.\.\.$"), (["touchpad", "net", "local"], "Usage: krabice touchpad net local on"),
         (["touchpad", "agent", "add", "claud"], "Did you mean “claude”"), (["touchpad", "backup", "yes"], "backup on\nUsage: krabice touchpad backup off"),
         (["agents", "sign-in"], "^Usage: krabice agents sign-in <agent>$"), (["touchpad", "host-port", "add", "0"], "isn't a port"),
         (["touchpad", "folder", "add", "/missing-folder"], "missing-folder"),
@@ -354,6 +356,52 @@ def test_mistakes_in_commands(monkeypatch):
         monkeypatch.setattr(cli.containers, "sync_all", lambda: pytest.fail("this came too early"))
         with pytest.raises(KrabiceError, match=told):
             cli.dispatch(words)
+
+
+def test_several_packages(monkeypatch, file, capsys):
+    file(FILE + "[software]\napt = ['gnuplot', 'jq', 'figlet']\n")
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(cli.containers, "sync_all", lambda: [])
+    monkeypatch.setattr(cli.containers, "sync", lambda name: [])
+    monkeypatch.setattr(cli.Input, "confirm", lambda given, question: asked.append(question) or agree)
+    asked, installed, agree = [], [], True
+
+    def install(name, packages, scripts, confirm, save):
+        if not confirm("5 MB"):
+            return False
+        installed.append(packages)
+        save()
+        return True
+
+    def apt(*words):
+        cli.dispatch(["touchpad", "apt", *words])
+        return capsys.readouterr().out
+
+    def now():
+        return settings.load("touchpad")["software"]["apt"]
+
+    monkeypatch.setattr(cli.containers, "install_software", install)
+    # What is already there, and what was typed twice, is left out.
+    shown = apt("install", "sl", "jq", "hello", "sl", "cowsay")
+    assert "jq is already installed" in shown and "sl, hello and cowsay are installed" in shown
+    assert installed == [["sl", "hello", "cowsay"]] and asked == ["sl, hello and cowsay need 5 MB. Install them?"]
+    assert now() == ["gnuplot", "jq", "figlet", "sl", "hello", "cowsay"]
+    assert "tree is installed" in apt("install", "tree") and asked[-1] == "tree needs 5 MB. Install it?"
+    with pytest.raises(KrabiceError, match="^jq and sl are already installed"):
+        apt("install", "jq", "sl")
+    agree = False
+    with pytest.raises(cli.Declined):
+        apt("install", "less", "more")
+    # One that isn't there keeps the others too.
+    before = now()
+    with pytest.raises(KrabiceError, match="^nope and nada aren't installed"):
+        apt("remove", "jq", "nope", "nada")
+    with pytest.raises(KrabiceError, match="^nope isn't installed"):
+        apt("remove", "nope")
+    assert now() == before
+    shown = apt("remove", "jq", "sl", "jq", "hello", "cowsay", "tree")
+    assert "jq, sl, hello, cowsay and tree are removed" in shown and "They are really gone" in shown and now() == ["gnuplot", "figlet"]
+    assert "It is really gone" in apt("remove", "figlet") and now() == ["gnuplot"]
 
 
 def test_nouns_show_their_state(monkeypatch, file, capsys, tmp_path):
@@ -471,7 +519,7 @@ def test_help_after_every_command(monkeypatch, capsys):
 
 
 def test_completion(monkeypatch, file, capsys):
-    file(FILE + "blocked = ['bad.example']\n[software]\nbundles = ['java21']\n")
+    file(FILE + "blocked = ['bad.example']\n[software]\nbundles = ['java21']\napt = ['figlet', 'jq']\n")
     monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
 
     def fits(*typed):
@@ -482,6 +530,8 @@ def test_completion(monkeypatch, file, capsys):
     assert fits("touchpad", "st") == ["start", "stop"] and fits("touchpad", "open", "--") == ["--sign-in", "--help"]
     assert "latex" in fits("touchpad", "bundle", "install", "") and "java21" not in fits("touchpad", "bundle", "install", "") and "claude" not in fits("touchpad", "bundle", "install", "")
     assert fits("touchpad", "bundle", "remove", "") == ["java21"]
+    assert fits("touchpad", "apt", "") == ["install", "remove"] and fits("touchpad", "apt", "install", "jq", "") == []
+    assert fits("touchpad", "apt", "remove", "") == ["figlet", "jq"] and fits("touchpad", "apt", "remove", "figlet", "") == ["jq"]
     assert fits("touchpad", "net", "blocked", "remove", "") == ["bad.example"]
     assert fits("touchpad", "folder", "add", "~/co") == ["<folder>"] == fits("new", "name", "")
     assert fits("touchpad", "idle", "") == ["1h", "never"] and fits("touchpad", "memory", "") == [settings.DEFAULTS["memory"], "unlimited"]

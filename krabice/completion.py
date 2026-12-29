@@ -60,8 +60,8 @@ def _for_action(action: str, rest: list[str], values: settings.Settings) -> list
         case "bundle", 1:
             chosen = values["software"]["bundles"]
             return chosen if rest == ["remove"] else [bundle.key for bundle in bundles.software() if bundle.key not in chosen]
-        case "apt", 1:
-            return values["software"]["apt"] if rest == ["remove"] else []
+        case "apt", _:
+            return values["software"]["apt"] if rest[0] == "remove" else []
         case "agent", 1:
             return [agent.key for agent in bundles.agents() if (agent.key in values["agents"]) != adding]
         case "net", 0:

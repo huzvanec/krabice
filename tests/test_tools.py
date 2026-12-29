@@ -65,7 +65,19 @@ def test_package(world, name):
     assert "figlet" in world.settings(name).read_text()
     assert "Unable to locate" in world.krabice(name, "apt", "install", "no-such-package-x", "--yes", ok=False).text
     world.krabice(name, "apt", "install", "figlet;id", "--yes", ok=False)
-    assert "no-such" not in world.settings(name).read_text()
+    text = world.krabice(name, "apt", "install", "sl", "no-such-package-x", "no-such-package-y", "--yes", ok=False).text
+    assert "no-such-package-x" in text and "no-such-package-y" in text
+    assert "no-such" not in world.settings(name).read_text() and '"sl"' not in world.settings(name).read_text()
+
+
+def test_several_packages(world, name):
+    text = world.krabice(name, "apt", "install", "figlet", "sl", "cowsay", "--yes").text
+    assert "figlet is already installed" in text and "sl and cowsay are installed" in text
+    assert world.agent(name, "test -x /usr/games/sl -a -x /usr/games/cowsay").returncode == 0
+    world.krabice(name, "apt", "remove", "sl", "no-such-package-x", ok=False)
+    assert "sl" in world.krabice(name, "apt").text
+    world.krabice(name, "apt", "remove", "sl", "cowsay")
+    assert '"figlet"]' in world.settings(name).read_text()
 
 
 def test_package_survives_a_new_container(world, name):

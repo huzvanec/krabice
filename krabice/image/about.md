@@ -8,7 +8,7 @@ This is a container made by `krabice` for this project. You are an ordinary user
   - Node.js, npm, npx and pnpm: `krabice NAME bundle install web`
   - uv: `krabice NAME bundle install python`
   - Java: `krabice NAME bundle install java21` or `java25`
-  - any Debian package: `krabice NAME apt install PACKAGE`
+  - any Debian packages: `krabice NAME apt install PACKAGE1 PACKAGE2 ...`
 - The project's own libraries install normally. Keep using the package tool the project already uses (npm, pnpm, uv, pip with a venv, Gradle). Downloads are shared between all krabice.
 - If `pnpm add` fails with `ERR_PNPM_UNEXPECTED_STORE`, run `pnpm install` first.
 - The network may be limited. If a site you need is blocked, ask the owner to run: `krabice NAME net allowed add SITE`
