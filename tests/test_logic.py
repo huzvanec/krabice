@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, folders, help, network, podman, settings, bundles, tools
+from krabice import cli, common, containers, folders, help, network, podman, settings, bundles, tools
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -572,3 +572,79 @@ def test_version_is_the_same_everywhere():
     version = re.search(r'__version__ = "(.+)"', (source / "krabice/__init__.py").read_text())[1]
     assert f'version = "{version}"' in (source / "pyproject.toml").read_text()
     assert (source / "debian/changelog").read_text().startswith(f"krabice ({version}) ")
+
+
+@pytest.fixture
+def zones(tmp_path, monkeypatch):
+    """A computer's time zone files. Old names are links, as in Debian's package tzdata-legacy."""
+    place = tmp_path / "zoneinfo"
+    for zone in ("Europe/Prague", "America/Los_Angeles", "Asia/Tokyo", "Etc/UTC"):
+        (place / zone).parent.mkdir(parents=True, exist_ok=True)
+        (place / zone).write_bytes(Path("/usr/share/zoneinfo", zone).read_bytes())
+    (place / "US").mkdir()
+    (place / "US/Pacific").symlink_to("../America/Los_Angeles")
+    before = containers.zoneinfo.TZPATH
+    containers.zoneinfo.reset_tzpath([str(place)])
+    containers.zoneinfo.ZoneInfo.clear_cache()
+    monkeypatch.setattr(containers, "LOCAL_TIME", tmp_path / "localtime")
+    monkeypatch.setattr(containers, "ZONE_NAME", tmp_path / "timezone")
+    monkeypatch.delenv("TZ", raising=False)
+    yield place
+    containers.zoneinfo.reset_tzpath(before)
+    containers.zoneinfo.ZoneInfo.clear_cache()
+
+
+@pytest.mark.parametrize("variable, link, name, zone", [
+    ("", "Europe/Prague", "", "Europe/Prague"),
+    ("", "Europe/Prague", "Asia/Tokyo", "Europe/Prague"),  # the file with the name can be out of date
+    ("", "US/Pacific", "", "America/Los_Angeles"),
+    ("", "copy", "Asia/Tokyo\n", "Asia/Tokyo"),
+    ("", "copy", "", ""),
+    ("", "copy", "x; rm -rf /", ""),
+    ("", "", "", "Etc/UTC"),
+    ("Asia/Tokyo", "Europe/Prague", "", "Asia/Tokyo"),
+    (":US/Pacific", "Europe/Prague", "", "America/Los_Angeles"),
+    ("CET-1CEST", "Europe/Prague", "", "Europe/Prague"),
+    ("../../etc/passwd", "Europe/Prague", "", "Europe/Prague"),
+    ("LINK", "Europe/Prague", "", "Europe/Prague"),
+])
+def test_time_zone_of_the_computer(variable, link, name, zone, zones, monkeypatch):
+    if link == "copy":
+        containers.LOCAL_TIME.write_bytes((zones / "Europe/Prague").read_bytes())
+    elif link:
+        containers.LOCAL_TIME.symlink_to(zones / link)
+    if name:
+        containers.ZONE_NAME.write_text(name)
+    if variable:
+        monkeypatch.setenv("TZ", f":{containers.LOCAL_TIME}" if variable == "LINK" else variable)
+    assert containers.time_zone() == zone
+
+
+def test_time_zone_that_a_krabice_does_not_know(monkeypatch):
+    code = 0
+    monkeypatch.setattr(containers, "execute", lambda *_, **__: subprocess.CompletedProcess([], code))
+    assert containers._zone_variable("touchpad", "Asia/Tokyo") == ("export TZ=Asia/Tokyo\n", [])
+    code = 1
+    for zone, told in (("Asia/Tokyo", "doesn't know"), ("", "isn't clear")):
+        variable, warnings = containers._zone_variable("touchpad", zone)
+        assert not variable and told in warnings[0] and "UTC" in warnings[0]
+
+
+def test_flight_while_a_krabice_runs(tmp_path, monkeypatch):
+    running, zone = {"applied": "same", "zone": "Europe/Prague"}, "Europe/Prague"
+    monkeypatch.setattr(containers, "RUNTIME", tmp_path)
+    monkeypatch.setattr(containers, "time_zone", lambda: zone)
+    monkeypatch.setattr(containers, "run", lambda *_, **__: subprocess.CompletedProcess([], 0, ""))
+    monkeypatch.setattr(containers, "_repair", lambda rows: {"touchpad": "1"})
+    monkeypatch.setattr(containers, "_applied", lambda values, process: "same")
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(settings, "load", lambda name: None)
+    (tmp_path / "touchpad.json").write_text(json.dumps(running))
+    assert not containers.sync_all()
+    zone = "Asia/Tokyo"
+    assert "Asia/Tokyo now" in containers.sync_all()[0]
+    assert not containers.sync_all()  # once is enough
+    zone = "Europe/Prague"
+    assert not containers.sync_all()  # back home
+    zone = ""
+    assert not containers.sync_all()
