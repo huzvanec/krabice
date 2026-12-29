@@ -2,8 +2,10 @@
 
 import contextlib
 import json
+import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -319,6 +321,23 @@ def test_half_a_backup_does_not_count(saved, monkeypatch):
     assert [one["file"] for one in tools.t3_backups("touchpad")] == [backup]
 
 
+def test_backups_after_a_flight_to_the_west(tmp_path, monkeypatch):
+    """The newest one has the earliest local time in its name, and must stay."""
+    monkeypatch.setattr(tools, "BACKUPS", tmp_path / "backups")
+    place = tmp_path / "backups/touchpad"
+    place.mkdir(parents=True)
+    for hour, when in enumerate(("20261230-063320", "20261230-073320", "20261230-013320")):
+        for file in (place / f"site-aaaaaa-{when}.bundle", place / f"t3-{when}.tar.gz"):
+            file.touch()
+            os.utime(file, (1700000000 + hour * 3600,) * 2)
+    assert [file.name for file in tools.too_many_backups("touchpad", 1)] == ["site-aaaaaa-20261230-063320.bundle", "site-aaaaaa-20261230-073320.bundle"]
+    assert tools.t3_backups("touchpad")[0]["file"].name == "t3-20261230-013320.tar.gz"
+    (tmp_path / "t3").mkdir()
+    monkeypatch.setattr(tools.time, "strftime", lambda form: "20261230-003320")
+    made = tools.back_up_t3("touchpad", tmp_path / "t3")
+    assert [one["file"].name for one in tools.t3_backups("touchpad")] == [made.name, "t3-20261230-013320.tar.gz"]
+
+
 def test_mistakes_in_commands(monkeypatch):
     monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
     for words, told in [
@@ -548,6 +567,34 @@ def test_a_krabice_called_like_a_command(monkeypatch, capsys):
         cli.new_name("agents")
 
 
+def test_a_browser_never_prints_in_the_terminal(tmp_path, monkeypatch, capfd):
+    program, printed = tmp_path / "bin/xdg-open", tmp_path / "printed"
+    program.parent.mkdir()
+    program.write_text(f"#!/bin/sh\nsleep 0.5\necho page message\necho page problem >&2\necho \"$1\" > '{printed}.new'\n"
+                       f"mv '{printed}.new' '{printed}'\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}:/usr/bin:/bin")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("BROWSER", raising=False)
+    assert cli.browse("http://localhost:1/pair#token=a")
+    assert not printed.exists()  # krabice doesn't wait for the browser
+    end = time.monotonic() + 10
+    while not printed.exists() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert printed.read_text() == "http://localhost:1/pair#token=a\n"
+    assert capfd.readouterr() == ("", "")
+
+
+def test_without_a_browser_the_owner_gets_the_link(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("BROWSER", raising=False)
+    assert not cli.browse("http://localhost:1/")
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert not cli.browse("http://localhost:1/")
+
+
 def test_version_is_the_same_everywhere():
     source = Path(__file__).resolve().parent.parent
     if not (source / "debian").exists():
@@ -640,3 +687,93 @@ def test_id_ranges_of_the_podman_bundle(tmp_path):
     (tmp_path / "map").write_text("         0          1       1000\n      1000          0          1\n      1001       1001      64536\n")
     done = subprocess.run(["sh", "-c", f"name=anna\n{function}\nranges {tmp_path}/map 1000"], capture_output=True, text=True)
     assert done.stdout.splitlines() == ["anna:1:999", "anna:1001:64536"], done.stderr
+
+
+@pytest.mark.parametrize("saved", [None, {"defaultAutoPull": True}])
+def test_t3_does_not_ask_for_a_star(saved, tmp_path, monkeypatch):
+    defaults, inputs, notes = tmp_path / "t3-settings.json", [], {}
+    if saved:
+        defaults.write_text(json.dumps(saved))
+    monkeypatch.setattr(containers, "T3_DEFAULTS", defaults)
+    monkeypatch.setattr(containers, "state", lambda name: notes)
+    monkeypatch.setattr(containers, "note", lambda name, **new: notes.update(new))
+    monkeypatch.setattr(containers, "execute", lambda name, *command, stdin, **_: inputs.append(json.loads(stdin)))
+    containers._first_t3_settings("touchpad")
+    containers._first_t3_settings("touchpad")
+    assert inputs == [{**(saved or {}), "githubStarPromptDismissed": True, "defaultProjectScripts": [containers.STOP_BUTTON]}]
+
+
+@pytest.fixture
+def zones(tmp_path, monkeypatch):
+    """A computer's time zone files. Old names are links, as in Debian's package tzdata-legacy."""
+    place = tmp_path / "zoneinfo"
+    for zone in ("Europe/Prague", "America/Los_Angeles", "Asia/Tokyo", "Etc/UTC"):
+        (place / zone).parent.mkdir(parents=True, exist_ok=True)
+        (place / zone).write_bytes(Path("/usr/share/zoneinfo", zone).read_bytes())
+    (place / "US").mkdir()
+    (place / "US/Pacific").symlink_to("../America/Los_Angeles")
+    before = containers.zoneinfo.TZPATH
+    containers.zoneinfo.reset_tzpath([str(place)])
+    containers.zoneinfo.ZoneInfo.clear_cache()
+    monkeypatch.setattr(containers, "LOCAL_TIME", tmp_path / "localtime")
+    monkeypatch.setattr(containers, "ZONE_NAME", tmp_path / "timezone")
+    monkeypatch.delenv("TZ", raising=False)
+    yield place
+    containers.zoneinfo.reset_tzpath(before)
+    containers.zoneinfo.ZoneInfo.clear_cache()
+
+
+@pytest.mark.parametrize("variable, link, name, zone", [
+    ("", "Europe/Prague", "", "Europe/Prague"),
+    ("", "Europe/Prague", "Asia/Tokyo", "Europe/Prague"),  # the file with the name can be out of date
+    ("", "US/Pacific", "", "America/Los_Angeles"),
+    ("", "copy", "Asia/Tokyo\n", "Asia/Tokyo"),
+    ("", "copy", "", ""),
+    ("", "copy", "x; rm -rf /", ""),
+    ("", "", "", "Etc/UTC"),
+    ("Asia/Tokyo", "Europe/Prague", "", "Asia/Tokyo"),
+    (":US/Pacific", "Europe/Prague", "", "America/Los_Angeles"),
+    ("CET-1CEST", "Europe/Prague", "", "Europe/Prague"),
+    ("../../etc/passwd", "Europe/Prague", "", "Europe/Prague"),
+    ("LINK", "Europe/Prague", "", "Europe/Prague"),
+])
+def test_time_zone_of_the_computer(variable, link, name, zone, zones, monkeypatch):
+    if link == "copy":
+        containers.LOCAL_TIME.write_bytes((zones / "Europe/Prague").read_bytes())
+    elif link:
+        containers.LOCAL_TIME.symlink_to(zones / link)
+    if name:
+        containers.ZONE_NAME.write_text(name)
+    if variable:
+        monkeypatch.setenv("TZ", f":{containers.LOCAL_TIME}" if variable == "LINK" else variable)
+    assert containers.time_zone() == zone
+
+
+def test_time_zone_that_a_krabice_does_not_know(monkeypatch):
+    code = 0
+    monkeypatch.setattr(containers, "execute", lambda *_, **__: subprocess.CompletedProcess([], code))
+    assert containers._zone_variable("touchpad", "Asia/Tokyo") == ("export TZ=Asia/Tokyo\n", [])
+    code = 1
+    for zone, told in (("Asia/Tokyo", "doesn't know"), ("", "isn't clear")):
+        variable, warnings = containers._zone_variable("touchpad", zone)
+        assert not variable and told in warnings[0] and "UTC" in warnings[0]
+
+
+def test_flight_while_a_krabice_runs(tmp_path, monkeypatch):
+    running, zone = {"applied": "same", "zone": "Europe/Prague"}, "Europe/Prague"
+    monkeypatch.setattr(containers, "RUNTIME", tmp_path)
+    monkeypatch.setattr(containers, "time_zone", lambda: zone)
+    monkeypatch.setattr(containers, "run", lambda *_, **__: subprocess.CompletedProcess([], 0, ""))
+    monkeypatch.setattr(containers, "_repair", lambda rows: {"touchpad": "1"})
+    monkeypatch.setattr(containers, "_applied", lambda values, process: "same")
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(settings, "load", lambda name: None)
+    (tmp_path / "touchpad.json").write_text(json.dumps(running))
+    assert not containers.sync_all()
+    zone = "Asia/Tokyo"
+    assert "Asia/Tokyo now" in containers.sync_all()[0]
+    assert not containers.sync_all()  # once is enough
+    zone = "Europe/Prague"
+    assert not containers.sync_all()  # back home
+    zone = ""
+    assert not containers.sync_all()

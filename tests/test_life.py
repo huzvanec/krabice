@@ -85,7 +85,8 @@ def test_admin_shell(world, name):
     result = world.admin(name, "id -u; apt-get update -qq && apt-get install -y -qq hello >/dev/null 2>&1; hello; "
                                "mount -t tmpfs x /mnt && echo MOUNTED; grep CapEff /proc/self/status")
     assert f"Opening a root shell in “{name}”" in result.stdout
-    assert result.stdout.splitlines()[1] == "0" and "Hello, world!" in result.stdout
+    assert "as root may be lost" in result.stdout.splitlines()[1]
+    assert result.stdout.splitlines()[2] == "0" and "Hello, world!" in result.stdout
     assert "MOUNTED" not in result.stdout
 
 

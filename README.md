@@ -70,6 +70,8 @@ A krabice can't be called like a command, such as `list`. If a later version has
 
 `restart` stops and starts it. Everything that runs in it ends, but files and conversations stay. Some changes, such as a removed package, need a new container. Then `restart` makes one, and tells you before. **What you changed yourself in the root shell (`krabice website shell`) is lost with a new container**, except in the home folder. `krabice update` always makes new containers.
 
+A krabice uses your computer's time zone. If that changes while it runs, for example when you travel, `krabice` tells you, and the new one applies after a restart. T3's scheduled tasks and new commits follow it too. Containers that agents start with other tools usually stay at UTC.
+
 T3 also has a button **Stop krabice**, among the project's scripts. It stops the krabice at once, even while an agent works.
 
 ## Files
@@ -224,6 +226,15 @@ T3 can only merge pull requests on a host such as GitHub. To merge a branch loca
 
 `krabice website clean` deletes the project copies that T3 made for conversations and whose work is merged. The branches, the commits and the conversations stay. It never deletes a copy with changes that aren't committed. If a copy has files that Git ignores, such as `.env`, you see them first and decide.
 
+### Several agents at once
+
+Conversations in the same project folder share its files and its current branch, so agents that work at the same time can overwrite or commit each other's changes. Give each its own copy of the project, a Git worktree: in a new conversation, change **Current checkout** to **New worktree** before the first message, and pick a base branch. To make this the default, change **Default workspace** in T3's settings.
+
+- T3 starts a new worktree from the branch on the remote, such as GitHub. Turn off **Start from remote** if you have commits that aren't pushed. Changes that aren't committed are never included.
+- Files that Git ignores, such as `.env` and `node_modules`, are missing in a new worktree.
+- All agents of a krabice share its memory limit and its ports, so two web servers need different ports.
+- Don't add the same Git project to several krabice. None sees the worktrees of the others, so Git can take them for deleted and disconnect them. Give each krabice its own clone.
+
 ## Good to know
 
 - An agent can change or delete everything in its writable folders. Keep a copy of your work elsewhere, for example with `git push`.
@@ -233,6 +244,7 @@ T3 can only merge pull requests on a host such as GitHub. To merge a branch loca
   - submodules, and a `.git/hooks` that is a link
   - `core.hooksPath` and similar settings in `.git/config`, and a `.git/commondir` file
 - T3's telemetry is off and locked, and its settings switch off Claude Code's usage reports. T3 still fetches a public file from `raw.githubusercontent.com`.
+- New krabice also turn off T3's request for a star on GitHub, because it would appear in each one. If you like T3 Code, [give it a star](https://github.com/pingdotgg/t3code).
 
 ## Tests
 

@@ -15,6 +15,7 @@ import sqlite3
 import stat
 import sys
 import time
+import zoneinfo
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -630,6 +631,58 @@ def environment(name: str, values: settings.Settings) -> str:
     return "".join(f"export {key}={shlex.quote(value)}\n" for key, value in variables.items())
 
 
+def _known_zone(zone: str) -> str:
+    """The present name of a time zone, or nothing if this computer doesn't know it. Old names, such as
+    US/Pacific, are links here, and the krabice may not have them."""
+    zone = re.sub(r"^(posix|right)/", "", zone)
+    try:
+        zoneinfo.ZoneInfo(zone)
+    except (ValueError, OSError, zoneinfo.ZoneInfoNotFoundError):
+        return ""
+    file = next((file for folder in zoneinfo.TZPATH if (file := Path(folder, zone)).is_file()), None)
+    present = os.path.realpath(file).partition("/zoneinfo/")[2] if file else ""
+    return re.sub(r"^(posix|right)/", "", present) or zone
+
+
+def time_zone() -> str:
+    """This computer's time zone, such as Europe/Prague, or nothing if it isn't clear."""
+    def linked(path) -> str:
+        return os.path.realpath(path).partition("/zoneinfo/")[2]
+
+    asked = os.environ.get("TZ", "").removeprefix(":")
+    if zone := _known_zone(linked(asked) if asked.startswith("/") else asked):
+        return zone
+    if not LOCAL_TIME.exists():
+        return "Etc/UTC"  # that is what a missing file means
+    if zone := _known_zone(linked(LOCAL_TIME)):
+        return zone
+    try:
+        return _known_zone(ZONE_NAME.read_text().strip())  # only now, because it can be out of date
+    except (OSError, ValueError):
+        return ""
+
+
+def _zone_variable(name: str, zone: str) -> tuple[str, list[str]]:
+    """The line that gives T3 and its agents this time zone, and warnings. Programs take an unknown one for UTC without a word."""
+    if not zone:
+        return "", [f"This computer's time zone isn't clear, so “{name}” uses UTC. Set it with: timedatectl set-timezone <zone>"]
+    if execute(name, "test", "-f", f"/usr/share/zoneinfo/{zone}", why=f"Does “{name}” know this computer's time zone, {zone}?").returncode:
+        return "", [f"“{name}” doesn't know the time zone {zone}, so it uses UTC. Newer time zones come with: krabice update"]
+    return f"export TZ={shlex.quote(zone)}\n", []
+
+
+def _zone_changed(name: str) -> list[str]:
+    """Say once that the computer has another time zone than the running krabice, for example after a flight."""
+    zone = time_zone()
+    with lock(name, wait=False) as locked:
+        running = running_note(name)
+        if not locked or not running.get("applied") or zone in ("", running.get("zone"), running.get("zone_told")):
+            return []
+        _remember_running(name, zone_told=zone)
+    return [f"This computer's time zone is {zone} now. It applies after: krabice {name} restart"]
+
+
+LOCAL_TIME, ZONE_NAME = Path("/etc/localtime"), Path("/etc/timezone")
 STOP_BUTTON = {"id": "krabice-stop", "name": "Stop krabice", "command": "krabice-stop", "icon": "configure", "runOnWorktreeCreate": False}
 T3_DEFAULTS = CONFIG / "t3-settings.json"
 # What belongs to one krabice, or could hold a login or a path.
@@ -638,7 +691,8 @@ NOT_SAVED = re.compile(r"environmentName|defaultTheme.*|.*(project(?!Scripts$)|s
 
 
 def _first_t3_settings(name: str) -> None:
-    """Once per krabice, while T3 is off: the button that stops the krabice, and the owner's saved T3 settings."""
+    """Once per krabice, while T3 is off: the button that stops the krabice, no request for a GitHub star,
+    and the owner's saved T3 settings."""
     if state(name).get("t3_settings"):
         return
     wanted = {}
@@ -648,8 +702,10 @@ def _first_t3_settings(name: str) -> None:
         except ValueError:
             raise KrabiceError(f"{short(T3_DEFAULTS)} isn't valid. Delete it, and save the T3 settings of a krabice again.") from None
     scripts = [script for script in wanted.get("defaultProjectScripts", []) if script.get("id") != STOP_BUTTON["id"]]
-    execute(name, "krabice-t3-settings", stdin=json.dumps({**wanted, "defaultProjectScripts": [*scripts, STOP_BUTTON]}),
-            why="Prepare T3's settings. The input is the button “Stop krabice”" + (" and your saved T3 settings" if wanted else ""),
+    # T3 remembers this per krabice, so it would ask again in each one. The README passes the request on.
+    prepared = {**wanted, "githubStarPromptDismissed": True, "defaultProjectScripts": [*scripts, STOP_BUTTON]}
+    execute(name, "krabice-t3-settings", stdin=json.dumps(prepared),
+            why="Prepare T3's settings. The input is the button “Stop krabice”, no request for a GitHub star" + (", and your saved T3 settings" if wanted else ""),
             check="T3's settings couldn't be prepared.")
     note(name, t3_settings=True)
 
@@ -749,13 +805,17 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
         _first_t3_settings(name)
         values.warnings += prepare_t3(name, values)
         _set_idle(name, values)
-        execute(name, "krabice-start", stdin=environment(name, values), root=True, check="T3 couldn't be started.",
-                why="Everything is protected now, so T3 may start. The input is the agent's Git name, its sign-in and other variables")
+        zone = time_zone()
+        variable, unclear = _zone_variable(name, zone)
+        values.warnings += unclear
+        execute(name, "krabice-start", stdin=environment(name, values) + variable, root=True, check="T3 couldn't be started.",
+                why="Everything is protected now, so T3 may start. The input is the agent's Git name, its sign-in, the time zone and other variables")
         _wait_for_t3(name, values["t3"]["port"], process)
         _keep_new_container(name, image)
         if _port_services(name, values, process):
             values.warnings += _sync_ports(name, values, process)
-    _remember_running(name, applied=_applied(values, process), rules=_rules(values, process), started=needs_restart(name, values))
+    _remember_running(name, applied=_applied(values, process), rules=_rules(values, process), started=needs_restart(name, values),
+                      zone=zone)
 
 
 def _back_up(name: str, values: settings.Settings) -> list[str]:
@@ -922,6 +982,7 @@ def sync_all() -> list[str]:
     for name in settings.names():
         if name in running:
             try:
+                problems += [f"“{name}”: {problem}" for problem in _zone_changed(name)]
                 if running_note(name).get("applied") == _applied(settings.load(name), int(running[name])):
                     continue
                 problems += [f"“{name}”: {problem}" for problem in sync(name)]
