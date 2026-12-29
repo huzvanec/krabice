@@ -177,7 +177,7 @@ def _build_base(*options: str, tell=None) -> str:
         raise KrabiceError("Building the base needs about 4 GB of free disk space. Free some space and try again.")
     bases = _bases("krabice.recipe")
     tag = _next_tag(f"localhost/krabice:{date.today():%Y%m%d}", bases)
-    code, output = watch("Building the base for all krabice", [
+    code, output = watch("Building the shared Debian base", [
         "podman", "build", "--layers=false", "--http-proxy=false", *options, *_known_t3(bases), "--label", f"krabice.recipe={recipe()}",
         "--tag", tag, IMAGE_FOLDER], "Build the base that all krabice share: Debian, T3 Code and small tools")
     if code:

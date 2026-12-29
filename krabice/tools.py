@@ -199,7 +199,7 @@ def _fill(bundle: Bundle, agreed: bool, renew: bool = False) -> None:
     make(staging, f"{bundle.name} is prepared here first, so a failed download changes nothing")
     with workshop([(staging, bundle.inside, False)], {"SHARED": str(bundle.inside), "INSTALLED": installed}, f"Install {bundle.name}") as name:
         code, output = podman.watch(
-            f"Installing {bundle.name} for all krabice", ["podman", "exec", "--interactive", container(name), "sh"],
+            f"{'Updating' if renew else 'Installing'} {bundle.name} (shared)", ["podman", "exec", "--interactive", container(name), "sh"],
             f"Download {bundle.name}. The input is the script {short(bundle.place / bundle.script)}", stdin=bundle.script_text)
     if code == 10 and installed:
         show(f"There is no newer version of {bundle.name}", f"> delete {short(staging)}")
