@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, folders, help, network, podman, settings, bundles, tools
+from krabice import cli, common, containers, folders, help, network, podman, settings, bundles, tools
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -554,3 +554,17 @@ def test_version_is_the_same_everywhere():
     version = re.search(r'__version__ = "(.+)"', (source / "krabice/__init__.py").read_text())[1]
     assert f'version = "{version}"' in (source / "pyproject.toml").read_text()
     assert (source / "debian/changelog").read_text().startswith(f"krabice ({version}) ")
+
+
+@pytest.mark.parametrize("saved", [None, {"defaultAutoPull": True}])
+def test_t3_does_not_ask_for_a_star(saved, tmp_path, monkeypatch):
+    defaults, inputs, notes = tmp_path / "t3-settings.json", [], {}
+    if saved:
+        defaults.write_text(json.dumps(saved))
+    monkeypatch.setattr(containers, "T3_DEFAULTS", defaults)
+    monkeypatch.setattr(containers, "state", lambda name: notes)
+    monkeypatch.setattr(containers, "note", lambda name, **new: notes.update(new))
+    monkeypatch.setattr(containers, "execute", lambda name, *command, stdin, **_: inputs.append(json.loads(stdin)))
+    containers._first_t3_settings("touchpad")
+    containers._first_t3_settings("touchpad")
+    assert inputs == [{**(saved or {}), "githubStarPromptDismissed": True, "defaultProjectScripts": [containers.STOP_BUTTON]}]

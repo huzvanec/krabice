@@ -595,7 +595,8 @@ NOT_SAVED = re.compile(r"environmentName|defaultTheme.*|.*(project(?!Scripts$)|s
 
 
 def _first_t3_settings(name: str) -> None:
-    """Once per krabice, while T3 is off: the button that stops the krabice, and the owner's saved T3 settings."""
+    """Once per krabice, while T3 is off: the button that stops the krabice, no request for a GitHub star,
+    and the owner's saved T3 settings."""
     if state(name).get("t3_settings"):
         return
     wanted = {}
@@ -605,8 +606,10 @@ def _first_t3_settings(name: str) -> None:
         except ValueError:
             raise KrabiceError(f"{short(T3_DEFAULTS)} isn't valid. Delete it, and save the T3 settings of a krabice again.") from None
     scripts = [script for script in wanted.get("defaultProjectScripts", []) if script.get("id") != STOP_BUTTON["id"]]
-    execute(name, "krabice-t3-settings", stdin=json.dumps({**wanted, "defaultProjectScripts": [*scripts, STOP_BUTTON]}),
-            why="Prepare T3's settings. The input is the button “Stop krabice”" + (" and your saved T3 settings" if wanted else ""),
+    # T3 remembers this per krabice, so it would ask again in each one. The README passes the request on.
+    prepared = {**wanted, "githubStarPromptDismissed": True, "defaultProjectScripts": [*scripts, STOP_BUTTON]}
+    execute(name, "krabice-t3-settings", stdin=json.dumps(prepared),
+            why="Prepare T3's settings. The input is the button “Stop krabice”, no request for a GitHub star" + (", and your saved T3 settings" if wanted else ""),
             check="T3's settings couldn't be prepared.")
     note(name, t3_settings=True)
 

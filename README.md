@@ -205,6 +205,7 @@ T3 can only merge pull requests on a host such as GitHub. To merge a branch loca
   - submodules, and a `.git/hooks` that is a link
   - `core.hooksPath` and similar settings in `.git/config`, and a `.git/commondir` file
 - T3's telemetry is off and locked, and its settings switch off Claude Code's usage reports. T3 still fetches a public file from `raw.githubusercontent.com`.
+- New krabice also turn off T3's request for a star on GitHub, because it would appear in each one. If you like T3 Code, [give it a star](https://github.com/pingdotgg/t3code).
 
 ## Tests
 
