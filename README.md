@@ -70,6 +70,8 @@ A krabice can't be called like a command, such as `list`. If a later version has
 
 `restart` stops and starts it. Everything that runs in it ends, but files and conversations stay. Some changes, such as a removed package, need a new container. Then `restart` makes one, and tells you before. **What you changed yourself in the root shell (`krabice website shell`) is lost with a new container**, except in the home folder. `krabice update` always makes new containers.
 
+A krabice uses your computer's time zone. If that changes while it runs, for example when you travel, `krabice` tells you, and the new one applies after a restart. T3's scheduled tasks and new commits follow it too. Containers that agents start with other tools usually stay at UTC.
+
 T3 also has a button **Stop krabice**, among the project's scripts. It stops the krabice at once, even while an agent works.
 
 ## Files

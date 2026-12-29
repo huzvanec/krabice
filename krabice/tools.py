@@ -345,9 +345,14 @@ def backups(name: str, projects) -> list[dict]:
     return sorted(found, key=lambda one: (one["project"], -one["time"]))
 
 
+def _oldest_first(files) -> list[Path]:
+    """By when they were written. The local time in their names jumps back in another time zone, and when summer time ends."""
+    return sorted(files, key=lambda file: (file.stat().st_mtime_ns, file.name))
+
+
 def t3_backups(name: str) -> list[dict]:
     """T3's conversations from before the last updates, the newest first."""
-    return [{"file": file, "size": file.stat().st_size, "time": file.stat().st_mtime} for file in sorted((BACKUPS / name).glob("t3-*.tar.gz"), reverse=True)]
+    return [{"file": file, "size": file.stat().st_size, "time": file.stat().st_mtime} for file in reversed(_oldest_first((BACKUPS / name).glob("t3-*.tar.gz")))]
 
 
 def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
@@ -386,7 +391,7 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
 def too_many_backups(name: str, keep: int) -> list[Path]:
     """The oldest Git backups of each project, beyond the number to keep."""
     projects: dict[str, list[Path]] = {}
-    for file in sorted((BACKUPS / name).glob("*.bundle")):
+    for file in _oldest_first((BACKUPS / name).glob("*.bundle")):
         projects.setdefault(file.stem.rsplit("-", 2)[0], []).append(file)
     return [file for files in projects.values() for file in files[:-keep]]
 
@@ -414,7 +419,7 @@ def back_up_t3(name: str, folder: Path) -> Path:
     with open(unfinished) as written:
         os.fsync(written.fileno())  # a new T3 may convert the data right after this
     unfinished.rename(file)
-    for old in sorted(target.glob("t3-*.tar.gz"))[:-KEEP_T3_BACKUPS]:
+    for old in _oldest_first(target.glob("t3-*.tar.gz"))[:-KEEP_T3_BACKUPS]:
         show(f"Keep only the last {KEEP_T3_BACKUPS} of these backups", f"> delete {short(old)}")
         old.unlink()
     return file

@@ -180,6 +180,13 @@ def test_button_in_t3(world, name):
     assert len(json.loads(path.read_text())["defaultProjectScripts"]) == 1
 
 
+def test_time_zone_of_the_computer(world, name):
+    for zone, offset in (("Asia/Tokyo", "+0900"), ("Etc/UTC", "+0000")):
+        world.krabice(name, "restart", env={"TZ": zone})
+        assert world.agent(name, ". /run/krabice/env && date +%z").stdout.strip() == offset
+        assert f"TZ={zone}" in world.agent(name, "cat /proc/$(pgrep -f 't3 serve' | head -1)/environ | tr '\\0' '\\n'").stdout
+
+
 def test_t3_settings_for_new_krabice(world, name):
     path = world.data(name) / "t3/userdata/settings.json"
     world.krabice(name, "stop")
