@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from krabice import settings
-from krabice.common import CONFIG, DATA, HOME, KrabiceError, short
+from krabice.common import CONFIG, DATA, HOME, PACKAGE, KrabiceError, short
 from krabice.sites import parse_site
 
 PLACES = (CONFIG, Path(__file__).parent)  # the owner's own ones win over the ready-made ones
@@ -18,7 +18,6 @@ INSIDE = Path("/opt/krabice")  # where a krabice sees shared software
 LOGINS = DATA / "logins"
 # What a bundle may loosen in the krabice's container, under [container]. `container_options` says how.
 RULES = ("allow_setuid_programs", "allow_chroot_and_sethostname", "unmask_proc_and_sys", "add_tun_device")
-PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
 
 
 @dataclass

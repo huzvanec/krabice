@@ -84,6 +84,11 @@ def size(number: int | None) -> str:
 HOME = Path.home().resolve()
 
 
+def listed(items: list[str]) -> str:
+    """“a”, “a and b”, or “a, b and c”."""
+    return " and ".join(filter(None, (", ".join(items[:-1]), items[-1])))
+
+
 def _xdg(variable: str, default: str) -> Path:
     value = os.environ.get(variable, "")
     base = Path(value) if value.startswith("/") else HOME / default
@@ -95,6 +100,9 @@ DATA = _xdg("XDG_DATA_HOME", ".local/share") / "krabice"
 RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}") / "krabice"
 
 RESERVED = {"new", "list", "update", "setup", "agents", "help"}
+
+
+PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]*[a-z0-9+.]")  # for apt, a “-” at the end would mean “remove this”
 
 
 def check_name(name: str) -> str:

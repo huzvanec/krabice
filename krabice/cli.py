@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from krabice import bundles, completion, containers, folders, help, network, podman, settings, setup, tools, update
-from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, settings_file, short, show, size
+from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, listed, settings_file, short, show, size
 from krabice.pick import pick, tick
 from krabice.sites import covers, parse_site
 
@@ -51,6 +51,12 @@ class Input:
         if not self.words:
             raise KrabiceError(f"Usage: krabice {usage}")
         return self.words.pop(0)
+
+    def take_all(self, usage: str) -> list[str]:
+        """All words that are left, at least one, and each only once."""
+        found = [self.take(usage), *self.words]
+        self.words = []
+        return list(dict.fromkeys(found))
 
     def choose(self, start: str, usage: dict[str, str]) -> tuple[str, str]:
         """One of a few words, and how to use it. `usage` has what follows each word."""
@@ -691,6 +697,7 @@ def net(name: str, given: Input) -> None:
 
 
 REMOVED = "It is really gone after the next restart, because “{}” then gets a new container without it."
+ALL_REMOVED = "They are really gone after the next restart, because “{}” then gets a new container without them."
 
 
 def bundle(name: str, given: Input) -> None:
@@ -708,7 +715,7 @@ def bundle(name: str, given: Input) -> None:
         if key in settings.load(name)["software"]["bundles"] and key in bundles.keys("bundles") and (warning := bundles.load(key).warning):
             if not given.confirm(f"Remove {bundles.load(key).name}?\n{warning}"):
                 raise Declined()
-        containers.remove_software(name, "bundles", key)
+        containers.remove_software(name, "bundles", [key])
         given.warn(containers.sync(name))
         given.tell(f"{key} is removed from “{name}”. {REMOVED.format(name)}")
         return
@@ -732,20 +739,27 @@ def apt(name: str, given: Input) -> None:
         given.done(f"{name} apt")
         rows(given, f"Debian packages in “{name}”", [(package,) for package in settings.load_working(name)["software"]["apt"]])
         return
-    action, usage = given.choose(f"{name} apt", {"install": "<package>", "remove": "<package>"})
-    package = given.take(usage)
-    if not bundles.PACKAGE.fullmatch(package):
-        raise KrabiceError(f"“{package}” isn't a Debian package name. For example: gnuplot")
+    action, usage = given.choose(f"{name} apt", {"install": "<package>...", "remove": "<package>..."})
+    packages = given.take_all(usage)
+    containers.check_packages(packages)
     given.done(usage)
     if action == "install":
-        if not containers.add_package(name, package, lambda size: given.confirm(f"{package} needs {size}. Install it?")):
+        before = settings.load(name)["software"]["apt"]
+        if new := [package for package in packages if package not in before]:
+            if there := [package for package in packages if package in before]:
+                given.tell(f"{listed(there)} {'is' if len(there) == 1 else 'are'} already installed in “{name}”.")
+            packages = new
+        one = len(packages) == 1
+        if not containers.add_packages(name, packages, lambda size: given.confirm(
+                f"{listed(packages)} {'needs' if one else 'need'} {size}. Install {'it' if one else 'them'}?")):
             raise Declined("Nothing was installed.")
         given.warn(containers.sync(name))
-        given.tell(f"{package} is installed in “{name}”.")
+        given.tell(f"{listed(packages)} {'is' if one else 'are'} installed in “{name}”.")
     else:
-        containers.remove_software(name, "apt", package)
+        containers.remove_software(name, "apt", packages)
         given.warn(containers.sync(name))
-        given.tell(f"{package} is removed from “{name}”. {REMOVED.format(name)}")
+        one = len(packages) == 1
+        given.tell(f"{listed(packages)} {'is' if one else 'are'} removed from “{name}”. {(REMOVED if one else ALL_REMOVED).format(name)}")
 
 
 def agent(name: str, given: Input) -> None:

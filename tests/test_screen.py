@@ -54,6 +54,8 @@ def test_tabs_and_changes(app):
         assert "Claude Code" in text(app) and "Skills for all krabice" in text(app)
         await press("right")
         assert "npm, npx, pnpm" in text(app) and "Debian packages (apt)" in text(app)
+        await press("end", "enter", *"gnuplot  jq", "enter")
+        assert app.typed.pop() == ["touchpad", "apt", "install", "gnuplot", "jq"]
         await press("right", "down", "down", "enter")
         assert app.typed.pop() == ["touchpad", "net", "local", "on"]
         await press("down", "enter")

@@ -9,7 +9,7 @@ from pathlib import Path
 import tomlkit
 from tomlkit.exceptions import TOMLKitError
 
-from krabice.common import CONFIG, KrabiceError, data_folder, expand, settings_file, short, write_file
+from krabice.common import CONFIG, PACKAGE, KrabiceError, data_folder, expand, settings_file, short, write_file
 from krabice.network import T3_PORT
 from krabice.sites import parse_site
 
@@ -193,7 +193,7 @@ def check(document, where: str) -> tuple[dict, list[str]]:
         result["network"][option] = entries
 
     for package in result["software"]["apt"]:
-        if not re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", package):
+        if not PACKAGE.fullmatch(package):
             fail("software.apt", f"“{package}” isn't a Debian package name.")
 
     paths = set()

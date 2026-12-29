@@ -265,7 +265,7 @@ def package_size(name: str, packages: list[str]) -> str:
         result = run(*admin(name), "krabice-install", "--size", *packages, timeout=180,
                      why=f"How large is {', '.join(packages)}? This installs nothing")
     if errors := [line[3:] for line in result.stdout.splitlines() if line.startswith("E: ") and "Abort" not in line]:
-        raise KrabiceError(f"Debian can't install this: {errors[0]}")
+        raise KrabiceError(f"Debian can't install this: {'; '.join(dict.fromkeys(errors))}")
     if result.returncode:
         raise KrabiceError(f"Debian's package list couldn't be loaded:\n  {result.stderr.strip()[-300:]}")
     found = re.search(r"([\d.,]+) (\w?)B of additional disk space", result.stdout)

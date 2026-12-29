@@ -126,7 +126,7 @@ A port forwarder runs for each port, and ends with the krabice. See them all wit
 ```
 krabice website agent add claude
 krabice website bundle install latex
-krabice website apt install gnuplot
+krabice website apt install gnuplot figlet
 ```
 
 **Agents** need a sign-in. You sign in once for all krabice, with A on the first screen or with `krabice agents sign-in claude`. Each krabice has its own list of the agents it may use.
@@ -145,7 +145,7 @@ krabice website apt install gnuplot
 | `podman` | `podman` and `podman-compose`, so agents can start containers of their own. It loosens the restrictions, see below |
 | `playwright` | the libraries and fonts that Chromium needs, and a folder for the browsers that all krabice share |
 
-**Debian packages** come with `apt install`. They stay in the list, so a new container gets them again.
+**Debian packages** come with `apt install`, one or several at once. They stay in the list, so a new container gets them again.
 
 ### Your own ones
 
