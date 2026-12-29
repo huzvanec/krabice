@@ -196,6 +196,15 @@ T3 can only merge pull requests on a host such as GitHub. To merge a branch loca
 
 `krabice website clean` deletes the project copies that T3 made for conversations and whose work is merged. The branches, the commits and the conversations stay. It never deletes a copy with changes that aren't committed. If a copy has files that Git ignores, such as `.env`, you see them first and decide.
 
+### Several agents at once
+
+Conversations in the same project folder share its files and its current branch, so agents that work at the same time can overwrite or commit each other's changes. Give each its own copy of the project, a Git worktree: in a new conversation, change **Current checkout** to **New worktree** before the first message, and pick a base branch. To make this the default, change **Default workspace** in T3's settings.
+
+- T3 starts a new worktree from the branch on the remote, such as GitHub. Turn off **Start from remote** if you have commits that aren't pushed. Changes that aren't committed are never included.
+- Files that Git ignores, such as `.env` and `node_modules`, are missing in a new worktree.
+- All agents of a krabice share its memory limit and its ports, so two web servers need different ports.
+- Don't add the same Git project to several krabice. None sees the worktrees of the others, so Git can take them for deleted and disconnect them. Give each krabice its own clone.
+
 ## Good to know
 
 - An agent can change or delete everything in its writable folders. Keep a copy of your work elsewhere, for example with `git push`.

@@ -16,3 +16,4 @@ This is a container made by `krabice` for this project. You are an ordinary user
 - The owner opens a web server that you start here in their browser with: `krabice NAME port add PORT`
 - The memory is limited. If a program ends with “Killed” or exit code 137, it probably needed too much. Use fewer parallel jobs, or ask the owner to raise the limit, for example with: `krabice NAME memory 6g`
 - `.git/hooks` is read-only.
+- Other agents may be working in this folder too. Leave changes you didn't make alone, commit only your own files, and don't switch branches or stash here. To work on another branch, move to a worktree with the tool `t3_worktree_handoff` and `startFromOrigin: false`.
