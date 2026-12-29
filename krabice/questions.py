@@ -66,7 +66,7 @@ def shown_name(bundle: bundles.Bundle) -> Text:
 def with_contents(found: list[bundles.Bundle]) -> list[tuple[str, Text]]:
     """Bundles to choose from, in two columns: the name, and what is in it."""
     width = max((len(bundle.name) for bundle in found), default=0) + 2
-    return [(bundle.key, Text(bundle.name.ljust(width)).append(bundle.contents, "dim").append("  added by you" if bundle.own else "", "dim")) for bundle in found]
+    return [(bundle.key, Text(bundle.name.ljust(width)).append(bundle.about, "dim").append("  added by you" if bundle.own else "", "dim")) for bundle in found]
 
 
 def add_your_own(kind: str) -> str:

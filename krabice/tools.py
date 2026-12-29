@@ -45,6 +45,11 @@ def wanted(values) -> dict:
     return {"packages": sorted(set(packages)), "scripts": [t.key for t in chosen(values) if t.script and not t.shared]}
 
 
+def container_rules(values) -> set[str]:
+    """What the chosen agents and bundles loosen in the container, all together."""
+    return set().union(*(bundle.rules for bundle in chosen(values)))
+
+
 def needed_sites(values) -> dict[str, str]:
     """The sites that the chosen agents and bundles can't work without, and which of them needs it."""
     found: dict[str, list[str]] = {}
@@ -220,8 +225,10 @@ def _fill(bundle: Bundle, agreed: bool, renew: bool = False) -> None:
         shutil.rmtree(old)
 
 
-def admin(name: str) -> list[str]:
-    return ["podman", "exec", "--interactive", "--user", "0", "--privileged", container(name), *REDUCED_RIGHTS]
+def admin(name: str, file_rights: bool = False) -> list[str]:
+    """With `file_rights`, it may also give programs rights of their own."""
+    rights = [part + ",+setfcap" if file_rights and part.startswith("--bounding-set") else part for part in REDUCED_RIGHTS]
+    return ["podman", "exec", "--interactive", "--user", "0", "--privileged", container(name), *rights]
 
 
 def _sources(packages: list[str]) -> dict[str, str]:
@@ -277,7 +284,7 @@ def install(name: str, what: dict, values) -> None:
     for key in what["scripts"]:
         bundle = bundles.load(key)
         exports = "".join(f"export {k}='{v}'\n" for k, v in bundle.env.items() if "'" not in v)
-        code, output = podman.watch(f"Installing {bundle.name}", [*admin(name), "sh"],
+        code, output = podman.watch(f"Installing {bundle.name}", [*admin(name, "allow_setuid_programs" in bundle.rules), "sh"],
                                     f"Install {bundle.name}. The input is the script {short(bundle.place / bundle.script)}",
                                     stdin=exports + bundle.script_text)
         if code:

@@ -16,6 +16,8 @@ FILES = {"agents": "agent.toml", "bundles": "bundle.toml"}
 SHARED = DATA / "shared"
 INSIDE = Path("/opt/krabice")  # where a krabice sees shared software
 LOGINS = DATA / "logins"
+# What a bundle may loosen in the krabice's container, under [container]. `container_options` says how.
+RULES = ("allow_setuid_programs", "allow_chroot_and_sethostname", "unmask_proc_and_sys", "add_tun_device")
 PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]+")
 
 
@@ -36,6 +38,7 @@ class Bundle:
     agree: str = ""         # what the owner has to accept
     warning: str = ""       # what no longer works without it
     folder: dict = field(default_factory=dict)  # a folder the owner already has: places and help
+    container: dict = field(default_factory=dict)  # which of the RULES it needs
     login: dict = field(default_factory=dict)   # command, the variable for the token, and its pattern
 
     @property
@@ -50,6 +53,15 @@ class Bundle:
     def agent(self) -> bool:
         """Agents are chosen on their own, because they need a sign-in."""
         return self.place.parent.name == "agents"
+
+    @property
+    def rules(self) -> set[str]:
+        return {rule for rule, on in self.container.items() if on}
+
+    @property
+    def about(self) -> str:
+        """What is in it, for the lists."""
+        return ", ".join(filter(None, [self.contents, "fewer restrictions" if self.rules else ""]))
 
     @property
     def own(self) -> bool:
@@ -80,7 +92,7 @@ class Bundle:
 
 
 KINDS = {"packages": list, "path": list, "sites": list, "env": dict, "home": dict, "folder": dict,
-         "source": dict, "contents": str, "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str}
+         "source": dict, "container": dict, "contents": str, "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str}
 
 
 def load(key: str) -> Bundle:
@@ -122,6 +134,11 @@ def load(key: str) -> Bundle:
     for variable, value in values.get("env", {}).items():
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable) or not isinstance(value, str):
             wrong("env", f"“{variable}” isn't a variable with a text.")
+    for rule, value in values.get("container", {}).items():
+        if rule not in RULES:
+            wrong("container", f"“{rule}” is unknown. These exist: {', '.join(RULES)}.")
+        if not isinstance(value, bool):
+            wrong(f"container.{rule}", "this must be true or false.")
     for file in [values.get("script", ""), *(v for v in values.get("home", {}).values() if v not in ("skills", "about"))]:
         if file and not (source / file).is_file():
             wrong("script or home", f"the file “{file}” is missing.")

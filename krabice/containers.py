@@ -55,6 +55,7 @@ def state(name: str) -> dict:
 NOTES = {"installed": "which software its container has", "backups": "which commits are backed up", "projects": "which projects T3 knows",
          "t3_settings": "that T3 got its first settings", "t3_name": "T3's name", "t3_theme": "T3's theme",
          "outside_git": "which Git projects outside your home it protects",
+         "container_rules": "which looser restrictions you agreed to",
          "replaced": "whether it may have to go back to its old container"}
 
 
@@ -322,11 +323,41 @@ def own_folders(name: str) -> list[str]:
     return [str(t3_data(name))] if t3_data(name).is_relative_to(HOME) else []
 
 
+# All rights of Linux except SETUID and SETGID. They are dropped by name, because `--cap-add` would give
+# the two to the agent itself. This way only programs that bring them can use them.
+OTHER_RIGHTS = """AUDIT_CONTROL AUDIT_READ AUDIT_WRITE BLOCK_SUSPEND BPF CHECKPOINT_RESTORE CHOWN DAC_OVERRIDE DAC_READ_SEARCH
+FOWNER FSETID IPC_LOCK IPC_OWNER KILL LEASE LINUX_IMMUTABLE MAC_ADMIN MAC_OVERRIDE MKNOD NET_ADMIN NET_BIND_SERVICE
+NET_BROADCAST NET_RAW PERFMON SETFCAP SETPCAP SYSLOG SYS_ADMIN SYS_BOOT SYS_CHROOT SYS_MODULE SYS_NICE SYS_PACCT SYS_PTRACE
+SYS_RAWIO SYS_RESOURCE SYS_TIME SYS_TTY_CONFIG WAKE_ALARM""".split()
+SYSTEM_CALLS = DATA / "system-calls.json"
+PODMANS_SYSTEM_CALLS = [Path("/etc/containers/seccomp.json"), Path("/usr/share/containers/seccomp.json")]
+
+
+def allow_system_calls(profile: dict, names: list[str]) -> dict:
+    """Podman's list of allowed system calls, with these allowed too."""
+    rules = [{**rule, "names": left} for rule in profile["syscalls"] if (left := [name for name in rule["names"] if name not in names])]
+    return {**profile, "syscalls": [*rules, {"names": names, "action": "SCMP_ACT_ALLOW"}]}
+
+
+def _write_system_calls() -> None:
+    usual = next((path for path in PODMANS_SYSTEM_CALLS if path.is_file()), None)
+    if not usual:
+        raise KrabiceError(f"Podman's list of allowed system calls is missing: {PODMANS_SYSTEM_CALLS[-1]}. "
+                           "Install it with: sudo apt install golang-github-containers-common")
+    text = json.dumps(allow_system_calls(json.loads(usual.read_text()), ["chroot", "sethostname"]))
+    write_file(SYSTEM_CALLS, text, f"What programs may ask the kernel for: {usual}, and also chroot and sethostname")
+
+
 def container_options(name: str, values: settings.Settings) -> list[str]:
-    """Everything Podman can't change later. A difference here means a new container."""
+    """Everything Podman can't change later. A difference here means a new container.
+    Without a bundle that needs `rules`, these are the strictest options."""
+    rules = tools.container_rules(values)
+    rights = ["--cap-drop=ALL", "--security-opt=no-new-privileges"]
+    if "allow_setuid_programs" in rules:
+        rights = [f"--cap-drop={','.join(OTHER_RIGHTS)}"]
     options = [
         "--hostname", name, "--label", f"krabice.name={name}",
-        "--userns=keep-id", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
+        "--userns=keep-id", *rights, "--init",
         "--passwd-entry", f"$USERNAME:*:$UID:$GID::{HOME}:/bin/bash",
         # Podman passes proxy variables on, and T3 prints a sign-in link that logs would keep.
         "--http-proxy=false", "--log-driver=none",
@@ -338,6 +369,14 @@ def container_options(name: str, values: settings.Settings) -> list[str]:
         "--mount", f"type=bind,source={tools_hub(name)},destination={bundles.INSIDE},bind-propagation=rslave,ro=true",
         "--workdir", str(HOME),
     ]
+    if "allow_chroot_and_sethostname" in rules:
+        options.append(f"--security-opt=seccomp={SYSTEM_CALLS}")
+    if "unmask_proc_and_sys" in rules:
+        options.append("--security-opt=unmask=ALL")
+    if "add_tun_device" in rules:
+        options.append("--device=/dev/net/tun")
+    if rules:  # empty after every start, and the only place where AppArmor lets Podman's network program work
+        options += ["--tmpfs", "/run/user:rw,mode=1777,size=64m"]
     for folder in [*outside(values), *state(name).get("outside_git", [])]:
         rights = ",ro=true" if folder["readonly"] else ""
         options += ["--mount", f"type=bind,source={folder['path']},destination={folder['path']}{rights}"]
@@ -383,6 +422,8 @@ def ensure_container(name: str, values: settings.Settings, image: str = "") -> d
     fresh, backup = f"{name}.new", ""
     if leftover(name, "new", "Is there a half-made container from an earlier try?"):
         run("podman", "rm", "--force", "--time", "0", container(fresh), why="Remove it and start again", check="A half-made container couldn't be removed.")
+    if "allow_chroot_and_sethostname" in tools.container_rules(values):
+        _write_system_calls()
     run("podman", "create", "--name", container(fresh), "--label", f"krabice.options={fingerprint(options)}", *options, base,
         why=f"Create the container of “{name}”. It can't do more than these options allow", check="The container couldn't be created.")
     try:
@@ -520,6 +561,8 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
     """Start the container with its protections and tools, but don't let T3 start yet. With `image` it is a new one."""
     if problems := check_folders(values):
         raise _folder_problem(name, problems.values())
+    if new_rules(name, values):
+        raise KrabiceError(f"A bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} start")
     for bundle in tools.chosen(values):
         tools.fill(bundle)
     if other := host_ports(except_for=name).get(values["t3"]["port"]):
@@ -1081,6 +1124,33 @@ def add_package(name: str, package: str, confirm) -> bool:
     return install_software(name, [package], [], confirm, lambda: _change_list(name, "software.apt", add=package))
 
 
+def new_rules(name: str, values: settings.Settings | None = None) -> set[str]:
+    """What the bundles loosen without the owner's agreement: the settings file or a bundle was edited."""
+    return tools.container_rules(values or settings.load_working(name)) - set(state(name).get("container_rules", []))
+
+
+def agree_to_rules(name: str, rules: set[str]) -> None:
+    with lock(name):
+        if rules - (known := set(state(name).get("container_rules", []))):
+            note(name, container_rules=sorted(known | rules))
+
+
+def _forget_rules(name: str) -> None:
+    """Ask again when something else needs them later."""
+    with lock(name):
+        if agreed := state(name).get("container_rules"):
+            note(name, container_rules=sorted(tools.container_rules(settings.load(name)) & set(agreed)) or None)
+
+
+def needs_other_container(name: str, bundle: bundles.Bundle) -> bool:
+    """Whether a bundle loosens something that the present container doesn't allow. It is installed with a new one then."""
+    if not bundle.rules:
+        return False
+    info, values = podman.inspect(name), settings.load(name)
+    values["software"]["bundles"].append(bundle.key)
+    return not info or info["Config"]["Labels"].get("krabice.options") != fingerprint(container_options(name, values))
+
+
 def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
     bundle = bundles.load(key)
     if bundle.agent:
@@ -1095,7 +1165,7 @@ def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
         _change_list(name, "software.bundles", add=key)
 
     scripts = [key] if bundle.script and not bundle.shared else []
-    if not bundle.packages and not scripts:
+    if not bundle.packages and not scripts or needs_other_container(name, bundle):
         save()
         return True
     return install_software(name, bundle.packages, scripts, confirm, save)
@@ -1105,6 +1175,7 @@ def remove_software(name: str, kind: str, item: str) -> None:
     if item not in settings.load(name)["software"][kind]:
         raise KrabiceError(f"{item} isn't installed in “{name}”. See what is with: krabice {name} {'apt' if kind == 'apt' else 'bundle'}")
     _change_list(name, f"software.{kind}", remove=item)
+    _forget_rules(name)
 
 
 def add_agent(name: str, key: str) -> None:
@@ -1121,6 +1192,7 @@ def remove_agent(name: str, key: str) -> None:
     if key not in settings.load(name)["agents"]:
         raise KrabiceError(f"“{name}” doesn't use {key}. See its agents with: krabice {name}")
     _change_list(name, "agents", remove=key)
+    _forget_rules(name)
 
 
 def _change_list(name: str, option: str, add: str = "", remove: str = "") -> None:
