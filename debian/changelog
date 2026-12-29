@@ -1,3 +1,22 @@
+krabice (0.2.0) trixie; urgency=medium
+
+  * Every krabice gets a new container at its next start. Files and
+    conversations stay, but changes made by hand in the root shell are lost.
+  * New bundle "podman": agents can run containers inside a krabice. It
+    loosens some restrictions, so krabice asks before that.
+  * Own bundles can loosen the same restrictions, under [container].
+  * Install and remove several Debian packages at once.
+  * Use the computer's time zone in every krabice.
+  * In new krabice, T3 starts worktrees from the local branch and doesn't ask
+    for a GitHub star.
+  * Warn in the root shell that changes may be lost.
+  * Tell agents to ask before they work next to changes of others.
+  * Keep the newest backups after a change of the time zone.
+  * Keep the browser's messages out of the terminal.
+  * Don't leave a file "oom" behind when a krabice reaches its memory limit.
+
+ -- Jeme Studios <studios@jeme.cz>  Tue, 29 Dec 2026 23:55:47 +0000
+
 krabice (0.1.0) trixie; urgency=medium
 
   * First package.
