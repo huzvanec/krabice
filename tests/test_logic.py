@@ -1,6 +1,7 @@
 """Fast tests of the logic. They start nothing."""
 
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -316,6 +317,23 @@ def test_half_a_backup_does_not_count(saved, monkeypatch):
         with pytest.raises(KeyboardInterrupt):
             tools.back_up_t3("touchpad", folder)
     assert [one["file"] for one in tools.t3_backups("touchpad")] == [backup]
+
+
+def test_backups_after_a_flight_to_the_west(tmp_path, monkeypatch):
+    """The newest one has the earliest local time in its name, and must stay."""
+    monkeypatch.setattr(tools, "BACKUPS", tmp_path / "backups")
+    place = tmp_path / "backups/touchpad"
+    place.mkdir(parents=True)
+    for hour, when in enumerate(("20261230-063320", "20261230-073320", "20261230-013320")):
+        for file in (place / f"site-aaaaaa-{when}.bundle", place / f"t3-{when}.tar.gz"):
+            file.touch()
+            os.utime(file, (1700000000 + hour * 3600,) * 2)
+    assert [file.name for file in tools.too_many_backups("touchpad", 1)] == ["site-aaaaaa-20261230-063320.bundle", "site-aaaaaa-20261230-073320.bundle"]
+    assert tools.t3_backups("touchpad")[0]["file"].name == "t3-20261230-013320.tar.gz"
+    (tmp_path / "t3").mkdir()
+    monkeypatch.setattr(tools.time, "strftime", lambda form: "20261230-003320")
+    made = tools.back_up_t3("touchpad", tmp_path / "t3")
+    assert [one["file"].name for one in tools.t3_backups("touchpad")] == [made.name, "t3-20261230-013320.tar.gz"]
 
 
 def test_mistakes_in_commands(monkeypatch):
