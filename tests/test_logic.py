@@ -689,10 +689,18 @@ def test_id_ranges_of_the_podman_bundle(tmp_path):
     assert done.stdout.splitlines() == ["anna:1:999", "anna:1001:64536"], done.stderr
 
 
-@pytest.mark.parametrize("saved", [None, {"defaultAutoPull": True}])
-def test_t3_does_not_ask_for_a_star(saved, tmp_path, monkeypatch):
-    defaults, inputs, notes = tmp_path / "t3-settings.json", [], {}
-    if saved:
+@pytest.mark.parametrize("notes, saved, added", [
+    ({}, None, {"newWorktreesStartFromOrigin": False}),
+    ({}, {}, {}),
+    ({}, {"defaultAutoPull": True}, {"defaultAutoPull": True}),
+    ({}, {"newWorktreesStartFromOrigin": True}, {"newWorktreesStartFromOrigin": True}),
+    ({"t3_name": "touchpad"}, None, {}),
+    ({"t3_name": "touchpad"}, {"defaultAutoPull": True}, {}),
+])
+def test_first_t3_settings(notes, saved, added, tmp_path, monkeypatch):
+    """New worktrees start from the local branch only in a new krabice without saved settings."""
+    defaults, inputs, notes = tmp_path / "t3-settings.json", [], dict(notes)
+    if saved is not None:
         defaults.write_text(json.dumps(saved))
     monkeypatch.setattr(containers, "T3_DEFAULTS", defaults)
     monkeypatch.setattr(containers, "state", lambda name: notes)
@@ -700,7 +708,7 @@ def test_t3_does_not_ask_for_a_star(saved, tmp_path, monkeypatch):
     monkeypatch.setattr(containers, "execute", lambda name, *command, stdin, **_: inputs.append(json.loads(stdin)))
     containers._first_t3_settings("touchpad")
     containers._first_t3_settings("touchpad")
-    assert inputs == [{**(saved or {}), "githubStarPromptDismissed": True, "defaultProjectScripts": [containers.STOP_BUTTON]}]
+    assert inputs == [{**added, "githubStarPromptDismissed": True, "defaultProjectScripts": [containers.STOP_BUTTON]}]
 
 
 @pytest.fixture
