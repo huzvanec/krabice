@@ -5,6 +5,7 @@ from screen_app import app, drive, text  # noqa: F401
 from textual.widgets import OptionList
 
 from krabice import cli, network, screen, settings, bundles
+from krabice.common import short
 from krabice.questions import Choose, Dialog, Folder, Limit, Reach, Several
 
 
@@ -20,7 +21,7 @@ def created(app, tmp_path, monkeypatch):
 
 
 def usual(tmp_path):
-    return {"folder": str(tmp_path / "code/My Project"), "name": "my-project", "agents": ["claude"], "bundles": ["python", "web"],
+    return {"folder": short(tmp_path / "code/My Project"), "name": "my-project", "agents": ["claude"], "bundles": ["python", "web"],
             "network": network.PUBLIC_ONLY, "idle": "1h", "git_name": "my-project agent", "git_email": "agent@my-project.invalid"}
 
 
@@ -62,13 +63,13 @@ def test_folders_like_a_tree(app, created, tmp_path):
             return [str(menu.get_option_at_index(number).prompt) for number in range(menu.option_count)], menu.highlighted
 
         await press("n")
-        assert rows() == ([str(code / "My Project"), "└── src", "No project folder"], 0)
+        assert rows() == ([short(code / "My Project"), "└── src", "No project folder"], 0)
         await press("left")
-        assert rows() == ([str(code), "├── bluetooth", "└── My Project", "No project folder"], 2)  # where it came from
+        assert rows() == ([short(code), "├── bluetooth", "└── My Project", "No project folder"], 2)  # where it came from
         await press("up", "right")
-        assert rows()[0][:2] == [str(code / "bluetooth"), "└── deep"]
+        assert rows()[0][:2] == [short(code / "bluetooth"), "└── deep"]
         await press("left", "enter")
-        assert f"Use {code}/bluetooth?" in text(app).replace("│", "").replace("\n", "").replace("  ", "") or "bluetooth?" in text(app)
+        assert f"Use {short(code)}/bluetooth?" in text(app).replace("│", "").replace("\n", "").replace("  ", "") or "bluetooth?" in text(app)
         await press("down", "enter")  # no, choose another one
         assert isinstance(app.screen, Folder)
         await press("enter", "enter")
@@ -163,7 +164,7 @@ def test_own_bundles_and_agents_are_marked(app, created, tmp_path, monkeypatch):
         await press("enter", "enter")
         assert choices()[-1].split("  ")[0] == "My bundles" and choices()[-1].endswith("  added by you") and not any("added by you" in label for label in choices()[:-1])
         assert "You can add your own bundles in" in " ".join(text(app).replace("│", "").split())
-    drive(app, steps)
+    drive(app, steps, size=(120, 40))  # the help shows the path of the test's folder, which can be long
 
 
 def test_a_typed_folder(app, created, tmp_path, monkeypatch):

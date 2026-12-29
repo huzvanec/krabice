@@ -253,7 +253,7 @@ python3 -m pytest tests/test_logic.py      # fast
 python3 -m pytest tests                    # starts real krabice, takes about 20 minutes
 ```
 
-Run them as an ordinary user. They make their own folder in your home and remove it again.
+Run them as an ordinary user. The project has to be in your home. The tests keep their files in its folder `.tests` and remove them again. They share Podman's storage with your own krabice, but don't change or delete what is there already. One new base can stay.
 
 To test an installed package instead of the source, set `KRABICE_TEST_SOURCE=/usr/share/krabice` and copy `tests` and `pyproject.toml` to a folder of their own.
 

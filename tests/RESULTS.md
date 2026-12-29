@@ -487,7 +487,7 @@ All 356 tests pass, and one is skipped as before.
 
 ## Containers in a krabice (29 December 2026)
 
-The bundle `podman`, tested on the owner's computer. `test_podman.py` passes, all 7 tests in 53 seconds. The other tests with real krabice weren't run again yet.
+The bundle `podman`, tested on the owner's computer. `test_podman.py` passes, all 7 tests in 53 seconds. The full run afterwards, together with the small fixes of the same day: 383 tests pass in 21 minutes, and 7 are skipped, because they need the stand-in devices or a folder outside the home.
 
 | Check | Result |
 | --- | --- |
