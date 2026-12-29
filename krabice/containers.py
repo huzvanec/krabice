@@ -649,20 +649,27 @@ NOT_SAVED = re.compile(r"environmentName|defaultTheme.*|.*(project(?!Scripts$)|s
 
 def _first_t3_settings(name: str) -> None:
     """Once per krabice, while T3 is off: the button that stops the krabice, no request for a GitHub star,
-    and the owner's saved T3 settings."""
+    and in a new krabice the owner's saved T3 settings, or else new worktrees from the local branch."""
     if state(name).get("t3_settings"):
         return
     wanted = {}
-    if T3_DEFAULTS.exists() and not state(name).get("t3_name"):  # only for a new krabice
+    new = not state(name).get("t3_name")
+    saved = new and T3_DEFAULTS.exists()
+    if saved:
         try:
             wanted = json.loads(T3_DEFAULTS.read_text())
         except ValueError:
             raise KrabiceError(f"{short(T3_DEFAULTS)} isn't valid. Delete it, and save the T3 settings of a krabice again.") from None
+    elif new:
+        # Fetching from the remote often fails in a krabice, and it misses commits that aren't pushed. Not added to saved
+        # settings: T3 leaves out its own defaults, so without this key the owner may have turned it on again.
+        wanted = {"newWorktreesStartFromOrigin": False}
     scripts = [script for script in wanted.get("defaultProjectScripts", []) if script.get("id") != STOP_BUTTON["id"]]
     # T3 remembers this per krabice, so it would ask again in each one. The README passes the request on.
     prepared = {**wanted, "githubStarPromptDismissed": True, "defaultProjectScripts": [*scripts, STOP_BUTTON]}
     execute(name, "krabice-t3-settings", stdin=json.dumps(prepared),
-            why="Prepare T3's settings. The input is the button “Stop krabice”, no request for a GitHub star" + (", and your saved T3 settings" if wanted else ""),
+            why="Prepare T3's settings. The input is the button “Stop krabice”, no request for a GitHub star"
+                + (", and your saved T3 settings" if saved else ", and new worktrees from the local branch" if new else ""),
             check="T3's settings couldn't be prepared.")
     note(name, t3_settings=True)
 

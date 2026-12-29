@@ -171,7 +171,7 @@ def test_planted_note_does_nothing(world, name):
 def test_button_in_t3(world, name):
     path = world.data(name) / "t3/userdata/settings.json"
     settings = json.loads(path.read_text())
-    assert settings["githubStarPromptDismissed"] is True
+    assert settings["githubStarPromptDismissed"] is True and settings["newWorktreesStartFromOrigin"] is False
     scripts = settings["defaultProjectScripts"]
     assert [script["command"] for script in scripts] == ["krabice-stop"]
     world.agent(name, "krabice-stop")
