@@ -6,7 +6,6 @@ import shlex
 import signal
 import subprocess
 import sys
-import webbrowser
 from pathlib import Path
 
 from krabice import bundles, completion, containers, folders, help, network, podman, settings, setup, tools, update
@@ -110,7 +109,12 @@ class Input:
 
 
 def browse(link: str) -> bool:
-    return bool((os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and webbrowser.open(link))
+    """A browser keeps printing for as long as it runs, so it must not get the owner's terminal."""
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    code = "import sys, webbrowser; sys.exit(not webbrowser.open(sys.argv[1]))"
+    return not subprocess.run([sys.executable, "-I", "-c", code, link], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
 
 
 # ---------------------------------------------------------------- commands without a krabice

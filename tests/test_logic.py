@@ -4,6 +4,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -563,6 +564,34 @@ def test_a_krabice_called_like_a_command(monkeypatch, capsys):
     common.data_folder("agents")  # its data can still be found
     with pytest.raises(KrabiceError, match="is a command"):
         cli.new_name("agents")
+
+
+def test_a_browser_never_prints_in_the_terminal(tmp_path, monkeypatch, capfd):
+    program, printed = tmp_path / "bin/xdg-open", tmp_path / "printed"
+    program.parent.mkdir()
+    program.write_text(f"#!/bin/sh\nsleep 0.5\necho page message\necho page problem >&2\necho \"$1\" > '{printed}.new'\n"
+                       f"mv '{printed}.new' '{printed}'\n")
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{program.parent}:/usr/bin:/bin")
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("BROWSER", raising=False)
+    assert cli.browse("http://localhost:1/pair#token=a")
+    assert not printed.exists()  # krabice doesn't wait for the browser
+    end = time.monotonic() + 10
+    while not printed.exists() and time.monotonic() < end:
+        time.sleep(0.05)
+    assert printed.read_text() == "http://localhost:1/pair#token=a\n"
+    assert capfd.readouterr() == ("", "")
+
+
+def test_without_a_browser_the_owner_gets_the_link(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("DISPLAY", ":0")
+    monkeypatch.delenv("BROWSER", raising=False)
+    assert not cli.browse("http://localhost:1/")
+    monkeypatch.delenv("DISPLAY")
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert not cli.browse("http://localhost:1/")
 
 
 def test_version_is_the_same_everywhere():
