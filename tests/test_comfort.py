@@ -153,6 +153,7 @@ def test_memory_limit(world, name):
     assert f"applies after: krabice {name} restart" in world.krabice(name, "memory", "1g").text and limit() > 2**50
     world.krabice(name, "restart", "--yes")
     assert limit() == 2**30 and run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout == before
+    assert not (world.work / "oom").exists()  # Podman leaves it where `krabice` runs, if krabice doesn't prevent it
     world.krabice(name, "memory", settings.DEFAULTS["memory"])
     rules(name, 0)
 
@@ -182,7 +183,7 @@ def test_button_in_t3(world, name):
 
 def test_time_zone_of_the_computer(world, name):
     for zone, offset in (("Asia/Tokyo", "+0900"), ("Etc/UTC", "+0000")):
-        world.krabice(name, "restart", env={"TZ": zone})
+        world.krabice(name, "restart", "--yes", env={"TZ": zone})
         assert world.agent(name, ". /run/krabice/env && date +%z").stdout.strip() == offset
         assert f"TZ={zone}" in world.agent(name, "cat /proc/$(pgrep -f 't3 serve' | head -1)/environ | tr '\\0' '\\n'").stdout
 

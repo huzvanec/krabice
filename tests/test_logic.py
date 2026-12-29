@@ -1,5 +1,6 @@
 """Fast tests of the logic. They start nothing."""
 
+import contextlib
 import json
 import os
 import re
@@ -603,6 +604,91 @@ def test_version_is_the_same_everywhere():
     assert (source / "debian/changelog").read_text().startswith(f"krabice ({version}) ")
 
 
+# ---------------------------------------------------------------- looser restrictions
+
+STRICT = ["--cap-drop=ALL", "--security-opt=no-new-privileges"]
+
+
+def options(*names):
+    values = settings.defaults()
+    values["t3"]["port"], values["software"]["bundles"] = 4101, list(names)
+    return containers.container_options("touchpad", settings.Settings("touchpad", values))
+
+
+def test_only_a_bundle_with_rules_loosens_the_container():
+    """Other krabice keep exactly the options they had, so they keep their container too."""
+    usual = options("python", "web")
+    assert options(*(one.key for one in bundles.software() if not one.rules and not one.folder)) == usual
+    assert usual[4:9] == ["--userns=keep-id", *STRICT, "--init", "--passwd-entry"]
+    assert not any(word in option for option in usual for word in ("seccomp", "unmask", "--device", "--cap-add"))
+    looser = options("podman")
+    assert [option for option in usual if option not in looser] == STRICT
+    dropped, *others = [option for option in looser if option not in usual]
+    assert others == [f"--security-opt=seccomp={containers.SYSTEM_CALLS}", "--security-opt=unmask=ALL", "--device=/dev/net/tun", "/run/user:rw,mode=1777,size=64m"]
+    names = dropped.partition("=")[2].split(",")
+    assert len(set(names)) == 39 and not {"SETUID", "SETGID"} & set(names) and {"SYS_ADMIN", "NET_ADMIN"} < set(names)
+    assert not any("cap-add" in option or "privileged" in option for option in looser)
+
+
+def test_rules_of_own_bundles(tmp_path, monkeypatch):
+    monkeypatch.setattr(bundles, "PLACES", (tmp_path, bundles.PLACES[1]))
+    file = tmp_path / "bundles/vpn/bundle.toml"
+    file.parent.mkdir(parents=True)
+    file.write_text("[container]\nadd_tun_device = true\nunmask_proc_and_sys = false\n")
+    assert bundles.load("vpn").rules == {"add_tun_device"}
+    assert [option for option in options("vpn") if option not in options()] == ["--device=/dev/net/tun", "/run/user:rw,mode=1777,size=64m"] and set(STRICT) < set(options("vpn"))
+    for text, told in (("privileged = true", "“privileged” is unknown"), ("add_tun_device = 'yes'", "true or false")):
+        file.write_text(f"[container]\n{text}\n")
+        with pytest.raises(KrabiceError, match=told):
+            bundles.load("vpn")
+
+
+def test_two_more_system_calls():
+    usual = {"defaultAction": "SCMP_ACT_ERRNO", "syscalls": [
+        {"names": ["read", "setns"], "action": "SCMP_ACT_ALLOW"},
+        {"names": ["chroot"], "action": "SCMP_ACT_ERRNO", "excludes": {"caps": ["CAP_SYS_CHROOT"]}},
+        {"names": ["bpf", "sethostname"], "action": "SCMP_ACT_ERRNO", "excludes": {"caps": ["CAP_SYS_ADMIN"]}}]}
+    assert containers.allow_system_calls(usual, ["chroot", "sethostname"]) == {"defaultAction": "SCMP_ACT_ERRNO", "syscalls": [
+        {"names": ["read", "setns"], "action": "SCMP_ACT_ALLOW"},
+        {"names": ["bpf"], "action": "SCMP_ACT_ERRNO", "excludes": {"caps": ["CAP_SYS_ADMIN"]}},
+        {"names": ["chroot", "sethostname"], "action": "SCMP_ACT_ALLOW"}]}
+
+
+def test_rules_need_an_agreement(monkeypatch, file, tmp_path):
+    file(FILE)
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path)
+    monkeypatch.setattr(containers, "lock", lambda name: contextlib.nullcontext())
+    monkeypatch.setattr(containers, "sync", lambda name: [])
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: None)
+    monkeypatch.setattr(containers, "open_krabice", lambda name, sign_in=False, link=True: ("", []))
+    with pytest.raises(KrabiceError, match="less protected against kernel vulnerabilities"):
+        cli.dispatch(["touchpad", "bundle", "install", "podman"])
+    assert "podman" not in settings.load("touchpad")["software"]["bundles"] and not containers.new_rules("touchpad")
+    cli.dispatch(["touchpad", "bundle", "install", "podman", "--yes"])
+    assert "podman" in settings.load("touchpad")["software"]["bundles"] and not containers.new_rules("touchpad")
+    cli.dispatch(["touchpad", "bundle", "remove", "podman"])
+    assert not containers.state("touchpad").get("container_rules")
+    # now the settings file is edited by hand
+    containers.set_option("touchpad", "software.bundles", ["podman"])
+    with pytest.raises(KrabiceError, match="haven't agreed"):
+        containers.prepare("touchpad", settings.load("touchpad"))
+    with pytest.raises(KrabiceError, match="haven't agreed"):
+        cli.dispatch(["touchpad", "start"])
+    cli.dispatch(["touchpad", "start", "--yes"])
+    assert containers.new_rules("touchpad") == set()
+
+
+def test_id_ranges_of_the_podman_bundle(tmp_path):
+    """Everything except the krabice's root and the agent's own ID. With that one, a nested container has 65536."""
+    text = (bundles.PLACES[1] / "bundles/podman/install.sh").read_text()
+    function = text[text.index("ranges() {"):text.index("ranges /proc")]
+    (tmp_path / "map").write_text("         0          1       1000\n      1000          0          1\n      1001       1001      64536\n")
+    done = subprocess.run(["sh", "-c", f"name=anna\n{function}\nranges {tmp_path}/map 1000"], capture_output=True, text=True)
+    assert done.stdout.splitlines() == ["anna:1:999", "anna:1001:64536"], done.stderr
+
+
 @pytest.mark.parametrize("saved", [None, {"defaultAutoPull": True}])
 def test_t3_does_not_ask_for_a_star(saved, tmp_path, monkeypatch):
     defaults, inputs, notes = tmp_path / "t3-settings.json", [], {}
@@ -691,3 +777,15 @@ def test_flight_while_a_krabice_runs(tmp_path, monkeypatch):
     assert not containers.sync_all()  # back home
     zone = ""
     assert not containers.sync_all()
+
+
+def test_podman_leaves_no_file_where_the_owner_is(monkeypatch):
+    """At the memory limit, Podman's helper creates “oom” in the folder where it was started."""
+    assert podman.run("pwd", why="x").stdout == "/\n"
+    assert podman.watch("x", ["pwd"], "x") == (0, "/")
+    places = []
+    monkeypatch.setattr(containers, "is_open", lambda name, info: True)
+    monkeypatch.setattr(podman, "inspect", lambda name: {})
+    monkeypatch.setattr(cli.subprocess, "run", lambda *_, cwd=None, **__: places.append(cwd))
+    cli.shell("touchpad", cli.Input([]))
+    assert places == ["/"]

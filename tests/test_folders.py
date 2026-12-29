@@ -156,7 +156,9 @@ def test_delete_a_stopped_krabice_with_mounts_left(world):
     # T3 ends from the inside, so krabice had no chance to tidy up
     world.agent(name, "kill 1")
     assert wait_until(lambda: not world.running(name), 15)
-    assert str(project) in run("podman", "unshare", "cat", "/proc/self/mountinfo").stdout
+    # where it is mounted, because the source is shown without /home if that is a partition of its own
+    inside = world.data(name) / "home" / project.relative_to(Path.home().resolve())
+    assert f" {inside} " in run("podman", "unshare", "cat", "/proc/self/mountinfo").stdout
     world.krabice(name, "delete", "--yes")
     assert (project / "file").read_text() == "beta"
 

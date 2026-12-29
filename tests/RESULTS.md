@@ -484,3 +484,22 @@ Tested as `boxtest` on the usual computer, without a real agent. A “crash” i
 Found but not changed: in the home, a read-only folder inside a writable one gets a writable `.git`, if it is a Git project.
 
 All 356 tests pass, and one is skipped as before.
+
+## Containers in a krabice (29 December 2026)
+
+The bundle `podman`, tested on the owner's computer. `test_podman.py` passes, all 7 tests in 53 seconds. The full run afterwards, together with the small fixes of the same day: 383 tests pass in 21 minutes, and 7 are skipped, because they need the stand-in devices or a folder outside the home.
+
+| Check | Result |
+| --- | --- |
+| Rights of the agent, T3 and the first program | None. Only programs that bring them can use `SETUID` and `SETGID` |
+| IDs for nested containers | 65536 or more, without the krabice's root, and without a change on the computer |
+| Containers, an image built with `apt-get`, PostgreSQL with `podman-compose` | Work |
+| A blocked site, from a nested container with its own network and with the krabice's | Closed, also when it asks Podman's name server directly |
+| Folders added later | Visible in a nested container, and a read-only one stays read-only |
+| Restart, and removing the bundle | A nested container can be started again. Without the bundle, the krabice is as strict as before |
+
+### Learned
+
+- For an ordinary user, Podman gives rights from `--cap-add` to the program itself, not only to those that bring them. So all others are dropped by name.
+- Debian's `newuidmap` is built without libcap. As a setuid program it needs `SYS_ADMIN`, with file capabilities only `SETUID`.
+- Debian's AppArmor profile lets `pasta` open network namespaces only in `/run/user/<ID>/`. It also applies inside a krabice.

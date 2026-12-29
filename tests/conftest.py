@@ -1,7 +1,8 @@
 """Helpers for the tests that start real krabice. Run them as an ordinary user, never as root.
 
-Every test file gets its own folder with its own settings, data and projects, so the real krabice
-of the user are never touched. Everything is removed afterwards.
+Every test file gets its own folder in .tests, with its own settings, data and projects, so the real krabice
+of the user are never touched. Everything is removed afterwards. Only Podman's images and containers, and
+notes in /run/user about what runs, are elsewhere.
 """
 
 import os
@@ -15,16 +16,35 @@ from pathlib import Path
 
 import pytest
 
-SOURCE = Path(os.environ.get("KRABICE_TEST_SOURCE") or Path(__file__).resolve().parent.parent)  # an installed one is in /usr/share/krabice
+SOURCE = Path(os.environ.get("KRABICE_TEST_SOURCE") or Path(__file__).resolve().parent.parent).resolve()  # an installed one is in /usr/share/krabice
 sys.path.insert(0, str(SOURCE))
 os.environ["PYTHONPATH"] = str(SOURCE)  # for programs that the tests start
 MARKER = "PRIVATE-MARKER-7f3a"
 os.environ["PATH"] += ":/usr/sbin"
+FILES = Path(__file__).resolve().parent.parent / ".tests"  # Git ignores it
+os.environ["GIT_CEILING_DIRECTORIES"] = str(FILES)  # a test folder without Git must not count as part of this project
 
 
-def run(*command, env=None, stdin="", timeout=100):
+def pytest_configure(config):
+    """The temporary folders of the fast tests go there too, instead of /tmp."""
+    if not config.option.basetemp:
+        FILES.mkdir(exist_ok=True)
+        config.option.basetemp = config.own_files = FILES / f"tmp-{secrets.token_hex(3)}"
+
+
+def pytest_unconfigure(config):
+    if own := getattr(config, "own_files", None):
+        shutil.rmtree(own, ignore_errors=True)
+        try:
+            FILES.rmdir()
+        except OSError:
+            pass  # other tests are running, or a test left something behind
+
+
+def run(*command, env=None, stdin="", timeout=100, cwd="/"):
+    """Not in the present folder, because Podman may leave a file “oom” there, see krabice/podman.py."""
     return subprocess.run([str(c) for c in command], input=stdin, capture_output=True, text=True,
-                          timeout=timeout, env=env)
+                          timeout=timeout, env=env, cwd=cwd)
 
 
 def snapshot(folder):
@@ -76,7 +96,7 @@ def wait_until(check, seconds=10):
 class World:
     def __init__(self):
         self.id, self.source = secrets.token_hex(3), SOURCE
-        self.root = Path.home().resolve() / f"krabice-test-{self.id}"
+        self.root = FILES / self.id
         self.work = self.root / "work"
         self.work.mkdir(parents=True)
         self.env = {**os.environ, "XDG_CONFIG_HOME": str(self.root / "config"), "XDG_DATA_HOME": str(self.root / "data")}
@@ -101,7 +121,7 @@ class World:
         return path
 
     def krabice(self, *words, ok=True, env=None, stdin=""):
-        result = run(sys.executable, "-B", SOURCE / "bin/krabice", *words, env={**self.env, **(env or {})}, stdin=stdin)
+        result = run(sys.executable, "-B", SOURCE / "bin/krabice", *words, env={**self.env, **(env or {})}, stdin=stdin, cwd=self.work)
         result.text = re.sub(r"token=[\w-]+", "token=…", result.stdout + result.stderr)
         assert "Traceback" not in result.text, result.text
         lines = result.stderr.splitlines()
@@ -199,10 +219,41 @@ def foreign(world):
     made.close()
 
 
-@pytest.fixture(scope="module")
-def world():
+def bases(label="krabice.recipe"):
+    """The bases of all krabice, the newest first."""
+    lines = run("podman", "images", "--filter", f"label={label}", "--format", "{{.Repository}}:{{.Tag}}").stdout.split()
+    return [tag for tag in lines if tag.startswith("localhost/krabice:")]
+
+
+@pytest.fixture(scope="session")
+def bases_stay():
+    """The tests share Podman's images with the user's krabice, and `krabice` deletes bases that no container
+    uses. So one container holds each base that is there already. Of the new ones at most one stays: the base
+    of this version of krabice, if it was missing. The next tests don't have to build it again then."""
     if os.getuid() == 0:
         pytest.exit("Run these tests as an ordinary user.")
+    if not FILES.is_relative_to(Path.home().resolve()):
+        pytest.exit("These tests need a folder in your home. Copy the project there.")
+    from krabice import podman
+    present = f"krabice.recipe={podman.recipe()}"
+    before, missing, holders = bases(), not bases(present), []
+    try:
+        for number, tag in enumerate(before):
+            holders.append(f"keep-{secrets.token_hex(3)}-{number}")
+            made = run("podman", "create", "--name", holders[-1], "--label", "krabice.test=1", tag, "true")
+            assert made.returncode == 0, made.stderr
+        yield
+    finally:
+        if holders:
+            run("podman", "rm", "-f", "-t", "0", *holders)
+        stays = bases(present)[:1] if missing else []
+        for tag in bases():
+            if tag not in [*before, *stays]:
+                run("podman", "rmi", tag)  # Podman refuses that for one in use
+
+
+@pytest.fixture(scope="module")
+def world(bases_stay):
     made = World()
     yield made
     made.close()

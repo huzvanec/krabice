@@ -517,7 +517,7 @@ class One(Page):
     @staticmethod
     def contents_of(key: str) -> str:
         try:
-            return bundles.load(key).contents
+            return bundles.load(key).about
         except KrabiceError:
             return "its description is missing"
 

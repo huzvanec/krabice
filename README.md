@@ -142,6 +142,7 @@ krabice website apt install gnuplot
 | `latex` | `texlive-latex-extra`, which includes the usual LaTeX packages, `texlive-pictures`, fonts and `latexmk` |
 | `latex-host` | your own TeX Live, mounted read-only |
 | `documents` | LibreOffice for the command line, `poppler-utils` and `qpdf` |
+| `podman` | `podman` and `podman-compose`, so agents can start containers of their own. It loosens the restrictions, see below |
 | `playwright` | the libraries and fonts that Chromium needs, and a folder for the browsers that all krabice share |
 
 **Debian packages** come with `apt install`. They stay in the list, so a new container gets them again.
@@ -155,7 +156,34 @@ krabice website apt install gnuplot
 
 The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. A bundle can also bring its own source of Debian packages, as `java21` does. An installer that writes its version to `$SHARED/.version` gets it back as `$INSTALLED` at the next update, and can end with `exit 10` if there is nothing newer.
 
+A bundle that doesn't work with the usual restrictions can loosen some of them. `krabice` then asks you, and the krabice gets a new container at its next start. All other krabice stay as strict as before. These four rules exist, and all are off unless the bundle turns them on:
+
+```toml
+[container]
+allow_setuid_programs = true
+allow_chroot_and_sethostname = true
+unmask_proc_and_sys = true
+add_tun_device = true
+```
+
+| Rule | What it changes in the krabice's container |
+| --- | --- |
+| `allow_setuid_programs` | Programs can have more rights than the agent that starts them, such as `newuidmap`. It leaves out `no-new-privileges` and allows `SETUID` and `SETGID`, but only to such programs |
+| `allow_chroot_and_sethostname` | The kernel no longer refuses these two system calls to everyone. It still checks the rights of the caller |
+| `unmask_proc_and_sys` | `/proc` and `/sys` are shown without Podman's masks |
+| `add_tun_device` | `/dev/net/tun` is there, for programs that make a network of their own |
+
 **Skills** for all krabice go to `~/.config/krabice/skills/<name>/SKILL.md`. Claude Code finds them in every krabice, and agents can't change them.
+
+### Containers in a krabice
+
+After `krabice website bundle install podman` and a restart, agents can use `podman`, `podman build` and `podman-compose`. The krabice remains safe, but it's less protected against kernel vulnerabilities. The network rules apply to its containers too.
+
+- Images and volumes are in the krabice's home, on your disk. They stay when you remove the bundle. To delete them, run `podman system prune --all --volumes` in T3's terminal before that.
+- All containers share the memory limit of the krabice. Limits for single containers don't work, and neither do automatic health checks.
+- Images come from Docker Hub, which stays reachable when `internet` is off. Allow other registries with `net allowed add`.
+- A container alone doesn't count as use, so the krabice can stop while one runs. Containers don't start again by themselves.
+- A container can leave files in your project that belong to another user. Delete them with `podman unshare rm -r <file>`, in T3's terminal or on your computer.
 
 ### Shared downloads
 
@@ -225,7 +253,7 @@ python3 -m pytest tests/test_logic.py      # fast
 python3 -m pytest tests                    # starts real krabice, takes about 20 minutes
 ```
 
-Run them as an ordinary user. They make their own folder in your home and remove it again.
+Run them as an ordinary user. The project has to be in your home. The tests keep their files in its folder `.tests` and remove them again. They share Podman's storage with your own krabice, but don't change or delete what is there already. One new base can stay.
 
 To test an installed package instead of the source, set `KRABICE_TEST_SOURCE=/usr/share/krabice` and copy `tests` and `pyproject.toml` to a folder of their own.
 

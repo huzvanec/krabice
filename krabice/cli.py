@@ -220,8 +220,25 @@ def allow_folder(path: Path, given: Input) -> None:
         raise Declined()
 
 
+def allow_rules(names: str, given: Input, question: str) -> None:
+    if not given.confirm(f"The bundle {names} loosens the restrictions inside this krabice.\n"
+                         f"The krabice remains safe, but it's less protected against kernel vulnerabilities.\n{question}"):
+        raise Declined()
+
+
+def allow_new_rules(name: str, given: Input) -> None:
+    """Ask when a bundle loosens something since its installation, or was added in the settings file."""
+    if rules := containers.new_rules(name):
+        values = settings.load_working(name)
+        names = ", ".join(bundle.name for bundle in tools.chosen(values) if bundle.rules & rules)
+        allow_rules(names, given, f"You haven't agreed to that for “{name}” yet. Use it?")
+        containers.agree_to_rules(name, rules)
+
+
 def allow_bundle(bundle: bundles.Bundle, given: Input) -> str:
     """Ask what a bundle needs from the owner. Returns the folder it uses, if any."""
+    if bundle.rules:
+        allow_rules(bundle.name, given, "Install it?")
     if bundle.agree and not bundle.shared_folder.exists():
         if not given.confirm(f"{bundle.agree}\nDo you accept it?"):
             raise Declined()
@@ -296,6 +313,7 @@ def create(answers: dict, given: Input) -> None:
     places = {bundle.key: place for bundle in chosen if (place := allow_bundle(bundle, given))}
     containers.create(name, path, answers["network"], answers["idle"], answers["git_name"] or f"{name} agent",
                  answers["git_email"] or f"agent@{name}.invalid", answers["agents"], answers["bundles"], places)
+    containers.agree_to_rules(name, set().union(*(bundle.rules for bundle in chosen)))
     for bundle in chosen:
         if bundle.agent and not bundle.secret.exists():  # the questions have offered it already
             given.tell(f"{bundle.name} isn't signed in yet. Sign in once for all krabice with: krabice agents sign-in {bundle.key}")
@@ -353,6 +371,7 @@ def show_one(name: str, given: Input) -> None:
 def open_krabice(name: str, given: Input) -> None:
     sign_in = given.option("--sign-in")
     given.done(f"{name} open [--sign-in]")
+    allow_new_rules(name, given)
     link, problems = containers.open_krabice(name, sign_in)
     given.warn(problems)
     given.visit(name, link)
@@ -360,6 +379,7 @@ def open_krabice(name: str, given: Input) -> None:
 
 def start_krabice(name: str, given: Input) -> None:
     given.done(f"{name} start")
+    allow_new_rules(name, given)
     link, problems = containers.open_krabice(name, link=False)
     given.warn(problems)
     given.tell(f"“{name}” is running. T3 is at {link}")
@@ -381,6 +401,7 @@ def stop_krabice(name: str, given: Input) -> None:
 
 def restart(name: str, given: Input) -> None:
     given.done(f"{name} restart")
+    allow_new_rules(name, given)
     info = podman.inspect(name)
     if info and info["State"]["Running"]:
         agents, recreate = agents_at_work(containers.busy_agents(name)), containers.needs_new_container(name)
@@ -410,7 +431,7 @@ def shell(name: str, given: Input) -> None:
     podman.show_command(command, f"Open a root shell in “{name}”")
     given.tell(f"Opening a root shell in “{name}”")
     given.warn(["What you change here as root may be lost (e.g. with krabice update)"])
-    subprocess.run(command)
+    subprocess.run(command, cwd=podman.START_FOLDER)
 
 
 def edit(name: str, given: Input) -> None:
@@ -678,7 +699,7 @@ def bundle(name: str, given: Input) -> None:
         chosen, known = settings.load_working(name)["software"]["bundles"], bundles.software()
         for title, found in ((f"Bundles in “{name}”", [one for one in known if one.key in chosen]),
                              ("Others that you can install", [one for one in known if one.key not in chosen])):
-            rows(given, title, [(one.key, one.name, one.contents) for one in found])
+            rows(given, title, [(one.key, one.name, one.about) for one in found])
         return
     action, usage = given.choose(f"{name} bundle", {"install": "<bundle>", "remove": "<bundle>"})
     key = given.take(usage)
@@ -694,14 +715,16 @@ def bundle(name: str, given: Input) -> None:
     chosen = load_software(key)
     given.done(usage)
     place = allow_bundle(chosen, given)
-    if chosen.script and not chosen.shared:
+    if chosen.own and chosen.script and not chosen.shared:
         given.tell(chosen.script_text)
         if not given.confirm("This script runs as root inside the krabice, which can see its folders and logins. Run it?"):
             raise Declined()
+    later = containers.needs_other_container(name, chosen)
     if not containers.add_bundle(name, key, lambda size: given.confirm(f"{chosen.name} needs {size}. Install it?"), place):
         raise Declined("Nothing was installed.")
+    containers.agree_to_rules(name, chosen.rules)
     given.warn(containers.sync(name))
-    given.tell(f"{chosen.name} is installed in “{name}”.")
+    given.tell(f"“{name}” gets {chosen.name} when it starts the next time, in a new container." if later else f"{chosen.name} is installed in “{name}”.")
 
 
 def apt(name: str, given: Input) -> None:
@@ -736,7 +759,10 @@ def agent(name: str, given: Input) -> None:
     chosen = load_agent(given.take(usage))
     given.done(usage)
     if action == "add":
+        if chosen.rules:
+            allow_rules(chosen.name, given, "Add it?")
         containers.add_agent(name, chosen.key)
+        containers.agree_to_rules(name, chosen.rules)
         offer_sign_in(chosen, given)
         given.warn(containers.sync(name))
         given.tell(f"“{name}” may use {chosen.name} now.")

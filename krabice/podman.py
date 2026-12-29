@@ -16,6 +16,9 @@ from krabice.common import DATA, KrabiceError, lock, short, show, write_file
 
 IMAGE_FOLDER = Path(__file__).parent / "image"
 PATH = os.environ.get("PATH", "") + ":/usr/sbin:/sbin"
+# Where Podman is started. When a krabice reaches its memory limit, Debian 13's conmon creates an empty file
+# “oom” in that folder. In this one it can't, so it doesn't appear in the folder the owner is in.
+START_FOLDER = "/"
 
 
 def show_command(command, why: str) -> None:
@@ -33,7 +36,7 @@ def run(*command, why: str, stdin: str | None = None, check: str | None = None, 
     try:
         result = subprocess.run(
             [str(part) for part in command], input=stdin or "", capture_output=True, text=True,
-            timeout=timeout, env=environment,
+            timeout=timeout, env=environment, cwd=START_FOLDER,
         )
     except FileNotFoundError:
         raise KrabiceError(f"The program “{command[0]}” is missing. Run “krabice setup” to see what to install.") from None
@@ -48,7 +51,7 @@ def run(*command, why: str, stdin: str | None = None, check: str | None = None, 
 def watch(title: str, command: list, why: str, stdin: str = "", timeout: int = 1800) -> tuple[int, str]:
     """Show a slow command and what it prints while it runs."""
     show_command(command, why)
-    return progress.follow(title, command, {**os.environ, "PATH": PATH}, timeout, stdin)
+    return progress.follow(title, command, {**os.environ, "PATH": PATH}, timeout, stdin, START_FOLDER)
 
 
 def container(name: str) -> str:

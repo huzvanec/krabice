@@ -128,15 +128,24 @@ podman.remove_old_bases = lambda: print("old container:", podman.leftover({name!
 
 
 def test_changed_setting_keeps_the_base(world, name, base):
-    """The newest base has a T3 that doesn't start, as after an update that went back."""
-    before, present = kept(world, name)[0], image(name)
-    base("20991231", python(world, "print(podman.recipe())").stdout.strip(), DAMAGED)
-    assert python(world, "print(podman.base_image())").stdout.strip() == "localhost/krabice:20991231"
+    """The newest base has a T3 that doesn't start, as after an update that went back. Both bases have a recipe
+    of their own, so no real krabice would ever use the damaged one, even if this test is killed."""
+    usual, own = image(name), new_recipe(world) + "podman.remove_old_bases = lambda: []\n"
+    world.krabice(name, "stop")
+    good = base(old_tag(world), f"test-{world.id}")
+    done = python(world, own + OPEN.format(name=name))
+    assert image(name) == good and answers(world, name), done.stdout + done.stderr
+    damaged = base(f"20200101-{int(world.id, 16) + 2}", f"test-{world.id}", DAMAGED)
+    assert python(world, own + "print(podman.base_image())").stdout.strip() == damaged
+    before = kept(world, name)[0]
     world.krabice(name, "stop")
     change_port(world, name)
-    world.krabice(name, "open")
-    assert answers(world, name) and image(name) == present
+    done = python(world, own + OPEN.format(name=name))
+    assert answers(world, name) and image(name) == good, done.stdout + done.stderr
     assert kept(world, name)[0] != before and nothing_left(world, name)
+    world.krabice(name, "stop")
+    world.krabice(name, "open")
+    assert image(name) == usual and answers(world, name)
 
 
 def test_changed_setting_whose_start_fails(world, name):

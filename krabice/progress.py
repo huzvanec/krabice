@@ -29,13 +29,13 @@ def clock(seconds: float) -> str:
     return f"{int(seconds) // 60}:{int(seconds) % 60:02}"
 
 
-def follow(title: str, command: list, environment: dict, timeout: int, stdin: str = "") -> tuple[int, str]:
+def follow(title: str, command: list, environment: dict, timeout: int, stdin: str = "", place: str | None = None) -> tuple[int, str]:
     """Run a command and show its progress. Returns its exit code and everything it printed."""
     with tempfile.TemporaryFile() as sent:
         sent.write(stdin.encode())
         sent.seek(0)
         process = subprocess.Popen([str(part) for part in command], stdin=sent, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, env=environment)
+                                   stderr=subprocess.STDOUT, env=environment, cwd=place)
     listener, live = common.listener, sys.stderr.isatty() and not common.listener
     printed: list[str] = []
     recent: deque[str] = deque(maxlen=LINES)
