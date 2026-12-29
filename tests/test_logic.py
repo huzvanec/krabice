@@ -777,3 +777,15 @@ def test_flight_while_a_krabice_runs(tmp_path, monkeypatch):
     assert not containers.sync_all()  # back home
     zone = ""
     assert not containers.sync_all()
+
+
+def test_podman_leaves_no_file_where_the_owner_is(monkeypatch):
+    """At the memory limit, Podman's helper creates “oom” in the folder where it was started."""
+    assert podman.run("pwd", why="x").stdout == "/\n"
+    assert podman.watch("x", ["pwd"], "x") == (0, "/")
+    places = []
+    monkeypatch.setattr(containers, "is_open", lambda name, info: True)
+    monkeypatch.setattr(podman, "inspect", lambda name: {})
+    monkeypatch.setattr(cli.subprocess, "run", lambda *_, cwd=None, **__: places.append(cwd))
+    cli.shell("touchpad", cli.Input([]))
+    assert places == ["/"]

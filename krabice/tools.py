@@ -384,7 +384,7 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
             show(f"Back up the commits of {short(project)}", f"$ {shlex.join(command)} > {short(file)}")
             unfinished = file.with_suffix(".part")
             with open(os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as output:
-                result = subprocess.run(command, stdout=output, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+                result = subprocess.run(command, stdout=output, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, cwd=podman.START_FOLDER)
             if result.returncode:
                 unfinished.unlink()
                 warnings.append(f"The Git data of {short(project)} couldn't be backed up.")

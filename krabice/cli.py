@@ -431,7 +431,7 @@ def shell(name: str, given: Input) -> None:
     podman.show_command(command, f"Open a root shell in “{name}”")
     given.tell(f"Opening a root shell in “{name}”")
     given.warn(["What you change here as root may be lost (e.g. with krabice update)"])
-    subprocess.run(command)
+    subprocess.run(command, cwd=podman.START_FOLDER)
 
 
 def edit(name: str, given: Input) -> None:
