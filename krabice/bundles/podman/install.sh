@@ -4,14 +4,16 @@ user=$(stat -c %u /proc/1)
 group=$(stat -c %g /proc/1)
 name=$(getent passwd "$user" | cut -d: -f1)
 
-# All IDs of the krabice for nested containers, except the agent's own, which Podman adds itself, and
+# All IDs that exist in the krabice for nested containers, except the agent's own, which Podman adds itself, and
 # except 0: the krabice's root may ask Podman's name server directly, so it could reach blocked sites.
 ranges() {
   awk -v name="$name" -v own="$2" '
-    $1 + $3 > end { end = $1 + $3 }
-    END {
-      if (own > 1) print name ":1:" own - 1
-      if (end > own + 1) print name ":" own + 1 ":" end - own - 1
+    function give(from, to) { if (from <= to) print name ":" from ":" to - from + 1 }
+    {
+      from = $1 > 0 ? $1 : 1
+      to = $1 + $3 - 1
+      if (own < from || own > to) give(from, to)
+      else { give(from, own - 1); give(own + 1, to) }
     }' "$1"
 }
 ranges /proc/self/uid_map "$user" > /etc/subuid

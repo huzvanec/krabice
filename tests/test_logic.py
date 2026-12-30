@@ -732,13 +732,19 @@ def test_rules_need_an_agreement(monkeypatch, file, tmp_path):
     assert containers.new_rules("touchpad") == set()
 
 
-def test_id_ranges_of_the_podman_bundle(tmp_path):
+@pytest.mark.parametrize("own, there, given", [
+    (1000, ["0 1 1000", "1000 0 1", "1001 1001 64536"], ["anna:1:999", "anna:1001:64536"]),
+    (1200000, ["0 1 65536", "1200000 0 1"], ["anna:1:65535"]),  # such as a domain account
+    (1, ["0 1 1", "1 0 1", "2 2 65535"], ["anna:2:65535"]),
+    (5, ["0 0 65536"], ["anna:1:4", "anna:6:65530"]),
+])
+def test_id_ranges_of_the_podman_bundle(own, there, given, tmp_path):
     """Everything except the krabice's root and the agent's own ID. With that one, a nested container has 65536."""
     text = (bundles.PLACES[1] / "bundles/podman/install.sh").read_text()
     function = text[text.index("ranges() {"):text.index("ranges /proc")]
-    (tmp_path / "map").write_text("         0          1       1000\n      1000          0          1\n      1001       1001      64536\n")
-    done = subprocess.run(["sh", "-c", f"name=anna\n{function}\nranges {tmp_path}/map 1000"], capture_output=True, text=True)
-    assert done.stdout.splitlines() == ["anna:1:999", "anna:1001:64536"], done.stderr
+    (tmp_path / "map").write_text("".join(f"{line}\n" for line in there))
+    done = subprocess.run(["sh", "-c", f"name=anna\n{function}\nranges {tmp_path}/map {own}"], capture_output=True, text=True)
+    assert done.stdout.splitlines() == given, done.stderr
 
 
 @pytest.mark.parametrize("notes, saved, added", [
