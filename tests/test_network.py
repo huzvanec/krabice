@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from krabice.network import computer_addresses
-from conftest import run
+from conftest import run, wait_until
 
 
 class Server6(ThreadingHTTPServer):
@@ -18,13 +18,60 @@ class Server6(ThreadingHTTPServer):
 
 
 class Answer(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"  # connections stay open
+
     def do_GET(self):
         self.send_response(200)
+        self.send_header("Content-Length", "8")
         self.end_headers()
         self.wfile.write(b"computer")
 
     def log_message(self, *_):
         pass
+
+
+# A program that keeps one connection open and uses it twice a second. It writes down how often that worked, or the error.
+KEEP_OPEN = """
+import http.client, os, sys, time
+address, port, place = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+connection = (http.client.HTTPSConnection if port == 443 else http.client.HTTPConnection)(address, port, timeout=8)
+connection.connect()
+connection.auto_open = 0  # never connect again
+used = 0
+while str(used).isdecimal():
+    try:
+        connection.request("GET", "/robots.txt", headers={"User-Agent": "test"})
+        connection.getresponse().read()
+        used += 1
+    except Exception as error:
+        used = type(error).__name__
+    with open(place + ".new", "w") as file:
+        file.write(str(used))
+    os.replace(place + ".new", place)
+    time.sleep(0.5)
+"""
+
+
+class Open:
+    """An open connection of a program in the krabice."""
+    numbers = itertools.count()
+
+    def __init__(self, world, name, address, port=443):
+        self.world, self.name, self.place = world, name, f"/tmp/open-{next(self.numbers)}"
+        world.agent(name, f"cat > {self.place}.py <<'END'\n{KEEP_OPEN}\nEND\n"
+                          f"nohup python3 {self.place}.py {address} {port} {self.place} >/dev/null 2>&1 &")
+        assert wait_until(lambda: self.state().isdecimal()), self.state()
+
+    def state(self):
+        return self.world.agent(self.name, f"cat {self.place} 2>/dev/null").stdout
+
+    def works(self):
+        before = int(self.state())
+        return wait_until(lambda: int(self.state()) > before + 1)  # one answer could have been on its way already
+
+    def ended(self):
+        """At once, so sooner than the program's own limit of 8 seconds."""
+        return wait_until(lambda: not self.state().isdecimal(), 4)
 
 
 def fetch(address, port):
@@ -86,6 +133,43 @@ def test_ticks_as_commands(world, name, server):
     assert "only allowed sites" in world.krabice(name).text
     world.krabice(name, "net", "internet", "on")
     assert reaches(world, name, "github.com")
+
+
+def test_open_connections_end(world, name, server):
+    """What gets closed also ends for programs that are already connected."""
+    world.krabice(name, "net", "computer", "on")
+    computer, internet = Open(world, name, "169.254.1.2", server), Open(world, name, "github.com")
+    world.krabice(name, "net", "local", "on")
+    assert computer.works() and internet.works()
+    world.krabice(name, "net", "local", "off")
+    world.krabice(name, "net", "computer", "off")
+    assert computer.ended() and internet.works()
+    world.krabice(name, "net", "internet", "off")
+    assert internet.ended()
+    world.krabice(name, "net", "internet", "on")
+
+
+def test_open_connections_to_allowed_sites_stay(world, name):
+    world.krabice(name, "net", "allowed", "add", "github.com")
+    world.krabice(name, "net", "internet", "off")
+    site = Open(world, name, "github.com")
+    world.krabice(name, "net", "allowed", "add", "example.com")
+    world.krabice(name, "net", "allowed", "remove", "example.com")
+    assert site.works()
+    world.krabice(name, "net", "allowed", "remove", "github.com")
+    assert site.ended()
+    world.krabice(name, "net", "internet", "on")
+
+
+def test_open_page_of_t3_stays(world, name):
+    """It comes from outside, so what the krabice can reach doesn't matter."""
+    port = int(re.search(r"port = (\d+)", world.settings(name).read_text())[1])
+    with socket.create_connection(("127.0.0.1", port), 5) as page:
+        page.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n")
+        world.krabice(name, "net", "internet", "off")
+        page.sendall(b"Connection: close\r\n\r\n")
+        assert page.recv(12) == b"HTTP/1.1 200"
+    world.krabice(name, "net", "internet", "on")
 
 
 def test_lists_as_commands(world, name):

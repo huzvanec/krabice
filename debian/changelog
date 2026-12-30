@@ -1,6 +1,11 @@
 krabice (0.3.0) UNRELEASED; urgency=medium
 
-  *
+  * Close connections that are already open too, when "internet", "computer" or
+    "local" is turned off or a site is no longer allowed. Until now, they
+    went on. A krabice that already runs needs a restart or a change of its
+    network settings for this.
+  * Tell programs at once when their connection is closed, instead of letting
+    them hang.
 
  -- Jeme Studios <studios@jeme.cz>  Wed, 30 Dec 2026 23:24:48 +0000
 

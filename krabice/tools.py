@@ -127,8 +127,10 @@ def home_files(values) -> dict:
 def set_network(name: str, rules: dict, extra: list[str] = (), why: str = "") -> None:
     """Load the firewall and restart the krabice's DNS server. The agent can change neither."""
     process = podman.inspect_any(name)["State"]["Pid"]
-    text = network.firewall(rules, network.computer_addresses(), list(extra))
-    run("podman", "unshare", "nsenter", "-t", process, "-n", "nft", "-f", "-", stdin=text,
+    nft = ["podman", "unshare", "nsenter", "-t", process, "-n", "nft"]
+    listing = run(*nft, "-j", "list", "sets", why=f"Which addresses of allowed sites does “{name}” know? Their connections stay open").stdout
+    text = network.firewall(rules, network.computer_addresses(), list(extra), network.known_addresses(listing))
+    run(*nft, "-f", "-", stdin=text,
         why=f"{why or f'Limit what “{name}” can reach'}. The input is the network rules", check="The network rules couldn't be set.")
     execute(name, "krabice-dns", stdin=network.resolver(rules, list(extra)), network=True,
             why=f"Start the name server of “{name}”. The input is the allowed and blocked sites",

@@ -103,6 +103,7 @@ krabice website net blocked add example.com       # never reachable. This wins o
 - With all three ticks off, only the allowed list stays open, and what the chosen agents and bundles need. The screen shows those sites with the reason.
 - `169.254.1.2` is Podman's fixed address for this computer, the same in every krabice. The computer's usual address doesn't work there, because the krabice has the same one itself.
 - IPv6 is always closed.
+- Changes also apply to connections that are already open. Those to sites that stay allowed continue. Only if you block or unblock a part of an allowed site, such as `api.github.com` of `github.com`, programs may have to connect to that site again.
 - If this computer gets another address while a krabice runs, for example in another Wi-Fi, `computer` covers it only after a restart or a change of the network settings. Until then, `local` decides.
 
 ## Ports

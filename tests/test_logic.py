@@ -103,18 +103,46 @@ def test_firewall_is_valid():
 
 def test_firewall_order():
     text = rules("internet", "local", blocked=["1.2.3.4"])
-    assert text.index("@blocked") < text.index("established")  # blocking cuts open connections too
-    order = ["@blocked reject", "ipv6 reject", "dport 53 reject", "@allowed accept", "@names accept", "@computer reject", "@local accept", "@never reject", "    accept\n  }"]
+    out = text[text.index("chain out"):text.index("chain in")]
+    assert out.count("established") == 1 and "ct direction reply ct state established" in out  # what is closed also ends open connections
+    order = ["@blocked goto refuse", "ipv6 goto refuse", "dport 53 goto refuse", "@allowed accept", "@computer goto refuse", "@local accept", "@never goto refuse", "    accept\n  }"]
     assert sorted(order, key=text.index) == order
     assert "8.8.4.4" in text
     text = rules(allowed=["10.1.2.3", "github.com"], blocked=["10.0.0.0/8"])
-    assert "10.1.2.3" not in text and "    reject\n  }" in text  # what is blocked wins
+    assert "10.1.2.3" not in text and "    goto refuse\n  }" in text  # what is blocked wins
+    assert text.index("@allowed accept") < text.index("@site_") < text.index("@computer")
+
+
+def test_addresses_of_allowed_sites_stay():
+    """Else a change of something else would end the connections to them."""
+    def chosen(*allowed, blocked=()):
+        return {**network.PUBLIC_ONLY, "internet": False, "allowed": list(allowed), "blocked": list(blocked)}
+
+    github = network.site_set(chosen(), "github.com")
+    listing = {"nftables": [{"metainfo": {}}, {"set": {"table": "krabice", "name": github, "elem": ["140.82.1.1", "140.82.1.2"]}},
+                            {"set": {"table": "krabice", "name": "site_empty"}}, {"set": {"table": "krabice", "name": "blocked", "elem": ["1.2.3.4"]}},
+                            {"set": {"table": "another", "name": "site_x", "elem": ["1.2.3.4"]}}]}
+    known = network.known_addresses(json.dumps(listing))
+    assert known == {github: ["140.82.1.1", "140.82.1.2"], "site_empty": []} and network.known_addresses("") == {}
+    for stays in (chosen("github.com"), chosen("github.com", "example.com"), chosen("github.com", blocked=["example.com", "1.1.1.1"])):
+        text = network.firewall(stays, [], known=known)
+        assert "140.82.1.1, 140.82.1.2" in text and f"@{github} accept" in text
+        result = subprocess.run(["unshare", "-rn", "/usr/sbin/nft", "-f", "-"], input=text, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+    assert "140.82.1.1" in network.firewall(chosen(), [], ["github.com"], known)  # a bundle needs it
+    for gone in (chosen("example.com"), chosen("github.com", blocked=["github.com"]), chosen("github.com", blocked=["api.github.com"])):
+        assert "140.82.1.1" not in network.firewall(gone, [], known=known)
 
 
 def test_resolver():
     chosen = {**network.PUBLIC_ONLY, "internet": False, "allowed": ["github.com", "bad.org", "1.2.3.4"], "blocked": ["bad.org", "x.github.com"]}
     text = network.resolver(chosen)
-    assert "server=/github.com/169.254.1.1" in text and "nftset=/github.com/4#inet#krabice#names" in text
+    assert "server=/github.com/169.254.1.1" in text and f"nftset=/github.com/4#inet#krabice#{network.site_set(chosen, 'github.com')}\n" in text
+    assert network.site_set(chosen, "github.com") in network.firewall(chosen, [])
+    # an address found for the narrower site also counts for the wider one
+    both = {**network.PUBLIC_ONLY, "allowed": ["github.com", "api.github.com"]}
+    wide, narrow = (network.site_set(both, site) for site in both["allowed"])
+    assert f"nftset=/api.github.com/4#inet#krabice#{wide},4#inet#krabice#{narrow}\n" in network.resolver(both)
     assert "address=/x.github.com/" in text and "server=/bad.org" not in text and "1.2.3.4" not in text
     assert "\nserver=169" not in text
     assert "server=169.254.1.1" in network.resolver({**chosen, "internet": True}) and "filter-AAAA" in text

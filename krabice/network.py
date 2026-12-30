@@ -1,5 +1,7 @@
 """The network rules of a krabice, written for nftables and dnsmasq."""
 
+import hashlib
+import json
 import socket
 
 from krabice.sites import covers, is_address
@@ -33,30 +35,46 @@ def allowed_sites(network: dict, extra: list[str]) -> list[str]:
     return [site for site in wanted if not any(covers(bad, site) for bad in network["blocked"])]
 
 
-def firewall(network: dict, computer: list[str], extra: list[str] = ()) -> str:
+def site_set(network: dict, site: str) -> str:
+    """The set for the addresses of one allowed name. If a part of the site gets blocked, its set has another name and
+    so starts empty, because the blocked part's addresses may be in it."""
+    parts = sorted(bad for bad in network["blocked"] if covers(site, bad))
+    return "site_" + hashlib.sha256(" ".join([site, *parts]).encode()).hexdigest()[:16]
+
+
+def known_addresses(listing: str) -> dict[str, list[str]]:
+    """The addresses that dnsmasq found so far, by set, from what `nft -j list sets` prints."""
+    sets = [entry["set"] for entry in json.loads(listing or "{}").get("nftables", []) if "set" in entry]
+    return {found["name"]: found.get("elem", []) for found in sets
+            if found["table"] == "krabice" and found["name"].startswith("site_")}
+
+
+def firewall(network: dict, computer: list[str], extra: list[str] = (), known: dict[str, list[str]] | None = None) -> str:
     """Rules for nft. Loading them replaces the old ones in one step.
 
-    The order decides: always blocked, always allowed, then the ticks.
+    The order decides: always blocked, always allowed, then the ticks. That is also true for open connections, so
+    sites that are still allowed need their `known` addresses again: programs don't ask for the name of an open one.
     """
-    def group(name, addresses):
+    def group(name, addresses, options="flags interval; auto-merge; "):
         elements = f"elements = {{ {', '.join(addresses)} }};" if addresses else ""
-        return f"  set {name} {{ type ipv4_addr; flags interval; auto-merge; {elements} }}"
+        return f"  set {name} {{ type ipv4_addr; {options}{elements} }}"
 
     def decide(tick):
-        return "accept" if network[tick] else "reject"
+        return "accept" if network[tick] else "goto refuse"
 
+    names = [site_set(network, site) for site in allowed_sites(network, extra) if not is_address(site)]
     rules = [
         'oifname "lo" accept',
-        "ip daddr @blocked reject",
-        "ct state established,related accept",
+        "ip daddr @blocked goto refuse",
+        "ct direction reply ct state established,related accept",  # answers to who may come in. All else is checked again
         f"ip daddr {RESOLVER} meta skuid 0 meta l4proto {{ tcp, udp }} th dport 53 accept",
-        "meta nfproto ipv6 reject",  # a server in a blocked range could have an IPv6 address too
-        "meta l4proto { tcp, udp } th dport 53 reject",  # another DNS server would answer for blocked sites
+        "meta nfproto ipv6 goto refuse",  # a server in a blocked range could have an IPv6 address too
+        "meta l4proto { tcp, udp } th dport 53 goto refuse",  # another DNS server would answer for blocked sites
         "ip daddr @allowed accept",
-        "ip daddr @names accept",
+        *(f"ip daddr @{name} accept" for name in names),
         f"ip daddr @computer {decide('computer')}",  # before the local ranges, because its addresses can be in them
         f"ip daddr @local {decide('local')}",
-        "ip daddr @never reject",
+        "ip daddr @never goto refuse",
         decide("internet"),
     ]
     return "\n".join([
@@ -65,10 +83,14 @@ def firewall(network: dict, computer: list[str], extra: list[str] = ()) -> str:
         "table inet krabice {",
         group("blocked", [site for site in network["blocked"] if is_address(site)]),
         group("allowed", [site for site in allowed_sites(network, extra) if is_address(site)]),
-        group("names", []),  # dnsmasq adds the addresses of allowed names here
+        *(group(name, (known or {}).get(name, []), "") for name in names),  # dnsmasq adds the addresses here
         group("computer", [COMPUTER, *computer]),
         group("local", LOCAL_RANGES),
         group("never", NEVER),
+        "  chain refuse {",
+        "    meta l4proto tcp reject with tcp reset",  # ends an open connection at once, instead of letting it hang
+        "    reject",
+        "  }",
         "  chain out { type filter hook output priority 0; policy drop;",
         *(f"    {rule}" for rule in rules),
         "  }",
@@ -90,9 +112,11 @@ def resolver(network: dict, extra: list[str] = ()) -> str:
     ]
     if network["internet"] or network["local"]:  # devices there can have names too
         lines.append(f"server={RESOLVER}")
-    for site in allowed_sites(network, extra):
-        if not is_address(site):
-            lines += [f"server=/{site}/{RESOLVER}", f"nftset=/{site}/4#inet#krabice#names"]
+    names = [site for site in allowed_sites(network, extra) if not is_address(site)]
+    for site in names:
+        # dnsmasq uses only the line of the narrowest site. The wider ones need the address too, in case only they stay.
+        sets = ",".join(f"4#inet#krabice#{site_set(network, wide)}" for wide in names if covers(wide, site))
+        lines += [f"server=/{site}/{RESOLVER}", f"nftset=/{site}/{sets}"]
     lines += [f"address=/{site}/" for site in network["blocked"] if not is_address(site)]
     return "\n".join(lines) + "\n"
 
