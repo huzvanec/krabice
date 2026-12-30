@@ -839,6 +839,11 @@ def test_nvidia_driver_in_a_krabice(computer, cuda, monkeypatch, tmp_path):
     computer(devices=("nvidiactl", "nvidia0", "nvidia-uvm"), libraries=[("libcuda.so.1", "libc6,x86-64", LIB, "libcuda.so.595.104.02")])
     library = {"path": f"{computer.place}/{LIB}/libcuda.so.595.104.02", "target": "/opt/krabice/cuda/libcuda.so.1", "readonly": True, "file": True}
     assert containers._prepare_nvidia("touchpad", cuda) == [library]
+    with monkeypatch.context() as patch:  # the start mounts what this check returns
+        for place, name, value in ((containers, "new_rules", set()), (containers, "host_ports", {}), (tools, "fill", None),
+                                   (containers, "connections", []), (containers.podman, "base_image", "")):
+            patch.setattr(place, name, lambda *_, value=value, **__: value)
+        assert containers.check_start("touchpad", cuda) == [library]
     assert tools.variables("touchpad", cuda)[0]["LD_LIBRARY_PATH"] == "/opt/krabice/cuda"
     monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path / "data")
     monkeypatch.setattr(containers, "mount", lambda name, wanted: asked.append(wanted) or [])
@@ -1350,14 +1355,17 @@ def test_update_checks_before_it_stops(one, text, told, running, monkeypatch):
     assert not one.done and "stopped now" not in str(error.value)
 
 
-def test_update_checks_the_nvidia_driver_before_it_stops(one, computer, monkeypatch):
+@pytest.mark.parametrize("command", ["update", "restart"])
+def test_the_nvidia_driver_is_checked_before_a_krabice_stops(one, computer, monkeypatch, command):
     """For example after an update of the driver, before the computer has restarted."""
     monkeypatch.setattr(update, "lock", lambda name: contextlib.nullcontext())
-    monkeypatch.setattr(containers, "new_rules", lambda name, values: set())
+    for name, value in {"new_rules": lambda *_: set(), "busy_agents": lambda name: 0, "needs_new_container": lambda name: False,
+                        "stop": lambda name: one.done.append("stop"), "open_krabice": lambda name, link: one.done.append("open") or ("", [])}.items():
+        monkeypatch.setattr(containers, name, value)
     one.bundle("mount_nvidia_driver = true\n[container]\nadd_nvidia_devices = true\n")
     computer(libraries=[("libcuda.so.1", "libc6,x86-64", LIB, "libcuda.so.600.1")])
     with pytest.raises(KrabiceError, match="restart of the computer.*\\n.*krabice touchpad bundle remove vpn"):
-        update.update_one("touchpad", "base")
+        update.update_one("touchpad", "base") if command == "update" else cli.dispatch(["touchpad", "restart", "--yes"])
     assert not one.done
 
 

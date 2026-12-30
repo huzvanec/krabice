@@ -113,14 +113,17 @@ def test_other_answers(app, created):
     drive(app, steps)
 
 
-def test_podman_warns_as_soon_as_it_is_ticked(app, created):
+@pytest.mark.parametrize("key, danger", [("podman", "kernel vulnerabilities"), ("nvidia", "vulnerabilities in NVIDIA's driver")])
+def test_looser_rules_warn_as_soon_as_they_are_ticked(app, created, key, danger):
     async def steps(press, pilot):
         def ticked():
-            return "podman" in app.screen.query_one("SelectionList").selected
+            return key in app.screen.query_one("SelectionList").selected
 
         await press("n", *["enter"] * 5)
-        await press(*["down"] * [bundle.key for bundle in bundles.software()].index("podman"), "space")
-        assert "The bundle Podman loosens the restrictions" in text(app) and "Cancel" in text(app) and "Add anyway" in text(app)
+        await press(*["down"] * [bundle.key for bundle in bundles.software()].index(key), "space")
+        said = " ".join(text(app).replace("│", " ").split())  # without the frame, because the lines are wrapped
+        assert f"The bundle {bundles.load(key).name} loosens the restrictions" in said and f"less protected against {danger}." in said
+        assert "Cancel" in text(app) and "Add anyway" in text(app)
         await press("enter")  # Cancel comes first
         assert not ticked()
         await press("space", "escape")
@@ -130,7 +133,7 @@ def test_podman_warns_as_soon_as_it_is_ticked(app, created):
         await press("space")  # no warning when it loses its tick
         assert isinstance(app.screen, Several) and not ticked()
         await press("space", "down", "enter", *["enter"] * 5)
-        assert created[0]["bundles"] == ["python", "web", "podman"] and created[0]["agreed"] == {"podman"}
+        assert created[0]["bundles"] == ["python", "web", key] and created[0]["agreed"] == {key}
     drive(app, steps)
 
 
