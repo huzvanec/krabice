@@ -437,7 +437,10 @@ def restart(name: str, given: Input) -> None:
             raise Declined(f"“{name}” keeps running.")
         containers.check_start(name, settings.load_working(name))  # if this fails, it keeps running
         containers.stop(name)
-    link, problems = containers.open_krabice(name, link=False)
+    try:
+        link, problems = containers.open_krabice(name, link=False)
+    except KrabiceError as error:
+        raise KrabiceError(f"{error}\n  “{name}” is stopped now. Start it with: krabice {name} start") from None
     given.warn(problems)
     given.tell(f"“{name}” is running again. T3 is at {link}")
 

@@ -576,6 +576,7 @@ def check_start(name: str, values: settings.Settings) -> None:
             f"Remove it with: krabice {other} host-port remove {values['t3']['port']}\n"
             f"  Or change “port” under [t3] with: krabice {name} edit"
         )
+    podman.base_image()  # a new version of krabice needs a new one, and building it can fail
 
 
 def prepare(name: str, values: settings.Settings, image: str = "") -> int:

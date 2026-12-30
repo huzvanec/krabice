@@ -1031,6 +1031,7 @@ def one(monkeypatch, file, tmp_path):
     }.items():
         monkeypatch.setattr(containers, name, value)
     monkeypatch.setattr(containers.podman, "inspect", lambda name: {"State": {"Running": one.running, "Pid": 1}, "Config": {"Labels": {}}})
+    monkeypatch.setattr(containers.podman, "base_image", lambda: "localhost/krabice:20261230")
     monkeypatch.setattr(tools, "fill", lambda bundle: None)
     monkeypatch.setattr(cli.Input, "visit", lambda given, name, link: one.done.append("page"))
     return one
@@ -1171,8 +1172,20 @@ def test_restart_checks_before_it_stops(one, monkeypatch):
         cli.dispatch(["touchpad", "restart", "--yes"])
     assert not one.done
     problems = {}
+
+    def fails(*_, **__):
+        raise KrabiceError("The base couldn't be built.")
+
+    with monkeypatch.context() as patch:  # the first restart after an update of krabice, without the internet
+        patch.setattr(containers.podman, "base_image", fails)
+        with pytest.raises(KrabiceError, match="base couldn't be built"):
+            cli.dispatch(["touchpad", "restart", "--yes"])
+        assert not one.done
     cli.dispatch(["touchpad", "restart", "--yes"])
     assert one.done == ["stop", "open"]
+    monkeypatch.setattr(containers, "open_krabice", fails)
+    with pytest.raises(KrabiceError, match="is stopped now. Start it with: krabice touchpad start"):
+        cli.dispatch(["touchpad", "restart", "--yes"])
 
 
 def test_nothing_is_said_twice(capsys):
