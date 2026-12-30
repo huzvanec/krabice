@@ -163,7 +163,9 @@ def overview(disk: bool = True) -> list[dict]:
 
 
 def _disk(name: str) -> int:
-    result = run("du", "-skx", "--total", home(name), t3_data(name), why=f"How much space does “{name}” use?")
+    # Nested containers have private files of other users. Not in `podman unshare`, because the projects are connected there.
+    result = run("unshare", "--user", "--map-auto", "--map-root-user", "--mount", "du", "-skx", "--total", home(name), t3_data(name),
+                 why=f"How much space does “{name}” use?")
     return int(result.stdout.splitlines()[-1].split()[0]) * 1024 if result.stdout else 0
 
 
@@ -571,21 +573,29 @@ def connect_folders(name: str, values: settings.Settings, driver: list[dict] | N
     return [*bad.values(), *mount(name, list(unique.values()))]
 
 
-def prepare(name: str, values: settings.Settings, image: str = "") -> int:
-    """Start the container with its protections and tools, but don't let T3 start yet. With `image` it is a new one."""
+def check_start(name: str, values: settings.Settings) -> list[dict]:
+    """Everything about a start that can be known before, also while the krabice still runs. Returns the files of the
+    NVIDIA driver, if a bundle needs them."""
     if problems := check_folders(values):
         raise _folder_problem(name, problems.values())
     if new_rules(name, values):
-        raise KrabiceError(f"A bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} start")
+        raise KrabiceError(f"An agent or a bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} restart")
     driver = _prepare_nvidia(name, values)
     for bundle in tools.chosen(values):
         tools.fill(bundle)
+    connections(values)  # a bundle's own folder can be missing
     if other := host_ports(except_for=name).get(values["t3"]["port"]):
         raise KrabiceError(
             f"Port {values['t3']['port']} is a host port of “{other}”, which could open the page of T3 there. "
             f"Remove it with: krabice {other} host-port remove {values['t3']['port']}\n"
             f"  Or change “port” under [t3] with: krabice {name} edit"
         )
+    return driver
+
+
+def prepare(name: str, values: settings.Settings, image: str = "") -> int:
+    """Start the container with its protections and tools, but don't let T3 start yet. With `image` it is a new one."""
+    driver = check_start(name, values)
     if not port_becomes_free(values["t3"]["port"]):
         raise KrabiceError(
             f"Port {values['t3']['port']} is used by {who_uses(values['t3']['port'])}. Stop that, "
@@ -847,7 +857,10 @@ def open_krabice(name: str, sign_in: bool = False, link: bool = True) -> tuple[s
                 warnings.append(reason)
             start(name, values)
         else:
-            warnings += _sync(name, values, info)
+            try:
+                warnings += _sync(name, values, info)
+            except KrabiceError as error:  # such as a missing bundle. The krabice still runs as before
+                warnings.append(f"{error}\n  The last working settings stay in use.")
         place = address(name, values["t3"]["port"])
         if link and (sign_in or not signed_in(name)):
             place += _pairing(name)
@@ -1043,8 +1056,9 @@ def _repair(rows: list[list[str]]) -> dict[str, str]:
     return running
 
 
-def sync_all() -> list[str]:
-    """Notice settings files that were changed in an editor, and tidy up after commands that were killed."""
+def sync_all(ends: str = "") -> list[str]:
+    """Notice settings files that were changed in an editor, and tidy up after commands that were killed.
+    The krabice that `ends` now anyway needs no note about a restart."""
     result = run("podman", "ps", "--filter", "name=^krabice-", "--format", LABELS,
                  why="Which krabice are running? Changes in their settings files are applied now")
     running = _repair([line.split() for line in result.stdout.splitlines()])
@@ -1052,7 +1066,7 @@ def sync_all() -> list[str]:
     for name in settings.names():
         if name in running:
             try:
-                problems += [f"“{name}”: {problem}" for problem in _zone_changed(name)]
+                problems += [f"“{name}”: {problem}" for problem in (_zone_changed(name) if name != ends else [])]
                 if running_note(name).get("applied") == _applied(settings.load(name), int(running[name])):
                     continue
                 problems += [f"“{name}”: {problem}" for problem in sync(name)]
@@ -1280,12 +1294,15 @@ def _forget_rules(name: str) -> None:
             note(name, container_rules=sorted(tools.container_rules(settings.load(name)) & set(agreed)) or None)
 
 
-def needs_other_container(name: str, bundle: bundles.Bundle) -> bool:
-    """Whether a bundle loosens something that the present container doesn't allow. It is installed with a new one then."""
+def needs_other_container(name: str, bundle: bundles.Bundle, place: str = "") -> bool:
+    """Whether a bundle loosens something that the present container doesn't allow. It is installed with a new one then.
+    `place` is the folder that the owner chose for it."""
     if not bundle.rules:
         return False
     info, values = podman.inspect(name), settings.load(name)
     values["software"]["bundles"].append(bundle.key)
+    if place:
+        values["software"]["folders"][bundle.key] = place
     return not info or info["Config"]["Labels"].get("krabice.options") != fingerprint(container_options(name, values))
 
 
@@ -1303,7 +1320,7 @@ def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
         _change_list(name, "software.bundles", add=[key])
 
     scripts = [key] if bundle.script and not bundle.shared else []
-    if not bundle.packages and not scripts or needs_other_container(name, bundle):
+    if not bundle.packages and not scripts or needs_other_container(name, bundle, place):
         save()
         return True
     return install_software(name, bundle.packages, scripts, confirm, save)
@@ -1418,7 +1435,8 @@ def clean(name: str, choose) -> dict:
 
 
 def unfinished_work(name: str) -> list[dict] | None:
-    """T3's project copies with work that isn't merged or committed, or with files that Git doesn't know.
+    """T3's project copies with work that isn't merged or committed, or with files that Git doesn't know
+    or that can't be read.
     None if it couldn't be checked."""
     with lock(name):
         info, started = podman.inspect(name), False
@@ -1428,7 +1446,7 @@ def unfinished_work(name: str) -> list[dict] | None:
             if not (info and info["State"]["Running"]):
                 started = True
                 prepare(name, settings.load_working(name))
-            return [copy for copy in branches(name, measure=True)["left"] if copy["path"] and (copy["unsaved"] or copy["lost"] or not copy["merged"])]
+            return [copy for copy in branches(name, measure=True)["left"] if copy["path"] and (copy["unsaved"] or copy["lost"] or copy["closed"] or not copy["merged"])]
         except KrabiceError:
             return None
         finally:

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -33,7 +34,7 @@ def describe(project, commit, branch, path=""):
     merged = git(project, "merge-base", "--is-ancestor", commit, "HEAD") is not None
     changed = git(project, "diff", "--shortstat", f"HEAD...{commit}") or ""
     return {
-        "project": project, "branch": branch, "path": path, "merged": merged, "unsaved": False, "busy": False,
+        "project": project, "branch": branch, "path": path, "merged": merged, "unsaved": False, "busy": False, "closed": [], "broken": False,
         "commits": int(git(project, "rev-list", "--count", f"HEAD..{commit}") or 0),
         "files": int((re.search(r"\d+", changed) or ["0"])[0]),
     }
@@ -45,6 +46,27 @@ def files_in(path):
         return [path]
     return [os.path.join(folder, name) for folder, folders, names in os.walk(path)
             for name in names + [name for name in folders if os.path.islink(os.path.join(folder, name))]]
+
+
+def closed(path):
+    """Folders in a copy that the agent can't fully read or change, such as the data of a database in a container.
+    Git doesn't mention what is in them. It would delete everything else first, and then fail at them."""
+    found = []
+    for folder, folders, names in os.walk(path):
+        for name in list(folders):
+            place = os.path.join(folder, name)
+            if os.path.islink(place):
+                continue
+            try:
+                about = os.lstat(place)
+                shut = not os.access(place, os.R_OK | os.X_OK)
+                fixed = not os.access(place, os.W_OK) or about.st_mode & stat.S_ISVTX and about.st_uid != os.geteuid()
+                if shut or fixed and os.listdir(place):
+                    found.append(os.path.relpath(place, path) + "/")
+                    folders.remove(name)
+            except OSError:
+                pass  # deleted meanwhile
+    return sorted(found)
 
 
 def bytes_of(files):
@@ -85,7 +107,7 @@ def details(copy):
             times.append(os.lstat(file).st_mtime)
         except OSError:
             pass
-    copy.update(size=bytes_of(files_in(path)), used=max(times, default=0), lost=lost)
+    copy.update(size=bytes_of(files_in(path)), used=max(times, default=0), lost=lost, closed=closed(path))
 
 
 def look(copies, projects, database, busy_threads, email, measure):
@@ -121,11 +143,13 @@ def main(request):
     for copy in found:
         # `remove` has the files that the owner agreed to lose. A new one since then keeps the copy.
         agreed = request["remove"].get(copy["path"])
-        if (agreed is not None and copy["merged"] and not copy["unsaved"] and not copy["busy"]
+        if (agreed is not None and copy["merged"] and not copy["unsaved"] and not copy["busy"] and not copy["closed"]
                 and all(file["name"] in agreed for file in copy["lost"])):
             # Without --force, Git itself refuses when there are uncommitted changes. The branch stays.
             if git(copy["project"], "worktree", "remove", copy["path"]) is not None:
                 removed.append(copy)
+            else:
+                copy["broken"] = git(copy["path"], "rev-parse", "--git-dir") is None  # Git deletes its own notes first
     return {"removed": removed, "left": [copy for copy in found if copy not in removed]}
 
 

@@ -4,21 +4,24 @@ user=$(stat -c %u /proc/1)
 group=$(stat -c %g /proc/1)
 name=$(getent passwd "$user" | cut -d: -f1)
 
-# All IDs of the krabice for nested containers, except the agent's own, which Podman adds itself, and
+# All IDs that exist in the krabice for nested containers, except the agent's own, which Podman adds itself, and
 # except 0: the krabice's root may ask Podman's name server directly, so it could reach blocked sites.
 ranges() {
   awk -v name="$name" -v own="$2" '
-    $1 + $3 > end { end = $1 + $3 }
-    END {
-      if (own > 1) print name ":1:" own - 1
-      if (end > own + 1) print name ":" own + 1 ":" end - own - 1
+    function give(from, to) { if (from <= to) print name ":" from ":" to - from + 1 }
+    {
+      from = $1 > 0 ? $1 : 1
+      to = $1 + $3 - 1
+      if (own < from || own > to) give(from, to)
+      else { give(from, own - 1); give(own + 1, to) }
     }' "$1"
 }
 ranges /proc/self/uid_map "$user" > /etc/subuid
 ranges /proc/self/gid_map "$group" > /etc/subgid
 
-# Debian's helpers run as root and would need far more rights. This way each has only the one it needs.
-chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap
+# Without this bundle, su, mount and similar programs can't get root's rights. It should stay that way. Debian's two
+# helpers for nested containers would need far more rights as root. This way each has only the one it needs.
+find /usr -xdev -type f -perm /6000 -exec chmod ug-s {} +
 setcap cap_setuid=ep /usr/bin/newuidmap
 setcap cap_setgid=ep /usr/bin/newgidmap
 
@@ -47,7 +50,8 @@ exec /usr/bin/podman "$@"
 EOF
 chmod 755 /usr/local/bin/podman
 
-cat >> /etc/krabice/about.md <<'EOF'
+about=/etc/krabice/about.md
+grep -qF 'You can run containers here' $about || cat >> $about <<'EOF'
 - You can run containers here with `podman`, `podman build` and `podman-compose`. There is no `docker`.
   - Limits for one container, such as `--memory`, don't work, and health checks don't run by themselves. Run one with `podman healthcheck run NAME`.
   - If a container left files in a project that you can't delete, use `podman unshare rm -r FILE`.

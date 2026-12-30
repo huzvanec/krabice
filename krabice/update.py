@@ -39,8 +39,14 @@ def update_one(name: str, image: str) -> bool:
         if not info and not leftover(name, "old", "Did an interrupted command leave an old container?"):
             return False
         was_open = containers.is_open(name, info)
+        containers.check_start(name, values)  # if this fails, it keeps running
         containers._stop(name, info)
-        containers.start(name, values, image)
+        try:
+            containers.start(name, values, image)
+        except KrabiceError as error:
+            if was_open:
+                raise KrabiceError(f"{error}\n  It is stopped now. Start it with: krabice {name} start") from None
+            raise
         if not was_open:
             containers._stop(name)
         return True

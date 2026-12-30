@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, containers, folders, help, network, nvidia, podman, settings, bundles, tools
+from krabice import cli, common, containers, folders, help, network, nvidia, podman, settings, bundles, tools, update
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -26,6 +26,8 @@ def own_home(tmp_path, monkeypatch):
         monkeypatch.setattr(module, "HOME", home, raising=False)
         monkeypatch.setattr(module, "CONFIG", home / ".config/krabice", raising=False)
         monkeypatch.setattr(module, "DATA", home / ".local/share/krabice", raising=False)
+    monkeypatch.setattr(tools, "CACHE", home / ".local/share/krabice/shared/cache")
+    monkeypatch.setattr(tools, "SKILLS", home / ".config/krabice/skills")
     monkeypatch.setattr(folders, "PRIVATE", [home / ".ssh", home / ".config/krabice", home / ".local/share/krabice"])
     monkeypatch.setattr(folders, "STARTS_PROGRAMS", [home / ".config"])
     monkeypatch.setattr(folders, "SYSTEM", [Path("/etc"), Path("/usr"), Path("/proc")])
@@ -332,6 +334,8 @@ def test_backups_after_a_flight_to_the_west(tmp_path, monkeypatch):
             os.utime(file, (1700000000 + hour * 3600,) * 2)
     assert [file.name for file in tools.too_many_backups("touchpad", 1)] == ["site-aaaaaa-20261230-063320.bundle", "site-aaaaaa-20261230-073320.bundle"]
     assert tools.t3_backups("touchpad")[0]["file"].name == "t3-20261230-013320.tar.gz"
+    shown = tools.backups("touchpad", [])
+    assert [one["file"].name[-13:-7] for one in shown] == ["013320", "073320", "063320"] and [one["time"] for one in shown] == [1700007200, 1700003600, 1700000000]
     (tmp_path / "t3").mkdir()
     monkeypatch.setattr(tools.time, "strftime", lambda form: "20261230-003320")
     made = tools.back_up_t3("touchpad", tmp_path / "t3")
@@ -599,7 +603,7 @@ def test_number_of_backups(tmp_path, monkeypatch):
 def test_a_krabice_called_like_a_command(monkeypatch, capsys):
     """A later version may have a command with the name of an existing krabice."""
     monkeypatch.setattr(settings, "names", lambda: ["agents", "website"])
-    monkeypatch.setattr(cli.containers, "sync_all", lambda: [])
+    monkeypatch.setattr(cli.containers, "sync_all", lambda ends="": [])
     ran = []
     monkeypatch.setitem(cli.ACTIONS, "stop", lambda name, given: (given.done("stop"), ran.append(name)))
     for words in (["--", "agents", "stop"], ["--", "website", "stop"], ["website", "stop"]):
@@ -916,8 +920,9 @@ def test_the_nvidia_driver_needs_its_own_folder(cuda):
     ({"add_tun_device", "add_nvidia_devices"}, "against kernel vulnerabilities and vulnerabilities in NVIDIA's driver.\n"),
 ])
 def test_the_question_names_the_danger(rules, told):
-    with pytest.raises(KrabiceError, match="The krabice remains safe") as asked:
-        cli.allow_rules("X", rules, cli.Input([]), "Install it?")
+    bundle = bundles.Bundle("x", Path("/x/bundles/x"), "X", container=dict.fromkeys(rules, True))
+    with pytest.raises(KrabiceError, match="The bundle X loosens .*\\nThe krabice remains safe") as asked:
+        cli.allow_rules([bundle], cli.Input([]), "Install it?")
     assert told in str(asked.value)
 
 
@@ -958,13 +963,19 @@ def test_rules_need_an_agreement(monkeypatch, file, tmp_path):
     assert containers.new_rules("touchpad") == set()
 
 
-def test_id_ranges_of_the_podman_bundle(tmp_path):
+@pytest.mark.parametrize("own, there, given", [
+    (1000, ["0 1 1000", "1000 0 1", "1001 1001 64536"], ["anna:1:999", "anna:1001:64536"]),
+    (1200000, ["0 1 65536", "1200000 0 1"], ["anna:1:65535"]),  # such as a domain account
+    (1, ["0 1 1", "1 0 1", "2 2 65535"], ["anna:2:65535"]),
+    (5, ["0 0 65536"], ["anna:1:4", "anna:6:65530"]),
+])
+def test_id_ranges_of_the_podman_bundle(own, there, given, tmp_path):
     """Everything except the krabice's root and the agent's own ID. With that one, a nested container has 65536."""
     text = (bundles.PLACES[1] / "bundles/podman/install.sh").read_text()
     function = text[text.index("ranges() {"):text.index("ranges /proc")]
-    (tmp_path / "map").write_text("         0          1       1000\n      1000          0          1\n      1001       1001      64536\n")
-    done = subprocess.run(["sh", "-c", f"name=anna\n{function}\nranges {tmp_path}/map 1000"], capture_output=True, text=True)
-    assert done.stdout.splitlines() == ["anna:1:999", "anna:1001:64536"], done.stderr
+    (tmp_path / "map").write_text("".join(f"{line}\n" for line in there))
+    done = subprocess.run(["sh", "-c", f"name=anna\n{function}\nranges {tmp_path}/map {own}"], capture_output=True, text=True)
+    assert done.stdout.splitlines() == given, done.stderr
 
 
 @pytest.mark.parametrize("notes, saved, added", [
@@ -1057,6 +1068,7 @@ def test_flight_while_a_krabice_runs(tmp_path, monkeypatch):
     (tmp_path / "touchpad.json").write_text(json.dumps(running))
     assert not containers.sync_all()
     zone = "Asia/Tokyo"
+    assert not containers.sync_all(ends="touchpad")  # it restarts now, and if not, the next command says it
     assert "Asia/Tokyo now" in containers.sync_all()[0]
     assert not containers.sync_all()  # once is enough
     zone = "Europe/Prague"
@@ -1075,3 +1087,270 @@ def test_podman_leaves_no_file_where_the_owner_is(monkeypatch):
     monkeypatch.setattr(cli.subprocess, "run", lambda *_, cwd=None, **__: places.append(cwd))
     cli.shell("touchpad", cli.Input([]))
     assert places == ["/"]
+
+
+# ---------------------------------------------------------------- T3's project copies
+
+@pytest.fixture
+def copies(tmp_path, monkeypatch):
+    """A project with a merged copy. `branches` runs the real worktrees.py with the real Git, but here."""
+    project, place = tmp_path / "project", tmp_path / "copies"
+    git = lambda *words: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@x.invalid", "-C", project, *words], check=True, capture_output=True)
+    project.mkdir()
+    git("init", "-q", "-b", "main")
+    (project / "file").write_text("one")
+    (project / ".gitignore").write_text("ignored/\n")
+    git("add", ".")
+    git("commit", "-qm", "one")
+    git("worktree", "add", "-q", "-b", "agent", place / "copy")
+
+    def branches(name, remove=None, measure=False):
+        request = {"copies": str(place), "projects": [str(project)], "database": str(tmp_path / "none"), "busy_threads": "", "email": "x",
+                   "remove": remove or {}, "measure": True}
+        done = subprocess.run([common.sys.executable, "-I", containers.HERE / "worktrees.py", json.dumps(request)], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(settings, "load_working", lambda name: None)
+    monkeypatch.setattr(containers, "must_exist", lambda name: None)
+    monkeypatch.setattr(containers, "lock", lambda name: contextlib.nullcontext())
+    monkeypatch.setattr(containers, "is_open", lambda name, info: True)
+    monkeypatch.setattr(containers, "t3_data", lambda name: tmp_path)
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: {"State": {"Running": True}})
+    monkeypatch.setattr(containers, "branches", branches)
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    (tmp_path / "worktrees").mkdir()
+    yield place / "copy"
+    for folder in place.rglob("pgdata"):
+        folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("parent", [".", "ignored"])  # Git doesn't tell about either
+@pytest.mark.parametrize("mode", [0o000, 0o555])
+def test_copy_with_a_closed_folder_stays_whole(copies, parent, mode, capsys):
+    """For example the data of a database that runs in a container. Git would delete all other files."""
+    data = copies / parent / "pgdata"
+    data.mkdir(parents=True)
+    (data / "base").write_text("data")
+    data.chmod(mode)
+    before = sorted(copies.rglob("*"))
+    cli.dispatch(["touchpad", "clean", "--yes"])
+    shown = capsys.readouterr().out
+    assert "Kept T3's copy “agent”" in shown and "Deleted" not in shown
+    if (parent, mode) == (".", 0o555):
+        assert "aren't committed" in shown  # Git itself sees that one
+    else:
+        assert "pgdata/" in shown and "podman unshare rm -r" in shown
+    # also if the owner agreed to lose everything
+    left = containers.branches("touchpad", {str(copies): ["ignored/", "pgdata/"]})
+    assert not left["removed"] and sorted(copies.rglob("*")) == before and (copies / "file").exists()
+    with pytest.raises(KrabiceError):  # nobody is there to answer
+        cli.dispatch(["touchpad", "delete"])
+    assert "will be lost" in (shown := capsys.readouterr().out) and "pgdata/" in shown
+
+
+def test_copy_without_closed_folders_is_deleted(copies, capsys):
+    (copies / "ignored/empty").mkdir(parents=True)
+    (copies / "ignored/link").symlink_to("/root")
+    assert containers.branches("touchpad")["left"][0]["closed"] == []
+    (copies / "ignored/link").unlink()
+    cli.dispatch(["touchpad", "clean", "--yes"])
+    assert "Deleted T3's copy “agent”" in capsys.readouterr().out and not copies.exists()
+
+
+def test_half_deleted_copy_is_not_called_kept(copies, tmp_path, monkeypatch, capsys):
+    """If Git fails for a reason that krabice didn't see before."""
+    (copies / "pgdata").mkdir()
+    (copies / "pgdata/base").write_text("data")
+    (copies / "pgdata").chmod(0o000)
+    program = (containers.HERE / "worktrees.py").read_text()
+    (tmp_path / "worktrees.py").write_text(program.replace("closed=closed(path)", "closed=[]"))
+    monkeypatch.setattr(containers, "HERE", tmp_path)
+    cli.dispatch(["touchpad", "clean", "--yes"])
+    shown = capsys.readouterr().out
+    assert "only a part of T3's copy" in shown and "Kept" not in shown
+
+
+def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, own_home, capsys):
+    file(FILE)
+    running, place = True, own_home / "code/touchpad"
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    monkeypatch.setattr(containers, "sync", lambda name: [])
+    monkeypatch.setattr(containers, "is_open", lambda name, info: running)
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: None)
+
+    def told(*words):
+        cli.dispatch(["touchpad", "folder", *map(str, words)])
+        return "keep their old access until they end" in capsys.readouterr().out
+
+    assert not told("add", place, "--read-only")  # it wasn't there before
+    assert not told("add", place)
+    assert told("add", place, "--read-only")
+    assert told("remove", place)
+    assert not told("add", place)
+    running = False
+    assert not told("add", place, "--read-only") and not told("remove", place)
+
+
+@pytest.fixture
+def one(monkeypatch, file, tmp_path):
+    """A krabice whose container exists only here. `one.done` collects what happens to it."""
+    class One:
+        running, done = True, []
+
+        def bundle(self, text):
+            place = tmp_path / "own/bundles/vpn"
+            place.mkdir(parents=True, exist_ok=True)
+            (place / "bundle.toml").write_text(text)
+
+    one = One()
+    one.done = []
+    file(FILE + "[software]\nbundles = ['vpn']\n")
+    monkeypatch.setattr(bundles, "PLACES", (tmp_path / "own", bundles.PLACES[1]))
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    for name, value in {
+        "data_folder": lambda name: tmp_path, "lock": lambda name, wait=True: contextlib.nullcontext(True), "RUNTIME": tmp_path / "run",
+        "is_open": lambda name, info: one.running, "signed_in": lambda name: True, "check_folders": lambda values: {}, "sync_all": lambda ends="": [],
+        "host_ports": lambda except_for="": {}, "why_stopped": lambda name: "", "sync": lambda name: [],
+        "run": lambda *command, **_: pytest.fail(f"a real command: {command}"), "_stop": lambda name, info=None: one.done.append("stop"),
+    }.items():
+        monkeypatch.setattr(containers, name, value)
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: {"State": {"Running": one.running, "Pid": 1}, "Config": {"Labels": {}}})
+    monkeypatch.setattr(tools, "fill", lambda bundle: None)
+    monkeypatch.setattr(cli.Input, "visit", lambda given, name, link: one.done.append("page"))
+    return one
+
+
+@pytest.mark.parametrize("text", ["", "[container]\nadd_tun_device = true\n", "[container]\nunknown = true\n", None])
+def test_a_running_krabice_always_opens(one, text, monkeypatch, capsys):
+    """Whatever its bundles need, are, or if they are gone: what runs doesn't change."""
+    monkeypatch.setattr(containers, "_sync", lambda name, values, info: tools.sites(values))
+    if text is not None:
+        one.bundle(text)
+    cli.dispatch(["touchpad", "open"])
+    assert one.done == ["page"] and ("stay in use" in capsys.readouterr().out) == (text is None or "unknown" in text)
+
+
+def test_looser_rules_are_asked_for_when_it_has_to_start(one, monkeypatch):
+    one.bundle("[container]\nadd_tun_device = true\n")
+    one.running = False
+    monkeypatch.setattr(containers, "start", lambda name, values: one.done.append("start"))
+    for command in ("open", "start", "restart"):
+        with pytest.raises(KrabiceError, match="You haven't agreed"):
+            cli.dispatch(["touchpad", command])
+    assert not one.done
+    cli.dispatch(["touchpad", "open", "--yes"])
+    assert one.done == ["start", "page"]
+    one.running, one.done = True, []
+    one.bundle("[container]\nunmask_proc_and_sys = true\n")
+    with pytest.raises(KrabiceError, match="You haven't agreed"):
+        cli.dispatch(["touchpad", "restart"])  # this one makes a new container
+    assert not one.done
+
+
+@pytest.mark.parametrize("text, told", [
+    ("[container]\nadd_tun_device = true\n", "haven't agreed"), ("nonsense = 1\n", "nonsense"), (None, "no agent or bundle"),
+    ("[folder]\nplaces = []\n", "needs a folder"), ("", ""),
+])
+@pytest.mark.parametrize("running", [True, False])
+def test_update_checks_before_it_stops(one, text, told, running, monkeypatch):
+    """What can't start again keeps running, with its old version."""
+    monkeypatch.setattr(update, "lock", lambda name: contextlib.nullcontext())
+    monkeypatch.setattr(containers, "start", lambda name, values, image: one.done.append("start"))
+    one.running = running
+    if text is not None:
+        one.bundle(text)
+    if not told:
+        assert update.update_one("touchpad", "base") and one.done == ["stop", "start"] + ["stop"] * (not running)
+        return
+    with pytest.raises(KrabiceError, match=told) as error:
+        update.update_one("touchpad", "base")
+    assert not one.done and "stopped now" not in str(error.value)
+
+
+def test_update_checks_the_nvidia_driver_before_it_stops(one, computer, monkeypatch):
+    """For example after an update of the driver, before the computer has restarted."""
+    monkeypatch.setattr(update, "lock", lambda name: contextlib.nullcontext())
+    monkeypatch.setattr(containers, "new_rules", lambda name, values: set())
+    one.bundle("mount_nvidia_driver = true\n[container]\nadd_nvidia_devices = true\n")
+    computer(libraries=[("libcuda.so.1", "libc6,x86-64", LIB, "libcuda.so.600.1")])
+    with pytest.raises(KrabiceError, match="restart of the computer.*\\n.*krabice touchpad bundle remove vpn"):
+        update.update_one("touchpad", "base")
+    assert not one.done
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_failed_update_says_that_the_krabice_is_off(one, running, monkeypatch):
+    def fails(*_):
+        raise KrabiceError("T3 didn't start.")
+    monkeypatch.setattr(update, "lock", lambda name: contextlib.nullcontext())
+    monkeypatch.setattr(containers, "start", fails)
+    one.running = running
+    one.bundle("")
+    with pytest.raises(KrabiceError, match="T3 didn't start") as error:
+        update.update_one("touchpad", "base")
+    assert ("It is stopped now. Start it with: krabice touchpad start" in str(error.value)) == running
+
+
+@pytest.mark.parametrize("more", ["", "packages = ['hello']\n"])
+def test_bundle_with_a_folder_and_looser_rules(one, more, file, tmp_path):
+    (place := tmp_path / "texlive").mkdir()
+    file(FILE)
+    one.bundle(f"{more}[folder]\nplaces = ['{place}']\n[container]\nadd_tun_device = true\n")
+    cli.dispatch(["touchpad", "bundle", "install", "vpn", "--yes"])
+    software = settings.load("touchpad")["software"]
+    assert "vpn" in software["bundles"] and common.expand(software["folders"]["vpn"]) == place
+
+
+def test_podman_bundle_twice_in_the_same_container(tmp_path):
+    """The whole script, with its folders here, and with programs that only write down what they are asked for."""
+    text = (bundles.PLACES[1] / "bundles/podman/install.sh").read_text()
+    for path in ("/etc/", "/usr/local/bin/"):
+        text = text.replace(path, f"{tmp_path}{path}")
+        (tmp_path / path[1:]).mkdir(parents=True, exist_ok=True)
+    text = text.replace("find /usr ", f"find {tmp_path}/usr ").replace("/proc/1", "/proc/self")
+    for folder in ("etc/krabice", "etc/containers", "usr/bin"):
+        (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "etc/krabice/about.md").write_text("# About\n")
+    for program, mode in (("su", 0o4755), ("chage", 0o2755), ("newuidmap", 0o4755), ("ls", 0o755)):
+        (tmp_path / "usr/bin" / program).touch()
+        (tmp_path / "usr/bin" / program).chmod(mode)
+    for _ in range(2):
+        done = subprocess.run(["sh", "-c", f"setcap() {{ echo \"$@\"; }}\n{text}"], capture_output=True, text=True)
+        assert done.returncode == 0 and "cap_setuid=ep /usr/bin/newuidmap" in done.stdout, done.stderr
+    assert (tmp_path / "etc/krabice/about.md").read_text().count("You can run containers here") == 1
+    assert {path.stat().st_mode & 0o7777 for path in (tmp_path / "usr/bin").iterdir()} == {0o755}
+
+
+def test_disk_space_also_of_private_files(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path)
+    monkeypatch.setattr(containers, "run", lambda *command, why: asked.append(command) or subprocess.CompletedProcess(command, 1, "5\t/a\n12\ttotal\n"))
+    assert containers._disk("touchpad") == 12 * 1024
+    assert asked[0][:6] == ("unshare", "--user", "--map-auto", "--map-root-user", "--mount", "du")
+
+
+def test_only_a_krabice_that_goes_on_is_told_to_restart(one, monkeypatch):
+    seen = []
+    one.bundle("")
+    monkeypatch.setattr(containers, "sync_all", lambda ends="": seen.append(ends) or [])
+    monkeypatch.setattr(containers, "busy_agents", lambda name: 0)
+    monkeypatch.setattr(containers, "needs_new_container", lambda name: False)
+    monkeypatch.setattr(containers, "stop", lambda name: True)
+    monkeypatch.setattr(containers, "open_krabice", lambda name, sign_in=False, link=True: ("", []))
+    for command in ("restart", "stop", "open", "start"):
+        cli.dispatch(["touchpad", command, *["--yes"] * (command == "restart")])
+    assert seen == ["touchpad", "touchpad", "", ""]
+
+
+def test_question_about_looser_rules_names_what_needs_them(one, tmp_path):
+    rules = "[container]\nadd_tun_device = true\n"
+    one.bundle(rules)
+    (tmp_path / "own/agents/robot").mkdir(parents=True)
+    (tmp_path / "own/agents/robot/agent.toml").write_text(f"name = 'Robot'\nlogin = {{ command = ['x'], variable = 'X', pattern = 'x' }}\n{rules}")
+    vpn, robot, given = bundles.load("vpn"), bundles.load("robot"), cli.Input([])
+    for chosen, told in (([vpn], "^The bundle vpn loosens the"), ([robot], "^The agent Robot loosens the"), ([robot, vpn], "^The agent Robot and the bundle vpn loosen the")):
+        with pytest.raises(KrabiceError, match=told):
+            cli.allow_rules(chosen, given, "Use it?")

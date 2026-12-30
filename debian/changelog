@@ -11,7 +11,12 @@ krabice (0.2.0) trixie; urgency=medium
     for a GitHub star.
   * Warn in the root shell that changes may be lost.
   * Tell agents to ask before they work next to changes of others.
-  * Keep the newest backups after a change of the time zone.
+  * Never delete only a part of a project copy with "clean", if it has folders
+    that the agent can't read or change, such as the data of a database.
+  * Say that running programs keep their access to a folder until a restart.
+  * Don't stop a krabice in "update" that can't start again afterwards.
+  * Keep the newest backups after a change of the time zone, and show them in
+    the right order.
   * Keep the browser's messages out of the terminal.
   * Don't leave a file "oom" behind when a krabice reaches its memory limit.
 

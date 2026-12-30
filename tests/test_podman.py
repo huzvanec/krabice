@@ -37,6 +37,7 @@ def test_the_agent_itself_gets_no_rights(world, name):
     assert world.agent(name, "python3 -c 'import os; os.setuid(0)'").returncode != 0
     mapped = world.agent(name, "podman unshare cat /proc/self/uid_map").stdout.split()
     assert len(mapped) == 9 and "0" not in mapped[1::3] and sum(map(int, mapped[2::3])) >= 65536  # all, but not the krabice's root
+    assert world.agent(name, "find /usr -xdev -type f -perm /6000").stdout == ""  # no su or mount with root's rights
     result = world.agent(name, "/usr/sbin/nft flush ruleset; mount -t tmpfs x /mnt; umount /opt/krabice; echo x > /etc/x; echo x > /proc/sys/kernel/hostname")
     assert len(result.stderr.splitlines()) >= 5, result.stderr
 
@@ -88,6 +89,32 @@ def test_folders(world, name):
                                "'cat /a/file /b/file; echo x > /a/new; echo x > /b/new; mount -o remount,rw /b'")
     assert result.stdout == "latefixed" and "Read-only" in result.stderr, result.stderr
     assert (late / "new").stat().st_uid == late.stat().st_uid and not (fixed / "new").exists()
+
+
+def test_disk_space(world, name):
+    """With a volume that only another user may read, and without the project."""
+    code = f"import sys; sys.path.insert(0, '{world.source}'); from krabice import containers; print(containers._disk('{name}'))"
+    disk = lambda: int(run("python3", "-B", "-c", code, env=world.env).stdout)
+    before = disk()
+    done = world.agent(name, f"dd if=/dev/zero of={world.work}/alpha/large bs=1M count=200 status=none; podman run --rm -v data:/d {IMAGE} "
+                             "sh -c 'dd if=/dev/zero of=/d/file bs=1M count=50 2>/dev/null; chown -R 70 /d; chmod 700 /d'", 100)
+    assert done.returncode == 0, done.stderr
+    assert 50 * 2**20 <= disk() - before < 100 * 2**20
+    world.agent(name, f"rm {world.work}/alpha/large; podman volume rm data")
+
+
+def test_data_of_a_database_in_a_project_copy(world, name):
+    """Only the database's own user can read it. Git says nothing about it, and would delete the rest of the copy."""
+    project, copies = world.work / "alpha", world.data(name) / "t3/worktrees/alpha"
+    done = world.agent(name, f"""set -e; . /run/krabice/env; cd {project}; git init -q -b main 2>/dev/null; git add file; git commit -qm one; mkdir -p {copies}
+        git worktree add -q -b agent/db {copies}/db
+        podman run --rm -v {copies}/db:/w {IMAGE} sh -c 'mkdir /w/pgdata; echo x > /w/pgdata/base; chown -R 70 /w/pgdata; chmod 700 /w/pgdata'""", 100)
+    assert done.returncode == 0, done.stderr
+    text = world.krabice(name, "clean", "--yes").text
+    assert "Kept T3's copy “agent/db”" in text and "pgdata/" in text and (copies / "db/file").exists()
+    assert "pgdata/" in world.krabice(name, "delete", ok=False).text
+    assert world.agent(name, f"podman unshare rm -r {copies}/db/pgdata").returncode == 0
+    assert "Deleted T3's copy “agent/db”" in world.krabice(name, "clean", "--yes").text and not (copies / "db").exists()
 
 
 def test_restart_and_removal(world, name):
