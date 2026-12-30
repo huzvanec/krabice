@@ -1,0 +1,11 @@
+name = "NVIDIA"
+contents = "your graphics card for CUDA, nvidia-smi"
+# The libraries have to be those of the driver that runs on the computer, so nothing is installed here.
+mount_nvidia_driver = true
+path = ["{shared}"]
+
+[env]
+LD_LIBRARY_PATH = "{shared}"
+
+[container]
+add_nvidia_devices = true  # programs compute on the card through them

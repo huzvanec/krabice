@@ -143,6 +143,7 @@ krabice website apt install gnuplot figlet
 | `latex-host` | your own TeX Live, mounted read-only |
 | `documents` | LibreOffice for the command line, `poppler-utils` and `qpdf` |
 | `podman` | `podman` and `podman-compose`, so agents can start containers of their own. It loosens the restrictions, see below |
+| `nvidia` | your NVIDIA graphics card, for programs that use CUDA. It loosens the restrictions, see below |
 | `playwright` | the libraries and fonts that Chromium needs, and a folder for the browsers that all krabice share |
 
 **Debian packages** come with `apt install`, one or several at once. They stay in the list, so a new container gets them again.
@@ -188,6 +189,17 @@ After `krabice website bundle install podman` and a restart, agents can use `pod
 - Images come from Docker Hub, which stays reachable when `internet` is off. Allow other registries with `net allowed add`.
 - A container alone doesn't count as use, so the krabice can stop while one runs. Containers don't start again by themselves.
 - A container can leave files in your project that belong to another user. Delete them with `podman unshare rm -r <file>`, in T3's terminal or on your computer.
+
+### NVIDIA graphics cards
+
+After `krabice website bundle install nvidia` and a restart, programs in the krabice can compute on your graphics card with CUDA, for example PyTorch. The krabice remains safe, but it's less protected against vulnerabilities in NVIDIA's driver, so keep the driver up to date.
+
+- Your computer needs a working driver from NVIDIA with its library for CUDA, and the program `nvidia-modprobe`, which usually comes with it. The driver `nouveau` isn't enough. `krabice` says what is missing.
+- The krabice uses the driver's files from your computer, read-only. After an update of the driver, restart the computer. No krabice needs a new container for that.
+- The driver decides which versions of CUDA work. PyTorch brings its own CUDA. The compiler `nvcc` isn't included.
+- It is for computing and for encoding video. OpenGL and Vulkan don't work, and neither do cards from AMD and Intel.
+- The memory limit of the krabice doesn't cover the memory of the graphics card. Your desktop and all krabice share that.
+- A long calculation that you start yourself in T3's terminal doesn't count as use. Set `krabice website idle never` for that.
 
 ### Shared downloads
 
