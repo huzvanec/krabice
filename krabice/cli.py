@@ -432,6 +432,7 @@ def restart(name: str, given: Input) -> None:
                      "except in the home folder.")
         if not given.confirm(f"Restart “{name}”?\n{text}"):
             raise Declined(f"“{name}” keeps running.")
+        containers.check_start(name, settings.load_working(name))  # if this fails, it keeps running
         containers.stop(name)
     link, problems = containers.open_krabice(name, link=False)
     given.warn(problems)

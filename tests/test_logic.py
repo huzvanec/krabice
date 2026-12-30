@@ -1123,3 +1123,18 @@ def test_question_about_looser_rules_names_what_needs_them(one, tmp_path):
     for chosen, told in (([vpn], "^The bundle vpn loosens the"), ([robot], "^The agent Robot loosens the"), ([robot, vpn], "^The agent Robot and the bundle vpn loosen the")):
         with pytest.raises(KrabiceError, match=told):
             cli.allow_rules(chosen, given, "Use it?")
+
+
+def test_restart_checks_before_it_stops(one, monkeypatch):
+    """A project folder was moved: better the running krabice than none."""
+    problems = {"/gone": "/gone doesn't exist."}
+    one.bundle("")
+    for name, value in {"busy_agents": lambda name: 0, "needs_new_container": lambda name: False, "stop": lambda name: one.done.append("stop"),
+                        "check_folders": lambda values: problems, "open_krabice": lambda name, link: one.done.append("open") or ("", [])}.items():
+        monkeypatch.setattr(containers, name, value)
+    with pytest.raises(KrabiceError, match="/gone doesn't exist"):
+        cli.dispatch(["touchpad", "restart", "--yes"])
+    assert not one.done
+    problems = {}
+    cli.dispatch(["touchpad", "restart", "--yes"])
+    assert one.done == ["stop", "open"]
