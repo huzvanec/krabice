@@ -930,3 +930,25 @@ def test_half_deleted_copy_is_not_called_kept(copies, tmp_path, monkeypatch, cap
     cli.dispatch(["touchpad", "clean", "--yes"])
     shown = capsys.readouterr().out
     assert "only a part of T3's copy" in shown and "Kept" not in shown
+
+
+def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, own_home, capsys):
+    file(FILE)
+    running, place = True, own_home / "code/touchpad"
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    monkeypatch.setattr(containers, "sync", lambda name: [])
+    monkeypatch.setattr(containers, "is_open", lambda name, info: running)
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: None)
+
+    def told(*words):
+        cli.dispatch(["touchpad", "folder", *map(str, words)])
+        return "keep their old access until they end" in capsys.readouterr().out
+
+    assert not told("add", place, "--read-only")  # it wasn't there before
+    assert not told("add", place)
+    assert told("add", place, "--read-only")
+    assert told("remove", place)
+    assert not told("add", place)
+    running = False
+    assert not told("add", place, "--read-only") and not told("remove", place)

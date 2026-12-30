@@ -78,6 +78,8 @@ T3 also has a button **Stop krabice**, among the project's scripts. It stops the
 
 A krabice sees only the folders you add. They have the same path as on your computer. Add one with `krabice website folder add ~/code/docs --read-only`. Folders that usually hold logins, such as `~/.ssh` or `~/.claude`, are refused. Deleting a krabice never touches your project folders.
 
+If you remove a folder or make it read-only while the krabice runs, programs and containers that already use it keep their old access until they end. `krabice website restart` ends them all.
+
 ## Network
 
 Three ticks say what a krabice can reach:

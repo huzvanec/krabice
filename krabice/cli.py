@@ -567,6 +567,13 @@ def memory_limit(name: str, limit: str) -> str:
     return f"“{name}” has no memory limit." if shown == "unlimited" else f"The memory limit of “{name}” is {shown}."
 
 
+def still_open(name: str) -> str:
+    """A running program keeps the folder the way it was when it opened it. That can't be taken back from outside."""
+    if not containers.is_open(name, podman.inspect(name)):
+        return ""
+    return f" Programs and containers that already use it keep their old access until they end. To be sure, run: krabice {name} restart"
+
+
 def folder(name: str, given: Input) -> None:
     if not given.words:
         given.done(f"{name} folder")
@@ -580,14 +587,16 @@ def folder(name: str, given: Input) -> None:
         given.done(usage)
         if not readonly:
             allow_folder(path, given)
+        before = {entry["path"]: entry["readonly"] for entry in settings.load(name).folders}
         shown = containers.add_folder(name, path, readonly)
         given.warn(containers.sync(name))
-        given.tell(f"{shown} is now in “{name}”, {'read-only' if readonly else 'writable'}.")
+        less = readonly and before.get(str(folders.check_folder(path))) is False
+        given.tell(f"{shown} is now in “{name}”, {'read-only' if readonly else 'writable'}.{still_open(name) if less else ''}")
     else:
         given.done(usage)
         shown = containers.remove_folder(name, path)
         given.warn(containers.sync(name))
-        given.tell(f"{shown} is no longer in “{name}”. A program that was already using it may keep it open until it ends.")
+        given.tell(f"{shown} is no longer in “{name}”.{still_open(name)}")
 
 
 def number(typed: str) -> int:
