@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from krabice import bundles, completion, containers, folders, help, network, podman, settings, setup, tools, update
+from krabice import bundles, completion, containers, folders, help, network, nvidia, podman, settings, setup, tools, update
 from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, listed, settings_file, short, show, size
 from krabice.pick import pick, tick
 from krabice.sites import covers, parse_site
@@ -226,9 +226,11 @@ def allow_folder(path: Path, given: Input) -> None:
         raise Declined()
 
 
-def allow_rules(names: str, given: Input, question: str) -> None:
+def allow_rules(names: str, rules: set[str], given: Input, question: str) -> None:
+    dangers = ["kernel vulnerabilities"] * bool(rules - {"add_nvidia_devices"})
+    dangers += ["vulnerabilities in NVIDIA's driver"] * ("add_nvidia_devices" in rules)
     if not given.confirm(f"The bundle {names} loosens the restrictions inside this krabice.\n"
-                         f"The krabice remains safe, but it's less protected against kernel vulnerabilities.\n{question}"):
+                         f"The krabice remains safe, but it's less protected against {listed(dangers)}.\n{question}"):
         raise Declined()
 
 
@@ -237,14 +239,16 @@ def allow_new_rules(name: str, given: Input) -> None:
     if rules := containers.new_rules(name):
         values = settings.load_working(name)
         names = ", ".join(bundle.name for bundle in tools.chosen(values) if bundle.rules & rules)
-        allow_rules(names, given, f"You haven't agreed to that for “{name}” yet. Use it?")
+        allow_rules(names, rules, given, f"You haven't agreed to that for “{name}” yet. Use it?")
         containers.agree_to_rules(name, rules)
 
 
 def allow_bundle(bundle: bundles.Bundle, given: Input) -> str:
     """Ask what a bundle needs from the owner. Returns the folder it uses, if any."""
     if bundle.rules:
-        allow_rules(bundle.name, given, "Install it?")
+        allow_rules(bundle.name, bundle.rules, given, "Install it?")
+    if "add_nvidia_devices" in bundle.rules:
+        nvidia.prepare_devices()  # say now what is missing, not at the next start
     if bundle.agree and not bundle.shared_folder.exists():
         if not given.confirm(f"{bundle.agree}\nDo you accept it?"):
             raise Declined()
@@ -774,7 +778,7 @@ def agent(name: str, given: Input) -> None:
     given.done(usage)
     if action == "add":
         if chosen.rules:
-            allow_rules(chosen.name, given, "Add it?")
+            allow_rules(chosen.name, chosen.rules, given, "Add it?")
         containers.add_agent(name, chosen.key)
         containers.agree_to_rules(name, chosen.rules)
         offer_sign_in(chosen, given)

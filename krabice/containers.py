@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from krabice import folders, network, podman, settings, bundles, tools
+from krabice import folders, network, nvidia, podman, settings, bundles, tools
 from krabice.common import (
     CONFIG, DATA, HOME, PACKAGE, RUNTIME, KrabiceError, data_folder, check_new_name, expand, listed, lock, settings_file, short, show, write_file,
 )
@@ -377,7 +377,9 @@ def container_options(name: str, values: settings.Settings) -> list[str]:
         options.append("--security-opt=unmask=ALL")
     if "add_tun_device" in rules:
         options.append("--device=/dev/net/tun")
-    if rules:  # empty after every start, and the only place where AppArmor lets Podman's network program work
+    if "add_nvidia_devices" in rules:
+        options += [f"--device={device}" for device in nvidia.devices()]
+    if rules - {"add_nvidia_devices"}:  # empty after every start, and the only place where AppArmor lets Podman's network program work
         options += ["--tmpfs", "/run/user:rw,mode=1777,size=64m"]
     for folder in [*outside(values), *state(name).get("outside_git", [])]:
         rights = ",ro=true" if folder["readonly"] else ""
@@ -565,6 +567,7 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
         raise _folder_problem(name, problems.values())
     if new_rules(name, values):
         raise KrabiceError(f"A bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} start")
+    _prepare_nvidia(name, values)
     for bundle in tools.chosen(values):
         tools.fill(bundle)
     if other := host_ports(except_for=name).get(values["t3"]["port"]):
@@ -596,6 +599,17 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
         if problems := connect_folders(name, values):
             raise _folder_problem(name, problems)
     return podman.inspect(name)["State"]["Pid"]
+
+
+def _prepare_nvidia(name: str, values: settings.Settings) -> None:
+    """Before anything else, because Podman refuses to start a container whose devices are missing."""
+    if not (needed := [bundle for bundle in tools.chosen(values) if "add_nvidia_devices" in bundle.rules]):
+        return
+    try:
+        nvidia.prepare_devices()
+    except KrabiceError as error:
+        kind = "agent" if needed[0].agent else "bundle"
+        raise KrabiceError(f"{error}\n  To use “{name}” without the graphics card: krabice {name} {kind} remove {needed[0].key}") from None
 
 
 def _open_debian(name: str, values: settings.Settings, what: dict) -> None:

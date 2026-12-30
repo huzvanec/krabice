@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, containers, folders, help, network, podman, settings, bundles, tools
+from krabice import cli, common, containers, folders, help, network, nvidia, podman, settings, bundles, tools
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -691,6 +691,93 @@ def test_rules_of_own_bundles(tmp_path, monkeypatch):
         file.write_text(f"[container]\n{text}\n")
         with pytest.raises(KrabiceError, match=told):
             bundles.load("vpn")
+
+
+@pytest.fixture
+def computer(tmp_path, monkeypatch):
+    """A made-up computer with NVIDIA's driver. Its helper creates devices like the real one: with -u those of CUDA."""
+    place, ran = tmp_path / "computer", []
+    (place / "dev").mkdir(parents=True), (place / "bin").mkdir(), (place / "sbin").mkdir()
+    for name, path in (("VERSION", "version"), ("CARDS", "gpus"), ("DEVICES", "dev")):
+        monkeypatch.setattr(nvidia, name, place / path)
+
+    def install(cards=(0,), helper=True, devices=("nvidiactl", "nvidia0"), version="595.104.02"):
+        for number in cards:
+            (place / f"gpus/0000:0{number}:00.0").mkdir(parents=True)
+            (place / f"gpus/0000:0{number}:00.0/information").write_text(f"Model: \t\t NVIDIA GeForce\nDevice Minor: \t {number}\nGPU Excluded:\t No\n")
+        (place / "version").write_text(f"{version}\n")
+        for name in devices:
+            (place / "dev" / name).touch()
+        if helper:
+            (place / "sbin/nvidia-modprobe").write_text("#!/bin/sh\n"), (place / "sbin/nvidia-modprobe").chmod(0o755)
+
+    def run(*command, why, **_):
+        ran.append(" ".join(map(str, command)))
+        assert why
+        for number in (str(part) for part in command[1:] if str(part).isdigit()):
+            (place / "dev" / ("nvidia-uvm" if "-u" in command else "nvidiactl" if number == "255" else f"nvidia{number}")).touch()
+
+    monkeypatch.setattr(nvidia.podman, "PATH", f"{place}/bin:{place}/sbin")
+    monkeypatch.setattr(nvidia.podman, "run", run)
+    install.place, install.ran = place, ran
+    return install
+
+
+def test_nvidias_devices(computer):
+    computer(cards=(0, 1))
+    nvidia.prepare_devices()
+    assert computer.ran == ["nvidia-modprobe -c 255 -c 0 -c 1", "nvidia-modprobe -u -c 0"]
+    assert sorted(path.name for path in computer.place.glob("dev/*")) == ["nvidia-uvm", "nvidia0", "nvidia1", "nvidiactl"]
+    nvidia.prepare_devices()
+    assert len(computer.ran) == 2  # nothing is missing any more
+    assert [path.name for path in nvidia.devices()] == ["nvidiactl", "nvidia-uvm", "nvidia0", "nvidia1"]
+
+
+def test_only_cudas_device_is_missing(computer):
+    """That is usual after the computer has started."""
+    computer()
+    nvidia.prepare_devices()
+    assert computer.ran == ["nvidia-modprobe -u -c 0"]
+
+
+def test_nvidia_does_not_work(computer, monkeypatch):
+    with pytest.raises(KrabiceError, match="own driver doesn't run"):
+        nvidia.prepare_devices()
+    assert computer.ran == []
+    computer(helper=False)
+    with pytest.raises(KrabiceError, match="nvidia-uvm is missing.*sudo apt install nvidia-modprobe"):
+        nvidia.prepare_devices()
+    computer.place.joinpath("dev/nvidia-uvm").touch()
+    nvidia.prepare_devices()  # without the helper, but it isn't needed
+    computer.place.joinpath("dev/nvidia-uvm").unlink()
+    computer(cards=())
+    monkeypatch.setattr(nvidia.podman, "run", lambda *command, why: None)
+    with pytest.raises(KrabiceError, match="couldn't create .*nvidia-uvm. Restart"):
+        nvidia.prepare_devices()
+
+
+def test_nvidias_devices_loosen_nothing_else(computer, tmp_path, monkeypatch):
+    computer(cards=(0, 1))
+    monkeypatch.setattr(bundles, "PLACES", (tmp_path, bundles.PLACES[1]))
+    file = tmp_path / "bundles/cuda/bundle.toml"
+    file.parent.mkdir(parents=True)
+    file.write_text("[container]\nadd_nvidia_devices = true\n")
+    dev = computer.place / "dev"
+    added = [f"--device={dev}/{name}" for name in ("nvidiactl", "nvidia-uvm", "nvidia0", "nvidia1")]
+    assert [option for option in options("cuda") if option not in options()] == added
+    assert options("cuda")[:len(options())] == options() and set(STRICT) < set(options("cuda"))
+    assert [option for option in options("podman", "cuda") if option not in options("podman")] == added
+
+
+@pytest.mark.parametrize("rules, told", [
+    ({"add_nvidia_devices"}, "less protected against vulnerabilities in NVIDIA's driver.\n"),
+    ({"add_tun_device"}, "less protected against kernel vulnerabilities.\n"),
+    ({"add_tun_device", "add_nvidia_devices"}, "against kernel vulnerabilities and vulnerabilities in NVIDIA's driver.\n"),
+])
+def test_the_question_names_the_danger(rules, told):
+    with pytest.raises(KrabiceError, match="The krabice remains safe") as asked:
+        cli.allow_rules("X", rules, cli.Input([]), "Install it?")
+    assert told in str(asked.value)
 
 
 def test_two_more_system_calls():

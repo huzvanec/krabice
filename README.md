@@ -156,7 +156,7 @@ krabice website apt install gnuplot figlet
 
 The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. A bundle can also bring its own source of Debian packages, as `java21` does. An installer that writes its version to `$SHARED/.version` gets it back as `$INSTALLED` at the next update, and can end with `exit 10` if there is nothing newer.
 
-A bundle that doesn't work with the usual restrictions can loosen some of them. `krabice` then asks you, and the krabice gets a new container at its next start. All other krabice stay as strict as before. These four rules exist, and all are off unless the bundle turns them on:
+A bundle that doesn't work with the usual restrictions can loosen some of them. `krabice` then asks you, and the krabice gets a new container at its next start. All other krabice stay as strict as before. These five rules exist, and all are off unless the bundle turns them on:
 
 ```toml
 [container]
@@ -164,6 +164,7 @@ allow_setuid_programs = true
 allow_chroot_and_sethostname = true
 unmask_proc_and_sys = true
 add_tun_device = true
+add_nvidia_devices = true
 ```
 
 | Rule | What it changes in the krabice's container |
@@ -172,6 +173,7 @@ add_tun_device = true
 | `allow_chroot_and_sethostname` | The kernel no longer refuses these two system calls to everyone. It still checks the rights of the caller |
 | `unmask_proc_and_sys` | `/proc` and `/sys` are shown without Podman's masks |
 | `add_tun_device` | `/dev/net/tun` is there, for programs that make a network of their own |
+| `add_nvidia_devices` | `/dev/nvidiactl`, `/dev/nvidia-uvm` and `/dev/nvidia0` for each NVIDIA graphics card are there, for programs that compute on it |
 
 **Skills** for all krabice go to `~/.config/krabice/skills/<name>/SKILL.md`. Claude Code finds them in every krabice, and agents can't change them.
 
