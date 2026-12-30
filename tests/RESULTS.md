@@ -506,7 +506,7 @@ The bundle `podman`, tested on the owner's computer. `test_podman.py` passes, al
 
 ## NVIDIA graphics cards (30 December 2026)
 
-The bundle `nvidia`, tested on the owner's computer with a GeForce GTX 1650 and NVIDIA's driver 595.104.02. `test_nvidia.py`, `test_folders.py` and `test_podman.py` together: 25 tests pass in 110 seconds, and 2 are skipped, because they need a folder outside the home. The full run wasn't repeated. Other cards, several cards and other ways to install the driver were only tried with made-up files, in `test_logic.py`.
+The bundle `nvidia`, tested on the owner's computer with a GeForce GTX 1650 and NVIDIA's driver 595.104.02. `test_nvidia.py`, `test_folders.py` and `test_podman.py` together: 25 tests pass in 110 seconds, and 2 are skipped, because they need a folder outside the home. In the full run with the fixes in `master`, everything else passed too, except 8 tests in `test_questions.py`: they failed in every copy of the project that T3 makes, because `krabice` refuses folders in its own data. They are corrected. Other cards, several cards and other ways to install the driver were only tried with made-up files, in `test_logic.py`.
 
 | Check | Result |
 | --- | --- |
