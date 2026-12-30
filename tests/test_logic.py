@@ -26,6 +26,8 @@ def own_home(tmp_path, monkeypatch):
         monkeypatch.setattr(module, "HOME", home, raising=False)
         monkeypatch.setattr(module, "CONFIG", home / ".config/krabice", raising=False)
         monkeypatch.setattr(module, "DATA", home / ".local/share/krabice", raising=False)
+    monkeypatch.setattr(tools, "CACHE", home / ".local/share/krabice/shared/cache")
+    monkeypatch.setattr(tools, "SKILLS", home / ".config/krabice/skills")
     monkeypatch.setattr(folders, "PRIVATE", [home / ".ssh", home / ".config/krabice", home / ".local/share/krabice"])
     monkeypatch.setattr(folders, "STARTS_PROGRAMS", [home / ".config"])
     monkeypatch.setattr(folders, "SYSTEM", [Path("/etc"), Path("/usr"), Path("/proc")])
