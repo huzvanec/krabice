@@ -21,6 +21,8 @@ krabice (0.2.0) trixie; urgency=medium
   * Keep the newest backups after a change of the time zone, and show them in
     the right order.
   * Keep the browser's messages out of the terminal.
+  * "open --sign-in" gives the sign-in link instead of using it up in the default
+    browser, so it works in any browser.
   * Don't leave a file "oom" behind when a krabice reaches its memory limit.
 
  -- Jeme Studios <studios@jeme.cz>  Tue, 29 Dec 2026 23:55:47 +0000

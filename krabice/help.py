@@ -59,7 +59,7 @@ ONE = {
     "": Command(["<name>"], "Opens the screen for one krabice."),
     "open": Command(
         ["<name> open [--sign-in]"],
-        "Starts the krabice if needed, and opens T3 in your browser. --sign-in gives a new sign-in link, for another browser."),
+        "Starts the krabice if needed, and opens T3 in your browser. --sign-in opens no browser, and gives a new sign-in link for one of your choice."),
     "start": Command(["<name> start"], "Starts it without opening a browser."),
     "stop": Command(["<name> stop"], "Stops it and frees its memory. Conversations and files stay."),
     "restart": Command(

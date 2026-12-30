@@ -121,6 +121,13 @@ class Input:
         else:
             self.tell(f"T3 is open in your browser: {link.partition('/pair')[0]}")
 
+    def hand_over(self, name: str, link: str) -> None:
+        """Give the owner a sign-in link for a browser of their choice. Opening it anywhere else would use it up."""
+        self.tell(f"Open this address in the browser that you want to sign in. {LINK_LIMITS}\n{link}")
+
+
+LINK_LIMITS = "It works once, within 5 minutes."  # T3's default for `t3 pair`
+
 
 def browse(link: str) -> bool:
     """A browser keeps printing for as long as it runs, so it must not get the owner's terminal."""
@@ -402,7 +409,10 @@ def open_krabice(name: str, given: Input) -> None:
     allow_start(name, given)
     link, problems = containers.open_krabice(name, sign_in)
     given.warn(problems)
-    given.visit(name, link)
+    if sign_in:
+        given.hand_over(name, link)
+    else:
+        given.visit(name, link)
 
 
 def start_krabice(name: str, given: Input) -> None:

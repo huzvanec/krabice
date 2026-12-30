@@ -1028,6 +1028,9 @@ def test_folder_outside_the_home_changes_with_a_restart(one, file, tmp_path, run
     assert str(place) not in " ".join(containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}}))
 
 
+VISIT = cli.Input.visit  # the real one, because `one` replaces it
+
+
 @pytest.fixture
 def one(monkeypatch, file, tmp_path):
     """A krabice whose container exists only here. `one.done` collects what happens to it."""
@@ -1066,6 +1069,19 @@ def test_a_running_krabice_always_opens(one, text, monkeypatch, capsys):
         one.bundle(text)
     cli.dispatch(["touchpad", "open"])
     assert one.done == ["page"] and ("stay in use" in capsys.readouterr().out) == (text is None or "unknown" in text)
+
+
+def test_only_a_plain_open_starts_the_browser(one, monkeypatch, capsys):
+    """The default browser would use up a link that is meant for another one."""
+    one.bundle("")
+    monkeypatch.setattr(cli.Input, "visit", VISIT)
+    browsed, link = [], "http://touchpad.localhost:4101/pair#token=a"
+    monkeypatch.setattr(cli, "browse", lambda link: browsed.append(link) or True)
+    monkeypatch.setattr(containers, "open_krabice", lambda name, sign_in=False, link_too=True: (link, []))
+    cli.dispatch(["touchpad", "open", "--sign-in"])
+    assert not browsed and link in capsys.readouterr().out.splitlines()
+    cli.dispatch(["touchpad", "open"])
+    assert browsed == [link] and "token" not in capsys.readouterr().out
 
 
 def test_looser_rules_are_asked_for_when_it_has_to_start(one, monkeypatch):

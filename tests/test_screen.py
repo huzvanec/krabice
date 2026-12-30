@@ -71,7 +71,7 @@ def test_tabs_and_changes(app):
         await press("right", "enter")
         assert app.typed.pop() == ["touchpad", "backup", "on"]
         await press("right")
-        assert "Open in another browser" in text(app) and "Save as default for new krabice" in text(app)
+        assert "Sign in with another browser" in text(app) and "Save as default for new krabice" in text(app)
         await press("right")
         assert "agent@touchpad.invalid" in text(app)
         await press("right")
@@ -479,4 +479,41 @@ def test_question_stays_in_sight(app, width):
                 assert "Delete the" in shown and " No " in shown and " Yes " in shown, (width, height, number, shown)
                 await pilot.press("enter")
                 await pilot.pause(0.05)
+    drive(app, steps)
+
+
+def test_sign_in_link_for_another_browser(app, monkeypatch):
+    """The link stays in sight after copying it, and only opens in the default browser if the owner says so."""
+    link, browsed, copied, works = "http://touchpad.localhost:4101/pair#token=ABCDEFGH2345", [], [], []
+    monkeypatch.setattr(cli, "browse", lambda link: browsed.append(link) or bool(works))
+    monkeypatch.setattr(app, "copy_to_clipboard", copied.append)
+
+    async def steps(press, pilot):
+        def ask():
+            app.do("Opening", lambda given: given.hand_over("touchpad", link))
+
+        ask()
+        await pilot.pause(0.2)
+        assert link in text(app) and "works once" in text(app) and not browsed
+        await press("enter")
+        assert copied == [link] and not browsed
+        assert link in text(app) and "Copied, if your terminal allows it" in text(app) and " Close " in text(app)
+        await press("down", "enter")
+        assert browsed == [link] and link in text(app) and "No browser could be opened" in text(app)
+        works.append(True)
+        await press("enter")
+        assert len(browsed) == 2 and not isinstance(app.screen, Choose)
+        assert "T3 is open in your browser." in text(app) and "token" not in text(app)
+        ask()
+        await pilot.pause(0.2)
+        await press("escape")
+        assert len(browsed) == 2 and not isinstance(app.screen, Choose) and "token" not in text(app)
+    drive(app, steps)
+
+
+def test_menu_offers_a_sign_in_link(app):
+    async def steps(press, pilot):
+        await press("down", "enter", *["right"] * screen.TABS.index("T3"))
+        await press("end", "up", "enter")
+        assert app.typed.pop() == ["touchpad", "open", "--sign-in"]
     drive(app, steps)

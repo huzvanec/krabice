@@ -62,6 +62,8 @@ After a crash or a killed command, the next command tidies up what was left behi
 
 `krabice website open` starts the krabice if needed and shows T3 in your browser. `start` does the same without the browser.
 
+To use T3 in another browser, profile or private window, run `krabice website open --sign-in`. It opens nothing, and prints a sign-in link that works once, within 5 minutes.
+
 A krabice stops by itself after an hour without use. Change that with `krabice website idle 3h`, `1h30m` or `never`. The shortest time is 5 minutes. It counts as used while an agent works, or waits for your answer or for its own work in the background, T3 is open in a browser, something is connected to an opened port, or T3 has an active scheduled task. If you leave T3 open in a tab, the krabice keeps running. A server that an agent only left running in the background doesn't count.
 
 A krabice may use up to three quarters of this computer's memory, in whole GB, but at least 1 GB and at most 8 GB. Change that with `krabice website memory 4g`, `1500m` or `unlimited`. At the limit, a program in the krabice is ended, usually the one that uses the most memory, and your computer keeps working. The limit is for each krabice, so several large ones together can still fill the memory.
