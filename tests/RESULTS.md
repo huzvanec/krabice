@@ -503,3 +503,22 @@ The bundle `podman`, tested on the owner's computer. `test_podman.py` passes, al
 - For an ordinary user, Podman gives rights from `--cap-add` to the program itself, not only to those that bring them. So all others are dropped by name.
 - Debian's `newuidmap` is built without libcap. As a setuid program it needs `SYS_ADMIN`, with file capabilities only `SETUID`.
 - Debian's AppArmor profile lets `pasta` open network namespaces only in `/run/user/<ID>/`. It also applies inside a krabice.
+
+## NVIDIA graphics cards (30 December 2026)
+
+The bundle `nvidia`, tested on the owner's computer with a GeForce GTX 1650 and NVIDIA's driver 595.104.02. `test_nvidia.py`, `test_folders.py` and `test_podman.py` together: 25 tests pass in 110 seconds, and 2 are skipped, because they need a folder outside the home. The full run wasn't repeated. Other cards, several cards and other ways to install the driver were only tried with made-up files, in `test_logic.py`.
+
+| Check | Result |
+| --- | --- |
+| CUDA and `nvidia-smi` | Work. A test writes to the memory of the card and reads it back |
+| Rights of the agent | None, as in every krabice, with `no-new-privileges` and Podman's system call filter |
+| Devices | Only `nvidiactl`, `nvidia-uvm` and the cards. CUDA works without `nvidia-uvm-tools` and `nvidia-modeset` |
+| The driver's files | Neither the agent nor the root shell can change them |
+| Restart, and removing the bundle | A restart keeps the container. Without the bundle, the devices, the files and their empty places are gone |
+
+### Learned
+
+- NVIDIA's container toolkit isn't needed. Podman 5.4.2 reads its descriptions only from `/etc/cdi` and `/var/run/cdi`, where an ordinary user can't write.
+- `nvidia-modprobe -c 0` creates the device of a card, but with `-u` the same number means the device of CUDA. So it takes two calls.
+- The libraries must have the version of the running driver, and their folder differs. `ldconfig -p` knows it.
+- Deleting an empty file on which another namespace has mounted something also removes that mount. The mounted file itself stays.
