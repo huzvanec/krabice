@@ -37,6 +37,7 @@ def test_the_agent_itself_gets_no_rights(world, name):
     assert world.agent(name, "python3 -c 'import os; os.setuid(0)'").returncode != 0
     mapped = world.agent(name, "podman unshare cat /proc/self/uid_map").stdout.split()
     assert len(mapped) == 9 and "0" not in mapped[1::3] and sum(map(int, mapped[2::3])) >= 65536  # all, but not the krabice's root
+    assert world.agent(name, "find /usr -xdev -type f -perm /6000").stdout == ""  # no su or mount with root's rights
     result = world.agent(name, "/usr/sbin/nft flush ruleset; mount -t tmpfs x /mnt; umount /opt/krabice; echo x > /etc/x; echo x > /proc/sys/kernel/hostname")
     assert len(result.stderr.splitlines()) >= 5, result.stderr
 

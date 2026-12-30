@@ -19,8 +19,9 @@ ranges() {
 ranges /proc/self/uid_map "$user" > /etc/subuid
 ranges /proc/self/gid_map "$group" > /etc/subgid
 
-# Debian's helpers run as root and would need far more rights. This way each has only the one it needs.
-chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap
+# Without this bundle, su, mount and similar programs can't get root's rights. It should stay that way. Debian's two
+# helpers for nested containers would need far more rights as root. This way each has only the one it needs.
+find /usr -xdev -type f -perm /6000 -exec chmod ug-s {} +
 setcap cap_setuid=ep /usr/bin/newuidmap
 setcap cap_setgid=ep /usr/bin/newgidmap
 
@@ -49,7 +50,8 @@ exec /usr/bin/podman "$@"
 EOF
 chmod 755 /usr/local/bin/podman
 
-cat >> /etc/krabice/about.md <<'EOF'
+about=/etc/krabice/about.md
+grep -qF 'You can run containers here' $about || cat >> $about <<'EOF'
 - You can run containers here with `podman`, `podman build` and `podman-compose`. There is no `docker`.
   - Limits for one container, such as `--memory`, don't work, and health checks don't run by themselves. Run one with `podman healthcheck run NAME`.
   - If a container left files in a project that you can't delete, use `podman unshare rm -r FILE`.
