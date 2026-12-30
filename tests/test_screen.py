@@ -71,7 +71,7 @@ def test_tabs_and_changes(app):
         await press("right", "enter")
         assert app.typed.pop() == ["touchpad", "backup", "on"]
         await press("right")
-        assert "Sign in with another browser" in text(app) and "Save as default for new krabice" in text(app)
+        assert "Sign in with another browser" in text(app)
         await press("right")
         assert "agent@touchpad.invalid" in text(app)
         await press("right")
@@ -514,6 +514,6 @@ def test_sign_in_link_for_another_browser(app, monkeypatch):
 def test_menu_offers_a_sign_in_link(app):
     async def steps(press, pilot):
         await press("down", "enter", *["right"] * screen.TABS.index("T3"))
-        await press("end", "up", "enter")
+        await press("end", "enter")
         assert app.typed.pop() == ["touchpad", "open", "--sign-in"]
     drive(app, steps)

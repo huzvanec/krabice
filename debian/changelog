@@ -11,6 +11,8 @@ krabice (0.2.0) trixie; urgency=medium
     of UTC.
   * In new krabice, T3 starts worktrees from the local branch and doesn't ask
     for a GitHub star.
+  * Remove "Save as default for new krabice" from the T3 tab. It could copy
+    logins and commands from one krabice into others.
   * Warn in the root shell that changes may be lost.
   * Tell agents to ask before they work next to changes of others.
   * Never delete only a part of a project copy with "clean", if it has folders

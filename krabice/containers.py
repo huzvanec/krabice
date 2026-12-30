@@ -22,7 +22,7 @@ from pathlib import Path
 
 from krabice import folders, network, podman, settings, bundles, tools
 from krabice.common import (
-    CONFIG, DATA, HOME, PACKAGE, RUNTIME, KrabiceError, data_folder, check_new_name, expand, listed, lock, settings_file, short, show, write_file,
+    DATA, HOME, PACKAGE, RUNTIME, KrabiceError, data_folder, check_new_name, expand, listed, lock, settings_file, short, show, write_file,
 )
 from krabice.image import krabice_idle
 from krabice.podman import container, execute, leftover, run
@@ -694,60 +694,23 @@ def _zone_changed(name: str) -> list[str]:
 
 LOCAL_TIME, ZONE_NAME = Path("/etc/localtime"), Path("/etc/timezone")
 STOP_BUTTON = {"id": "krabice-stop", "name": "Stop krabice", "command": "krabice-stop", "icon": "configure", "runOnWorktreeCreate": False}
-T3_DEFAULTS = CONFIG / "t3-settings.json"
-# What belongs to one krabice, or could hold a login or a path.
-NOT_SAVED = re.compile(r"environmentName|defaultTheme.*|.*(project(?!Scripts$)|secret|token|password|credential|api_?key|header|"
-                       r"env$|environment$|host|migrated|folded|dismissed|director).*", re.I)
 
 
 def _first_t3_settings(name: str) -> None:
     """Once per krabice, while T3 is off: the button that stops the krabice, no request for a GitHub star,
-    and in a new krabice the owner's saved T3 settings, or else new worktrees from the local branch."""
+    and in a new krabice new worktrees from the local branch."""
     if state(name).get("t3_settings"):
         return
-    wanted = {}
     new = not state(name).get("t3_name")
-    saved = new and T3_DEFAULTS.exists()
-    if saved:
-        try:
-            wanted = json.loads(T3_DEFAULTS.read_text())
-        except ValueError:
-            raise KrabiceError(f"{short(T3_DEFAULTS)} isn't valid. Delete it, and save the T3 settings of a krabice again.") from None
-    elif new:
-        # Fetching from the remote often fails in a krabice, and it misses commits that aren't pushed. Not added to saved
-        # settings: T3 leaves out its own defaults, so without this key the owner may have turned it on again.
-        wanted = {"newWorktreesStartFromOrigin": False}
-    scripts = [script for script in wanted.get("defaultProjectScripts", []) if script.get("id") != STOP_BUTTON["id"]]
+    # Fetching from the remote often fails in a krabice, and it misses commits that aren't pushed.
+    wanted = {"newWorktreesStartFromOrigin": False} if new else {}
     # T3 remembers this per krabice, so it would ask again in each one. The README passes the request on.
-    prepared = {**wanted, "githubStarPromptDismissed": True, "defaultProjectScripts": [*scripts, STOP_BUTTON]}
+    prepared = {**wanted, "githubStarPromptDismissed": True, "defaultProjectScripts": [STOP_BUTTON]}
     execute(name, "krabice-t3-settings", stdin=json.dumps(prepared),
             why="Prepare T3's settings. The input is the button “Stop krabice”, no request for a GitHub star"
-                + (", and your saved T3 settings" if saved else ", and new worktrees from the local branch" if new else ""),
+                + (", and new worktrees from the local branch" if new else ""),
             check="T3's settings couldn't be prepared.")
     note(name, t3_settings=True)
-
-
-def without_private(value):
-    """T3 settings without anything that belongs to one krabice, or that could be a login or a path."""
-    if isinstance(value, dict):
-        kept = {key: without_private(item) for key, item in value.items() if not NOT_SAVED.fullmatch(key)}
-        return {key: item for key, item in kept.items() if item is not None and (item != {} or value[key] == {})}
-    if isinstance(value, list):
-        return [item for item in map(without_private, value) if item is not None]
-    if isinstance(value, str) and (value.startswith(("/", "~")) or str(HOME) in value):
-        return None
-    return value
-
-
-def save_t3_settings(name: str) -> None:
-    """Use this krabice's T3 settings for new krabice."""
-    try:
-        file = os.open(t3_data(name) / "userdata/settings.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with open(file) as opened:
-            found = json.load(opened)
-    except (OSError, ValueError):
-        raise KrabiceError(f"“{name}” has no T3 settings yet. Open it once with: krabice {name} open") from None
-    write_file(T3_DEFAULTS, json.dumps(without_private(found), indent=2) + "\n", "New krabice start with these T3 settings")
 
 
 def prepare_t3(name: str, values: settings.Settings) -> list[str]:

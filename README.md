@@ -235,7 +235,7 @@ T3 can only merge pull requests on a host such as GitHub. To merge a branch loca
 Conversations in the same project folder share its files and its current branch, so agents that work at the same time can overwrite or commit each other's changes. Give each its own copy of the project, a Git worktree: in a new conversation, change **Current checkout** to **New worktree** before the first message, and pick a base branch. To make this the default, change **Default workspace** in T3's settings.
 
 - New worktrees start from the local branch, so commits that aren't pushed are included. If you merge on GitHub, pull first. Changes that aren't committed are never included.
-- **Start from remote** only works if the krabice can access the remote, such as GitHub. It can still be on in krabice made before it was off by default, and in those that start with your saved T3 settings. Turn it off in T3's settings if new worktrees fail.
+- **Start from remote** only works if the krabice can access the remote, such as GitHub. It can still be on in krabice made before it was off by default. Turn it off in T3's settings if new worktrees fail.
 - Files that Git ignores, such as `.env` and `node_modules`, are missing in a new worktree.
 - All agents of a krabice share its memory limit and its ports, so two web servers need different ports.
 - Don't add the same Git project to several krabice. None sees the worktrees of the others, so Git can take them for deleted and disconnect them. Give each krabice its own clone.

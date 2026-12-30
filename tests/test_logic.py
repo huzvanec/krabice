@@ -751,20 +751,10 @@ def test_id_ranges_of_the_podman_bundle(own, there, given, tmp_path):
     assert done.stdout.splitlines() == given, done.stderr
 
 
-@pytest.mark.parametrize("notes, saved, added", [
-    ({}, None, {"newWorktreesStartFromOrigin": False}),
-    ({}, {}, {}),
-    ({}, {"defaultAutoPull": True}, {"defaultAutoPull": True}),
-    ({}, {"newWorktreesStartFromOrigin": True}, {"newWorktreesStartFromOrigin": True}),
-    ({"t3_name": "touchpad"}, None, {}),
-    ({"t3_name": "touchpad"}, {"defaultAutoPull": True}, {}),
-])
-def test_first_t3_settings(notes, saved, added, tmp_path, monkeypatch):
-    """New worktrees start from the local branch only in a new krabice without saved settings."""
-    defaults, inputs, notes = tmp_path / "t3-settings.json", [], dict(notes)
-    if saved is not None:
-        defaults.write_text(json.dumps(saved))
-    monkeypatch.setattr(containers, "T3_DEFAULTS", defaults)
+@pytest.mark.parametrize("notes, added", [({}, {"newWorktreesStartFromOrigin": False}), ({"t3_name": "touchpad"}, {})])
+def test_first_t3_settings(notes, added, monkeypatch):
+    """New worktrees start from the local branch only in a new krabice."""
+    inputs, notes = [], dict(notes)
     monkeypatch.setattr(containers, "state", lambda name: notes)
     monkeypatch.setattr(containers, "note", lambda name, **new: notes.update(new))
     monkeypatch.setattr(containers, "execute", lambda name, *command, stdin, **_: inputs.append(json.loads(stdin)))

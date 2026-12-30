@@ -678,12 +678,7 @@ class One(Page):
             self.pair("Address", containers.address(self.krabice, t3["port"])),
             self.heading("Actions"),
             self.pair("Sign in with another browser", Text("with a new link", "dim"), lambda: self.run_command("open", "--sign-in"), width=32),
-            self.pair("Save as default for new krabice", Text("T3's settings, without logins", "dim"), lambda: self.app.do("Saving T3's settings", self.save_t3), width=32),
         ]
-
-    def save_t3(self, given) -> None:
-        containers.save_t3_settings(self.krabice)
-        given.tell("New krabice start with these T3 settings. The name, the theme, logins and paths aren't included.")
 
     def tab_git(self, row: dict) -> list:
         name, email = containers.agent(self.krabice, self.values)
