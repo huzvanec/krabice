@@ -1,7 +1,5 @@
 """Git protection and backups, and downloads shared by several krabice."""
 
-import re
-
 import pytest
 from conftest import MARKER, repository, run, snapshot, tamper
 
@@ -191,9 +189,13 @@ def test_shared_downloads(world, name):
     world.agent(name, f"cd {cache}/gradle && rm krabice && mv old krabice")
 
 
-def test_delete_removes_the_gradle_folder_and_keeps_backups(world, name):
+def test_delete_removes_the_gradle_folder_and_keeps_git_backups(world, name):
+    backups = world.root / "data/krabice/backups" / name
+    for file in ("t3-20261230-013320.tar.gz", "t3.part"):
+        (backups / file).write_text(MARKER)
     gradle = world.root / "data/krabice/shared/cache/gradle"
     assert (gradle / "krabice" / name).is_dir() and (gradle / "files-2.1").is_dir()
     world.krabice(name, "delete", "--yes")
     assert not (gradle / "krabice" / name).exists() and (gradle / "files-2.1").is_dir()
-    assert re.search("alpha-", " ".join(p.name for p in (world.root / "data/krabice/backups" / name).iterdir()))
+    left = [file.name for file in backups.iterdir()]
+    assert any(file.startswith("alpha-") for file in left) and all(file.endswith(".bundle") for file in left)

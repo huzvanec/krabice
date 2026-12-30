@@ -502,7 +502,7 @@ def delete(name: str, given: Input) -> None:
     if "--yes" in given.options and lines:
         given.tell("\n".join(lines))
     # In the question itself: the screen shows everything else only when the command has ended.
-    if not given.confirm("\n".join([f"Delete the krabice “{name}” with its conversations and settings? Your project folders stay.", *([""] + lines if lines else [])])):
+    if not given.confirm("\n".join([f"Delete the krabice “{name}” with its conversations and settings? Your project folders and Git backups stay.", *([""] + lines if lines else [])])):
         raise Declined("Nothing was deleted.")
     containers.delete(name)
     given.tell(f"“{name}” is deleted. Your project folders are untouched.")

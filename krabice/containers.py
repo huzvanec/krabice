@@ -1468,5 +1468,7 @@ def delete(name: str) -> None:
                 why=f"Delete the own data of “{name}”. No project folder is connected here any more",
                 check="The krabice's data couldn't be removed completely. Delete the krabice again.")
         tools.remove_gradle_folder(name)
+        tools.delete_t3_backups(name)
+        # The last step, so that after any problem before it the krabice can be deleted again.
         settings_file(name).unlink()
         show(f"Delete the settings of “{name}”", f"> delete {short(settings_file(name))}")

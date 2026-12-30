@@ -324,6 +324,41 @@ def test_half_a_backup_does_not_count(saved, monkeypatch):
     assert [one["file"] for one in tools.t3_backups("touchpad")] == [backup]
 
 
+def test_delete_takes_the_saved_conversations_along(saved, own_home, monkeypatch):
+    """After a problem it can be done again, and a new krabice with this name finds only the Git backups."""
+    _, backup, _ = saved
+    place, file = backup.parent, own_home / ".config/krabice/touchpad.toml"
+    other = place.parent / "exams/t3-20261230-013320.tar.gz"
+    other.parent.mkdir()
+    for path in (place / "t3.part", place / "site-aaaaaa-20261230-063320.bundle", other, file):
+        path.touch()
+    monkeypatch.setattr(containers, "DATA", own_home / ".local/share/krabice")
+    monkeypatch.setattr(containers, "settings_file", lambda name: file)
+    monkeypatch.setattr(containers, "must_exist", lambda name: None)
+    monkeypatch.setattr(containers, "_stop", lambda name: None)
+    monkeypatch.setattr(containers, "leftover", lambda *_: None)
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: None)
+    monkeypatch.setattr(containers.podman, "in_podman", lambda *_: [])
+    real = Path.unlink
+
+    def refused(path, *rest, **options):
+        if path == backup:
+            raise PermissionError(13, "Permission denied")
+        real(path, *rest, **options)
+
+    monkeypatch.setattr(Path, "unlink", refused)
+    with pytest.raises(KrabiceError, match="Permission denied. Delete the krabice again"):
+        containers.delete("touchpad")
+    assert file.exists() and backup.exists()
+    monkeypatch.setattr(Path, "unlink", real)
+    containers.delete("touchpad")
+    assert not file.exists() and tools.t3_backups("touchpad") == [] and other.exists()
+    assert [path.name for path in place.iterdir()] == ["site-aaaaaa-20261230-063320.bundle"]
+    tools.delete_t3_backups("exams")
+    assert not other.parent.exists()  # nothing else was in it
+    tools.delete_t3_backups("exams")
+
+
 def test_backups_after_a_flight_to_the_west(tmp_path, monkeypatch):
     """The newest one has the earliest local time in its name, and must stay."""
     monkeypatch.setattr(tools, "BACKUPS", tmp_path / "backups")

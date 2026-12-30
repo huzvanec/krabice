@@ -1,6 +1,9 @@
 krabice (0.3.0) UNRELEASED; urgency=medium
 
-  *
+  * "delete" also deletes T3's conversations that were saved before updates.
+    Those of krabice that you deleted earlier are still there, as
+    ~/.local/share/krabice/backups/<krabice>/t3-*.tar.gz. Delete them by hand
+    if you don't need them.
 
  -- Jeme Studios <studios@jeme.cz>  Wed, 30 Dec 2026 23:24:48 +0000
 
