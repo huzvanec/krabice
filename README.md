@@ -170,7 +170,7 @@ add_tun_device = true
 
 | Rule | What it changes in the krabice's container |
 | --- | --- |
-| `allow_setuid_programs` | Programs can have more rights than the agent that starts them, such as `newuidmap`. It leaves out `no-new-privileges` and allows `SETUID` and `SETGID`, but only to such programs |
+| `allow_setuid_programs` | Programs can have more rights than the agent that starts them, such as `newuidmap`. It leaves out `no-new-privileges` and allows `SETUID` and `SETGID`, but only to such programs. Debian's own, such as `su`, have no such rights in a krabice. A script can turn one on again with `chmod u+s` |
 | `allow_chroot_and_sethostname` | The kernel no longer refuses these two system calls to everyone. It still checks the rights of the caller |
 | `unmask_proc_and_sys` | `/proc` and `/sys` are shown without Podman's masks |
 | `add_tun_device` | `/dev/net/tun` is there, for programs that make a network of their own |

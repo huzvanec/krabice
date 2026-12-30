@@ -19,9 +19,8 @@ ranges() {
 ranges /proc/self/uid_map "$user" > /etc/subuid
 ranges /proc/self/gid_map "$group" > /etc/subgid
 
-# Without this bundle, su, mount and similar programs can't get root's rights. It should stay that way. Debian's two
-# helpers for nested containers would need far more rights as root. This way each has only the one it needs.
-find /usr -xdev -type f -perm /6000 -exec chmod ug-s {} +
+# Debian's helpers run as root and would need far more rights. This way each has only the one it needs.
+chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap
 setcap cap_setuid=ep /usr/bin/newuidmap
 setcap cap_setgid=ep /usr/bin/newgidmap
 

@@ -1069,18 +1069,20 @@ def test_podman_bundle_twice_in_the_same_container(tmp_path):
     for path in ("/etc/", "/usr/local/bin/"):
         text = text.replace(path, f"{tmp_path}{path}")
         (tmp_path / path[1:]).mkdir(parents=True, exist_ok=True)
-    text = text.replace("find /usr ", f"find {tmp_path}/usr ").replace("/proc/1", "/proc/self")
+    text = text.replace("chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap", f"chmod u-s {tmp_path}/usr/bin/newuidmap {tmp_path}/usr/bin/newgidmap")
+    text = text.replace("/proc/1", "/proc/self")
     for folder in ("etc/krabice", "etc/containers", "usr/bin"):
         (tmp_path / folder).mkdir(parents=True)
     (tmp_path / "etc/krabice/about.md").write_text("# About\n")
-    for program, mode in (("su", 0o4755), ("chage", 0o2755), ("newuidmap", 0o4755), ("ls", 0o755)):
+    for program, mode in (("theirs", 0o4755), ("newuidmap", 0o4755), ("newgidmap", 0o4755)):
         (tmp_path / "usr/bin" / program).touch()
         (tmp_path / "usr/bin" / program).chmod(mode)
     for _ in range(2):
         done = subprocess.run(["sh", "-c", f"setcap() {{ echo \"$@\"; }}\n{text}"], capture_output=True, text=True)
         assert done.returncode == 0 and "cap_setuid=ep /usr/bin/newuidmap" in done.stdout, done.stderr
     assert (tmp_path / "etc/krabice/about.md").read_text().count("You can run containers here") == 1
-    assert {path.stat().st_mode & 0o7777 for path in (tmp_path / "usr/bin").iterdir()} == {0o755}
+    # and what another bundle brings keeps its rights
+    assert {path.name: oct(path.stat().st_mode & 0o7777) for path in (tmp_path / "usr/bin").iterdir()} == {"theirs": "0o4755", "newuidmap": "0o755", "newgidmap": "0o755"}
 
 
 def test_disk_space_also_of_private_files(monkeypatch, tmp_path):
