@@ -131,8 +131,20 @@ class Dialog(ModalScreen):
 class Message(Dialog):
     """Something to read. Lines that start with two spaces are commands to type, so they stand out."""
 
-    BINDINGS = [Binding("enter", "back", "Close")]
+    BINDINGS = [Binding("enter", "back", "Close"), Binding("up", "scroll(-1)", "Up"), Binding("down", "scroll(1)", "Down"),
+                Binding("pageup", "scroll(-10)", "Page up"), Binding("pagedown,space", "scroll(10)", "Page down")]
     KEYS = "Enter close"
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self.tell_about_more)
+
+    def tell_about_more(self) -> None:
+        frame = self.query_one("#dialog")
+        if frame.max_scroll_y > 0:
+            frame.border_subtitle = "↑↓ scroll, there is more below"
+
+    def action_scroll(self, lines: int) -> None:
+        self.query_one("#dialog").scroll_relative(y=lines, animate=False)
 
     def content(self) -> ComposeResult:
         text = Text()

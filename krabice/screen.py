@@ -77,7 +77,14 @@ class Questions(cli.Input):
             raise Declined("Nothing was deleted.")
         return [int(number) for number in answer]
 
+    def read(self, title: str, text: str) -> None:
+        self.app.wait_for(Message(title, text))
+
     def confirm(self, question: str, no: str = "No", yes: str = "Yes") -> bool:
+        title, _, rest = question.partition("\n")
+        if sum(1 + len(line) // 70 for line in rest.splitlines()) > self.app.size.height - 14:  # its start would be out of sight
+            self.read("Read this first", rest.strip("\n"))
+            question = title
         return self.app.wait_for(yes_or_no(question, no, yes)) is True
 
     def sign_in(self, bundle) -> None:

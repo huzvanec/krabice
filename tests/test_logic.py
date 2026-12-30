@@ -916,9 +916,8 @@ def test_copy_with_a_closed_folder_stays_whole(copies, parent, mode, capsys):
     # also if the owner agreed to lose everything
     left = containers.branches("touchpad", {str(copies): ["ignored/", "pgdata/"]})
     assert not left["removed"] and sorted(copies.rglob("*")) == before and (copies / "file").exists()
-    with pytest.raises(KrabiceError):  # nobody is there to answer
-        cli.dispatch(["touchpad", "delete"])
-    assert "will be lost" in (shown := capsys.readouterr().out) and "pgdata/" in shown
+    with pytest.raises(KrabiceError, match="(?s)Delete the krabice.*will be lost.*pgdata/.*Nothing was changed"):
+        cli.dispatch(["touchpad", "delete"])  # nobody is there to answer
 
 
 def test_copy_without_closed_folders_is_deleted(copies, capsys):

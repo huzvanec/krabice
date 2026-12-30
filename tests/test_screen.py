@@ -1,10 +1,10 @@
 """The pages of the screen."""
 
 import pytest
-from screen_app import ROWS, app, drive, text  # noqa: F401
+from screen_app import ROWS, WORK, app, drive, text  # noqa: F401
 from textual.widgets import Tabs
 
-from krabice import cli, common, containers, network, questions, screen, settings
+from krabice import bundles, cli, common, containers, network, questions, screen, settings
 from krabice.cli import dispatch as real_dispatch
 from krabice.common import KrabiceError
 from krabice.questions import Choose, Message
@@ -405,4 +405,53 @@ def test_welcome_without_a_krabice(app, monkeypatch):
         app.refresh_now()
         await pilot.pause(0.3)
         assert isinstance(app.screen, screen.Home) and "exams" in text(app)
+    drive(app, steps)
+
+
+LEFT = {**WORK, "branch": "agent/hello", "unsaved": True, "lost": [], "closed": [], "broken": False}
+
+
+@pytest.mark.parametrize("copies", [1, 40])
+def test_delete_shows_what_is_lost_before_it_asks(app, monkeypatch, copies):
+    deleted = []
+    monkeypatch.setattr(cli, "dispatch", real_dispatch)
+    monkeypatch.setattr(containers, "unfinished_work", lambda name: [{**LEFT, "branch": f"agent/{number}"} for number in range(copies)])
+    monkeypatch.setattr(containers, "delete", deleted.append)
+
+    async def steps(press, pilot):
+        await press("enter")
+        app.screen.run_command("delete")
+        await pilot.pause(0.5)
+        if copies > 1:  # a page of its own, from the start
+            assert "agent/0:" in text(app) and "more below" in text(app) and "agent/39:" not in text(app) and "Delete the krabice" not in text(app)
+            await press(*["pagedown"] * 12)
+            assert "agent/39:" in text(app) and not deleted
+            await press("enter")
+        else:
+            assert "agent/0:" in text(app) and "committed will be lost" in " ".join(text(app).replace("│", "").split())
+        assert "Delete the krabice" in text(app) and "Yes" in text(app) and not deleted
+        await press("enter")  # No comes first
+        assert not deleted
+    drive(app, steps)
+
+
+def test_script_of_an_own_bundle_is_shown_before_it_runs(app, tmp_path, monkeypatch):
+    place = tmp_path / "bundles/mine"
+    place.mkdir(parents=True)
+    (place / "bundle.toml").write_text("name = 'Mine'\nscript = 'in.sh'\n")
+    (place / "in.sh").write_text("echo the first line\n" + "true\n" * 60 + "echo the last line\n")
+    monkeypatch.setattr(bundles, "PLACES", (tmp_path, bundles.PLACES[1]))
+    monkeypatch.setattr(cli, "dispatch", real_dispatch)
+    monkeypatch.setattr(containers, "add_bundle", lambda *_: pytest.fail("nobody agreed"))
+
+    async def steps(press, pilot):
+        await press("enter")
+        app.screen.run_command("bundle", "install", "mine")
+        await pilot.pause(0.5)
+        assert "The script of Mine" in text(app) and "echo the first line" in text(app) and "Run it?" not in text(app)
+        await press(*["pagedown"] * 8)
+        assert "echo the last line" in text(app)
+        await press("enter")
+        assert "Run it?" in text(app)
+        await press("enter")
     drive(app, steps)

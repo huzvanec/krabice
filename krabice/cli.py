@@ -96,11 +96,15 @@ class Input:
     def tick(self, question: str, options: list[str]) -> list[int]:
         return tick(question, options)
 
+    def read(self, title: str, text: str) -> None:
+        """Something the owner needs to read before the next question."""
+        self.tell(f"{title}:\n{text}")
+
     def confirm(self, question: str, no: str = "No", yes: str = "Yes") -> bool:
         if "--yes" in self.options:
             return True
         if not self.interactive:
-            raise KrabiceError(f"{question} Nothing was changed. Add --yes to agree.")
+            raise KrabiceError(question + ("\n" if "\n" in question else " ") + "Nothing was changed. Add --yes to agree.")
         return pick(question, [no, yes]) == 1
 
     def sign_in(self, bundle: bundles.Bundle) -> None:
@@ -464,16 +468,19 @@ def edit(name: str, given: Input) -> None:
 
 def delete(name: str, given: Input) -> None:
     given.done(f"{name} delete")
-    work = containers.unfinished_work(name)
+    work, lines = containers.unfinished_work(name), []
     if work is None:
-        given.tell("krabice couldn't check whether agents left unfinished work in this krabice.")
+        lines.append("krabice couldn't check whether agents left unfinished work in this krabice.")
     for copy in work or []:
-        given.tell(f"  {short(copy['project'])}, {copy['branch']}: " + " and ".join(
+        lines.append(f"  {short(copy['project'])}, {copy['branch']}: " + " and ".join(
             text for text, true in (("changes that aren't committed will be lost", copy["unsaved"]),
                                     ("not merged, the branch stays in your project", not copy["merged"]),
                                     (f"files that aren't in Git will be lost:\n{lost_files(copy) if copy['lost'] else ''}", copy["lost"]),
                                     (f"folders that krabice can't look into will be lost:\n{closed_folders(copy)}", copy["closed"])) if true))
-    if not given.confirm(f"Delete the krabice “{name}” with its conversations and settings? Your project folders stay."):
+    if "--yes" in given.options and lines:
+        given.tell("\n".join(lines))
+    # In the question itself: the screen shows everything else only when the command has ended.
+    if not given.confirm("\n".join([f"Delete the krabice “{name}” with its conversations and settings? Your project folders stay.", *([""] + lines if lines else [])])):
         raise Declined("Nothing was deleted.")
     containers.delete(name)
     given.tell(f"“{name}” is deleted. Your project folders are untouched.")
@@ -752,7 +759,7 @@ def bundle(name: str, given: Input) -> None:
     given.done(usage)
     place = allow_bundle(chosen, given)
     if chosen.own and chosen.script and not chosen.shared:
-        given.tell(chosen.script_text)
+        given.read(f"The script of {chosen.name}", chosen.script_text)
         if not given.confirm("This script runs as root inside the krabice, which can see its folders and logins. Run it?"):
             raise Declined()
     later = containers.needs_other_container(name, chosen, place)
