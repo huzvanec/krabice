@@ -797,7 +797,7 @@ def open_krabice(name: str, sign_in: bool = False, link: bool = True) -> tuple[s
             try:
                 warnings += _sync(name, values, info)
             except KrabiceError as error:  # such as a missing bundle. The krabice still runs as before
-                warnings.append(f"{error}\n  The last working settings stay in use.")
+                warnings.append(settings.still_working(name, error))
         place = address(name, values["t3"]["port"])
         if link and (sign_in or not signed_in(name)):
             place += _pairing(name)
@@ -1054,7 +1054,7 @@ def sync_all(ends: str = "") -> list[str]:
                     found = [problem for problem in found if problem not in later]
                 problems += [f"“{name}”: {problem}" for problem in found]
             except KrabiceError as error:
-                problems.append(f"“{name}”: {error}\n  The last working settings stay in use.")
+                problems.append(f"“{name}”: {settings.still_working(name, error)}")
     return problems
 
 

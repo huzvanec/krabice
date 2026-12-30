@@ -14,6 +14,7 @@ from krabice import cli, common, containers, folders, help, network, podman, set
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
+real_sync_all = containers.sync_all
 HOME, PRIVATE = folders.HOME, list(folders.PRIVATE)  # the real ones, because every test gets a home of its own
 
 
@@ -1190,9 +1191,28 @@ def test_restart_checks_before_it_stops(one, monkeypatch):
 
 def test_nothing_is_said_twice(capsys):
     given = cli.Input([])
-    given.warn(["“touchpad”: There is no bundle.\n  The last working settings stay in use."])
-    given.warn(["There is no bundle.\n  The last working settings stay in use.", "Another one", "Another one"])
-    assert capsys.readouterr().out.count("Note:") == 2
+    given.about = "touchpad"
+    given.warn(["“touchpad”: The bundle is gone", "“exams”: The folder is gone"])
+    given.warn(["The bundle is gone", "The folder is gone", "Another one", "Another one"])
+    told = capsys.readouterr().out
+    assert told.count("bundle is gone") == 1 and told.count("folder is gone") == 2 and told.count("Another one") == 1  # “exams” is another krabice
+
+
+def test_broken_settings_are_told_once(one, file, tmp_path, monkeypatch, capsys):
+    """By the look at all krabice, and not again by the command."""
+    one.bundle("")
+    good = file(FILE).read_text()
+    (tmp_path / "last-good.toml").write_text(good)
+    monkeypatch.setattr(settings, "_last_good", lambda name: tmp_path / "last-good.toml")
+    monkeypatch.setattr(containers, "sync_all", real_sync_all)
+    monkeypatch.setattr(containers, "run", lambda *_, **__: subprocess.CompletedProcess([], 0, ""))
+    monkeypatch.setattr(containers, "_repair", lambda rows: {"touchpad": "1"})
+    monkeypatch.setattr(containers, "_zone_changed", lambda name: [])
+    monkeypatch.setattr(containers, "_sync", lambda *_: [])
+    file(good.replace("internet = true", 'internet = "yes"'))
+    cli.dispatch(["touchpad", "open"])
+    told = capsys.readouterr().out
+    assert told.count("true or false") == 1 and told.count("last working settings stay in use") == 1 and one.done == ["page"]
 
 
 def test_notes_that_a_restart_takes_care_of(monkeypatch, tmp_path):

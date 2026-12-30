@@ -23,6 +23,7 @@ class Input:
         self.values: dict[str, str] = {}
         self.used: set[str] = set()
         self.warned: list[str] = []
+        self.about = ""  # the krabice that the command is for
         self.before = None  # what has to happen first, once all words are known to be right
         left = list(words[1:] if words[:1] == ["--"] else words)
         while left:
@@ -89,7 +90,7 @@ class Input:
 
     def warn(self, problems: list[str]) -> None:
         for problem in problems:
-            if not any(problem in told for told in self.warned):  # the look at all krabice and the command itself can find the same
+            if problem not in self.warned and f"“{self.about}”: {problem}" not in self.warned:  # the look at all krabice found it already
                 self.tell(f"Note: {problem}")
             self.warned.append(problem)
 
@@ -923,7 +924,7 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
             given.before = containers.sync_all
             show_one(first, given)
         return
-    action = given.words.pop(0)
+    action, given.about = given.words.pop(0), first
     if action not in ACTIONS:
         raise KrabiceError(f"A krabice can't do “{action}”.{closest(action, ACTIONS)} See all commands with: krabice help")
     if action in ("stop", "restart"):
