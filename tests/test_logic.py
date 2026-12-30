@@ -1138,3 +1138,21 @@ def test_restart_checks_before_it_stops(one, monkeypatch):
     problems = {}
     cli.dispatch(["touchpad", "restart", "--yes"])
     assert one.done == ["stop", "open"]
+
+
+def test_nothing_is_said_twice(capsys):
+    given = cli.Input([])
+    given.warn(["“touchpad”: There is no bundle.\n  The last working settings stay in use."])
+    given.warn(["There is no bundle.\n  The last working settings stay in use.", "Another one", "Another one"])
+    assert capsys.readouterr().out.count("Note:") == 2
+
+
+def test_notes_that_a_restart_takes_care_of(monkeypatch, tmp_path):
+    notes = [containers.AfterRestart("They apply after: krabice touchpad restart"), "The folder is gone"]
+    for name, value in {"run": lambda *_, **__: subprocess.CompletedProcess([], 0, ""), "_repair": lambda rows: {"touchpad": "1", "exams": "2"},
+                        "_zone_changed": lambda name: [], "running_note": lambda name: {}, "_applied": lambda *_: "new", "sync": lambda name: notes}.items():
+        monkeypatch.setattr(containers, name, value)
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad", "exams"])
+    monkeypatch.setattr(settings, "load", lambda name: None)
+    assert len(containers.sync_all()) == 4
+    assert [note.partition(":")[0] for note in containers.sync_all(ends="touchpad")] == ["“touchpad”", "“exams”", "“exams”"]

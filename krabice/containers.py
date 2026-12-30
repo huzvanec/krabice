@@ -927,6 +927,10 @@ def _rules(values: settings.Settings, process: int) -> str:
     return hashlib.sha256(json.dumps([process, values["network"], tools.sites(values)]).encode()).hexdigest()
 
 
+class AfterRestart(str):
+    """A note about something that ends or applies with the next restart."""
+
+
 def _access(values: settings.Settings) -> dict[str, bool]:
     """The owner's folders, and whether agents can only read them."""
     return {folder["path"]: folder["readonly"] for folder in values.folders}
@@ -964,12 +968,12 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
     installed = state(name).get("installed", {})
     gone = any(set(installed.get(kind, [])) - set(items) for kind, items in tools.wanted(values).items())
     if gone or running_note(name).get("started") != needs_restart(name, values):
-        problems.append(f"Some changes need a restart. They apply after: krabice {name} restart")
+        problems.append(AfterRestart(f"Some changes need a restart. They apply after: krabice {name} restart"))
     elif limit_later:
-        problems.append(f"“{name}” uses more memory than that right now. The limit applies after: krabice {name} restart")
+        problems.append(AfterRestart(f"“{name}” uses more memory than that right now. The limit applies after: krabice {name} restart"))
     if less:
-        problems.append(f"Programs and containers that already use {listed([short(path) for path in less])} keep their old access until they end. "
-                        f"To be sure, run: krabice {name} restart")
+        problems.append(AfterRestart(f"Programs and containers that already use {listed([short(path) for path in less])} keep their old access until they end. "
+                                     f"To be sure, run: krabice {name} restart"))
     return problems
 
 
@@ -1024,7 +1028,7 @@ def sync_all(ends: str = "") -> list[str]:
                 problems += [f"“{name}”: {problem}" for problem in (_zone_changed(name) if name != ends else [])]
                 if running_note(name).get("applied") == _applied(settings.load(name), int(running[name])):
                     continue
-                problems += [f"“{name}”: {problem}" for problem in sync(name)]
+                problems += [f"“{name}”: {problem}" for problem in sync(name) if not (name == ends and isinstance(problem, AfterRestart))]
             except KrabiceError as error:
                 problems.append(f"“{name}”: {error}\n  The last working settings stay in use.")
     return problems

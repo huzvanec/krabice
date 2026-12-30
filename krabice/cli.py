@@ -22,6 +22,7 @@ class Input:
         self.words: list[str] = []
         self.values: dict[str, str] = {}
         self.used: set[str] = set()
+        self.warned: list[str] = []
         self.before = None  # what has to happen first, once all words are known to be right
         left = list(words[1:] if words[:1] == ["--"] else words)
         while left:
@@ -88,7 +89,9 @@ class Input:
 
     def warn(self, problems: list[str]) -> None:
         for problem in problems:
-            self.tell(f"Note: {problem}")
+            if not any(problem in told for told in self.warned):  # the look at all krabice and the command itself can find the same
+                self.tell(f"Note: {problem}")
+            self.warned.append(problem)
 
     def ask(self, question: str, default: str) -> str:
         return (input(f"{question} [{default}]: ").strip() or default) if self.interactive else default
