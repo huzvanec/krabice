@@ -26,6 +26,7 @@ class Bundle:
     place: Path             # its folder
     name: str
     contents: str = ""      # what is in it, in a few words
+    after: str = ""         # the bundle it follows in the lists, instead of its place in the alphabet
     packages: list[str] = field(default_factory=list)  # Debian packages
     source: dict = field(default_factory=dict)         # where packages come from that Debian doesn't have: url, suite and key
     script: str = ""        # fills the shared folder once, or runs in every krabice if there is none
@@ -58,11 +59,6 @@ class Bundle:
         return {rule for rule, on in self.container.items() if on}
 
     @property
-    def about(self) -> str:
-        """What is in it, for the lists."""
-        return ", ".join(filter(None, [self.contents, "fewer restrictions" if self.rules else ""]))
-
-    @property
     def own(self) -> bool:
         """Whether the owner made it, instead of coming with krabice."""
         return self.place.parent.parent == PLACES[0]
@@ -91,7 +87,7 @@ class Bundle:
 
 
 KINDS = {"packages": list, "path": list, "sites": list, "env": dict, "home": dict, "folder": dict,
-         "source": dict, "container": dict, "contents": str, "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str}
+         "source": dict, "container": dict, "contents": str, "after": str, "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str}
 
 
 def load(key: str) -> Bundle:
@@ -173,7 +169,8 @@ def agents() -> list[Bundle]:
 def software() -> list[Bundle]:
     """Those that are ticked at first come first, and the owner's own ones last."""
     found = [load(key) for key in keys("bundles")]
-    return sorted(found, key=lambda bundle: (bundle.own, bundle.key not in settings.DEFAULTS["software"]["bundles"]))
+    return sorted(found, key=lambda bundle: (bundle.own, bundle.key not in settings.DEFAULTS["software"]["bundles"],
+                                              bundle.after or bundle.key, bool(bundle.after)))
 
 
 def find_folder(bundle: Bundle) -> str:

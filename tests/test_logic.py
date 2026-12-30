@@ -550,6 +550,7 @@ def test_agents_and_tools_are_separate():
     assert [agent.key for agent in bundles.agents()] == ["claude"]
     names = [tool.key for tool in bundles.software()]
     assert names[:2] == ["python", "web"] and {"java21", "java25", "android"} < set(names) and "claude" not in names
+    assert names[names.index("documents") + 1] == "podman"
     needed = tools.needed_sites(settings.Settings("x", usual))
     assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == "Web development" and needed["pypi.org"] == "Python"
 
@@ -1179,6 +1180,18 @@ def test_question_about_looser_rules_names_what_needs_them(one, tmp_path):
     for chosen, told in (([vpn], "^The bundle vpn loosens the"), ([robot], "^The agent Robot loosens the"), ([robot, vpn], "^The agent Robot and the bundle vpn loosen the")):
         with pytest.raises(KrabiceError, match=told):
             cli.allow_rules(chosen, given, "Use it?")
+
+
+def test_a_new_krabice_asks_only_about_rules_without_agreement(monkeypatch):
+    made = []
+    monkeypatch.setattr(containers, "create", lambda *words: made.append(words[7]))
+    monkeypatch.setattr(containers, "agree_to_rules", lambda name, rules: made.append(rules))
+    answers = {**cli.proposal("fresh", "none"), "agents": [], "bundles": ["podman"]}
+    with pytest.raises(KrabiceError, match="The bundle Podman loosens"):  # it was ticked from the start
+        cli.create(answers, cli.Input([]))
+    assert not made
+    cli.create({**answers, "agreed": {"podman"}}, cli.Input([]))
+    assert made == [["podman"], bundles.load("podman").rules]
 
 
 def test_restart_checks_before_it_stops(one, monkeypatch):

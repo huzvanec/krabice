@@ -234,10 +234,14 @@ def allow_folder(path: Path, given: Input) -> None:
         raise Declined()
 
 
-def allow_rules(chosen: list[bundles.Bundle], given: Input, question: str) -> None:
+def rules_warning(chosen: list[bundles.Bundle]) -> str:
     names = listed([f"{'the agent' if bundle.agent else 'the bundle'} {bundle.name}" for bundle in chosen])
-    if not given.confirm(f"{names[0].upper()}{names[1:]} {'loosens' if len(chosen) == 1 else 'loosen'} the restrictions inside this krabice.\n"
-                         f"The krabice remains safe, but it's less protected against kernel vulnerabilities.\n{question}"):
+    return (f"{names[0].upper()}{names[1:]} {'loosens' if len(chosen) == 1 else 'loosen'} the restrictions inside this krabice.\n"
+            "The krabice remains safe, but it's less protected against kernel vulnerabilities.")
+
+
+def allow_rules(chosen: list[bundles.Bundle], given: Input, question: str) -> None:
+    if not given.confirm(f"{rules_warning(chosen)}\n{question}"):
         raise Declined()
 
 
@@ -259,9 +263,9 @@ def allow_start(name: str, given: Input) -> None:
     allow_new_rules(name, given)
 
 
-def allow_bundle(bundle: bundles.Bundle, given: Input) -> str:
-    """Ask what a bundle needs from the owner. Returns the folder it uses, if any."""
-    if bundle.rules:
+def allow_bundle(bundle: bundles.Bundle, given: Input, agreed: bool = False) -> str:
+    """Ask what a bundle needs from the owner. Returns the folder it uses, if any. With `agreed`, its rules are allowed already."""
+    if bundle.rules and not agreed:
         allow_rules([bundle], given, "Install it?")
     if bundle.agree and not bundle.shared_folder.exists():
         if not given.confirm(f"{bundle.agree}\nDo you accept it?"):
@@ -285,7 +289,7 @@ def proposal(name: str = "", folder: str = "") -> dict:
     usual = settings.defaults()
     return {
         "folder": folder, "name": name or suggest_name(folder), "agents": usual["agents"],
-        "bundles": usual["software"]["bundles"],
+        "bundles": usual["software"]["bundles"], "agreed": set(),
         "network": usual["network"], "idle": usual["idle"],
         "git_name": usual["git"]["name"], "git_email": usual["git"]["email"],
     }
@@ -334,7 +338,7 @@ def create(answers: dict, given: Input) -> None:
         path = Path(answers["folder"]).expanduser()
         allow_folder(path, given)
     chosen = [bundles.load(key) for key in (*answers["agents"], *answers["bundles"])]
-    places = {bundle.key: place for bundle in chosen if (place := allow_bundle(bundle, given))}
+    places = {bundle.key: place for bundle in chosen if (place := allow_bundle(bundle, given, bundle.key in answers["agreed"]))}
     containers.create(name, path, answers["network"], answers["idle"], answers["git_name"] or f"{name} agent",
                  answers["git_email"] or f"agent@{name}.invalid", answers["agents"], answers["bundles"], places)
     containers.agree_to_rules(name, set().union(*(bundle.rules for bundle in chosen)))
@@ -750,7 +754,7 @@ def bundle(name: str, given: Input) -> None:
         chosen, known = settings.load_working(name)["software"]["bundles"], bundles.software()
         for title, found in ((f"Bundles in “{name}”", [one for one in known if one.key in chosen]),
                              ("Others that you can install", [one for one in known if one.key not in chosen])):
-            rows(given, title, [(one.key, one.name, one.about) for one in found])
+            rows(given, title, [(one.key, one.name, one.contents) for one in found])
         return
     action, usage = given.choose(f"{name} bundle", {"install": "<bundle>", "remove": "<bundle>"})
     key = given.take(usage)
