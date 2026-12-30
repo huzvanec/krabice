@@ -14,7 +14,10 @@ krabice (0.2.0) trixie; urgency=medium
   * Never delete only a part of a project copy with "clean", if it has folders
     that the agent can't read or change, such as the data of a database.
   * Say that running programs keep their access to a folder until a restart.
-  * Don't stop a krabice in "update" that can't start again afterwards.
+  * Don't stop a krabice in "update" or "restart" that can't start again
+    afterwards.
+  * On the screen, show the agents' unfinished work before the question whether
+    to delete a krabice, and the script of an own bundle before it runs.
   * Keep the newest backups after a change of the time zone, and show them in
     the right order.
   * Keep the browser's messages out of the terminal.
