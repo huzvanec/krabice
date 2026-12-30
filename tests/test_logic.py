@@ -1182,6 +1182,18 @@ def test_question_about_looser_rules_names_what_needs_them(one, tmp_path):
             cli.allow_rules(chosen, given, "Use it?")
 
 
+def test_a_new_krabice_asks_only_about_rules_without_agreement(monkeypatch):
+    made = []
+    monkeypatch.setattr(containers, "create", lambda *words: made.append(words[7]))
+    monkeypatch.setattr(containers, "agree_to_rules", lambda name, rules: made.append(rules))
+    answers = {**cli.proposal("fresh", "none"), "agents": [], "bundles": ["podman"]}
+    with pytest.raises(KrabiceError, match="The bundle Podman loosens"):  # it was ticked from the start
+        cli.create(answers, cli.Input([]))
+    assert not made
+    cli.create({**answers, "agreed": {"podman"}}, cli.Input([]))
+    assert made == [["podman"], bundles.load("podman").rules]
+
+
 def test_restart_checks_before_it_stops(one, monkeypatch):
     """A project folder was moved: better the running krabice than none."""
     problems = {"/gone": "/gone doesn't exist."}
