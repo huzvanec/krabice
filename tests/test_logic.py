@@ -912,7 +912,10 @@ def test_copy_with_a_closed_folder_stays_whole(copies, parent, mode, capsys):
     if (parent, mode) == (".", 0o555):
         assert "aren't committed" in shown  # Git itself sees that one
     else:
-        assert "pgdata/" in shown and "podman unshare rm -r" in shown
+        assert "pgdata/" in shown and f"  chmod -R u+rwX {data}\n" in shown and "podman unshare" not in shown
+        subprocess.run(["chmod", "-R", "u+rwX", data], check=True)  # what it says helps
+        assert containers.branches("touchpad")["left"][0]["closed"] == []
+        data.chmod(mode)
     # also if the owner agreed to lose everything
     left = containers.branches("touchpad", {str(copies): ["ignored/", "pgdata/"]})
     assert not left["removed"] and sorted(copies.rglob("*")) == before and (copies / "file").exists()
@@ -927,6 +930,11 @@ def test_copy_without_closed_folders_is_deleted(copies, capsys):
     (copies / "ignored/link").unlink()
     cli.dispatch(["touchpad", "clean", "--yes"])
     assert "Deleted T3's copy “agent”" in capsys.readouterr().out and not copies.exists()
+
+
+def test_command_for_a_folder_of_a_container():
+    copy = {"path": "/t3/my copy", "closed": [{"name": "pgdata/", "own": False}, {"name": "go/pkg/", "own": True}]}
+    assert cli.open_folders(copy) == "  podman unshare rm -r '/t3/my copy/pgdata'\n  chmod -R u+rwX '/t3/my copy/go/pkg'"
 
 
 def test_half_deleted_copy_is_not_called_kept(copies, tmp_path, monkeypatch, capsys):

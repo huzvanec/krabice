@@ -112,7 +112,7 @@ def test_data_of_a_database_in_a_project_copy(world, name):
         podman run --rm -v {copies}/db:/w {IMAGE} sh -c 'mkdir /w/pgdata; echo x > /w/pgdata/base; chown -R 70 /w/pgdata; chmod 700 /w/pgdata'""", 100)
     assert done.returncode == 0, done.stderr
     text = world.krabice(name, "clean", "--yes").text
-    assert "Kept T3's copy “agent/db”" in text and "pgdata/" in text and (copies / "db/file").exists()
+    assert "Kept T3's copy “agent/db”" in text and f"podman unshare rm -r {copies}/db/pgdata" in text and (copies / "db/file").exists()
     assert "pgdata/" in world.krabice(name, "delete", ok=False).text
     assert world.agent(name, f"podman unshare rm -r {copies}/db/pgdata").returncode == 0
     assert "Deleted T3's copy “agent/db”" in world.krabice(name, "clean", "--yes").text and not (copies / "db").exists()

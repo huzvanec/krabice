@@ -497,7 +497,12 @@ def lost_files(copy: dict) -> str:
 
 
 def closed_folders(copy: dict) -> str:
-    return "\n".join(f"  {folder}" for folder in copy["closed"])
+    return "\n".join(f"  {folder['name']}" for folder in copy["closed"])
+
+
+def open_folders(copy: dict) -> str:
+    """The commands that make a closed copy possible to delete. Only the agent's own folders can be opened up."""
+    return "\n".join(f"  {'chmod -R u+rwX' if folder['own'] else 'podman unshare rm -r'} {shlex.quote(str(Path(copy['path'], folder['name'])))}" for folder in copy["closed"])
 
 
 def clean(name: str, given: Input) -> None:
@@ -545,7 +550,7 @@ def clean(name: str, given: Input) -> None:
         reason = ("an agent uses it" if copy["busy"] else "it has changes that aren't committed" if copy["unsaved"]
                   else f"{copy['commits']} commit{'s aren' if copy['commits'] != 1 else ' isn'}'t merged" if not copy["merged"]
                   else "the agent can't fully read or change these folders, so it could only be deleted in part:\n"
-                       f"{closed_folders(copy)}\n  If a container made them, delete them first in T3's terminal: podman unshare rm -r <folder>" if copy["closed"]
+                       f"{closed_folders(copy)}\nIf you don't need them any more, run this in T3's terminal, and then clean again:\n{open_folders(copy)}" if copy["closed"]
                   else "you chose to keep it" if given.interactive and copy["path"] not in chosen
                   else f"these files aren't in Git and would be lost:\n{lost_files(copy)}" if copy["lost"] else "Git refused to delete it")
         given.tell(f"Kept T3's copy “{label(copy)}”, because {reason}")
