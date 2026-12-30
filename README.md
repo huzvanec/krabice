@@ -156,6 +156,8 @@ krabice website apt install gnuplot figlet
 
 The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. A bundle can also bring its own source of Debian packages, as `java21` does. An installer that writes its version to `$SHARED/.version` gets it back as `$INSTALLED` at the next update, and can end with `exit 10` if there is nothing newer.
 
+With `mount_nvidia_driver = true`, a bundle's folder has the libraries of this computer's NVIDIA driver for computing, and `nvidia-smi`, all read-only. `krabice` looks for them at every start, so they always belong to the running driver. Programs find them with `LD_LIBRARY_PATH = "{shared}"` under `[env]`. Such a bundle can't have a `shared` folder too.
+
 A bundle that doesn't work with the usual restrictions can loosen some of them. `krabice` then asks you, and the krabice gets a new container at its next start. All other krabice stay as strict as before. These five rules exist, and all are off unless the bundle turns them on:
 
 ```toml

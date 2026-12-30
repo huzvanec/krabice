@@ -249,6 +249,8 @@ def allow_bundle(bundle: bundles.Bundle, given: Input) -> str:
         allow_rules(bundle.name, bundle.rules, given, "Install it?")
     if "add_nvidia_devices" in bundle.rules:
         nvidia.prepare_devices()  # say now what is missing, not at the next start
+    if bundle.mount_nvidia_driver:
+        nvidia.driver_files()
     if bundle.agree and not bundle.shared_folder.exists():
         if not given.confirm(f"{bundle.agree}\nDo you accept it?"):
             raise Declined()

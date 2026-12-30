@@ -11,6 +11,10 @@ VERSION = Path("/sys/module/nvidia/version")  # of the running driver
 CARDS = Path("/proc/driver/nvidia/gpus")
 DEVICES = Path("/dev")
 CONTROL = 255  # the number of nvidiactl
+# Libraries for pictures on a screen. A krabice has no screen.
+GRAPHICS = re.compile(r"GL|-(egl|gl|tls|rtcore|ngx|wayland|vulkan|present|gtk|fbc|vksc|xcfg)|vdpau|optix")
+NOT_RUNNING = ("NVIDIA's own driver doesn't run on this computer, or it finds no graphics card. The driver “nouveau” "
+               "isn't enough. Check it with: nvidia-smi")
 
 
 def _cards() -> list[int]:
@@ -35,8 +39,7 @@ def prepare_devices() -> None:
         podman.run("nvidia-modprobe", "-c", CONTROL, *(part for number in _cards() or [0] for part in ("-c", number)),
                    why="Ask NVIDIA's helper to load the driver and to create the devices of the graphics card")
     if not VERSION.exists() or not _cards():
-        raise KrabiceError("NVIDIA's own driver doesn't run on this computer, or it finds no graphics card. The driver “nouveau” "
-                           "isn't enough. Check it with: nvidia-smi")
+        raise KrabiceError(NOT_RUNNING)
     if helper and missing():  # with -u, the number is that of CUDA's device, not of a card
         podman.run("nvidia-modprobe", "-u", "-c", "0", why="Ask NVIDIA's helper to load the part of the driver that CUDA needs, and to create its device")
     if left := missing():
@@ -44,3 +47,29 @@ def prepare_devices() -> None:
             raise KrabiceError(f"{listed(left)} {'is' if len(left) == 1 else 'are'} missing, and so is the program that creates "
                                "such devices. Install it with: sudo apt install nvidia-modprobe\n  It is in Debian's section “contrib”.")
         raise KrabiceError(f"NVIDIA's helper couldn't create {listed(left)}. Restart the computer and try again.")
+
+
+def driver_files() -> dict[str, Path]:
+    """The driver's libraries for computing, and nvidia-smi, by the names under which programs look for them. They have
+    to be those of the running driver, and each way to install it puts them somewhere else, so the system is asked."""
+    if not VERSION.exists():
+        raise KrabiceError(NOT_RUNNING)
+    version, found, other = VERSION.read_text().strip(), {}, False
+    known = podman.run("ldconfig", "-p", why=f"Where are the libraries of the running NVIDIA driver, {version}?",
+                       check="The system's list of libraries couldn't be read.").stdout
+    for name, kind, path in re.findall(r"^\s*(\S+) \(([^)]*)\) => (.+)$", known, re.M):
+        if "x86-64" not in kind or name.endswith(".so") or GRAPHICS.search(name):
+            continue
+        file = Path(path).resolve()
+        if file.is_file() and file.name.endswith(f".so.{version}"):
+            found.setdefault(name, file)
+        elif name == "libcuda.so.1":
+            other = True
+    if "libcuda.so.1" not in found:
+        if other:
+            raise KrabiceError(f"NVIDIA's driver {version} runs, but its library for CUDA has another version. Usually the driver "
+                               "was updated, and works again after a restart of the computer.")
+        raise KrabiceError("NVIDIA's driver runs, but its library for CUDA isn't installed. In Debian it is the package libcuda1.")
+    if program := shutil.which("nvidia-smi", path=podman.PATH):
+        found["nvidia-smi"] = Path(program).resolve()
+    return found

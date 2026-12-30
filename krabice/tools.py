@@ -17,7 +17,7 @@ from pathlib import Path
 from struct import pack
 from urllib.parse import urlsplit
 
-from krabice import folders, network, podman, bundles
+from krabice import folders, network, nvidia, podman, bundles
 from krabice.common import CONFIG, DATA, HOME, KrabiceError, expand, lock, short, show, size, write_file
 from krabice.podman import REDUCED_RIGHTS, container, execute, run
 from krabice.bundles import INSIDE, SHARED, Bundle
@@ -83,6 +83,16 @@ def connections(values) -> list[dict]:
             place = owner_folder(bundle, values)
             found.append((place, place, True))
     return [{"path": str(path), "target": str(target), "readonly": readonly} for path, target, readonly in found]
+
+
+def nvidia_driver(values) -> list[dict]:
+    """The files of this computer's NVIDIA driver, for the bundles that need them. They are looked up at every start, so
+    the krabice always has those of the running driver."""
+    if not (needed := [bundle for bundle in chosen(values) if bundle.mount_nvidia_driver]):
+        return []
+    files = nvidia.driver_files()
+    return [{"path": str(file), "target": str(bundle.inside / name), "readonly": True, "file": True}
+            for bundle in needed for name, file in files.items()]
 
 
 def variables(name: str, values) -> tuple[dict, list[str]]:
