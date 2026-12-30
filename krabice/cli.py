@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from krabice import bundles, completion, containers, folders, help, network, podman, settings, setup, tools, update
-from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, listed, settings_file, short, show, size
+from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, expand, listed, settings_file, short, show, size
 from krabice.pick import pick, tick
 from krabice.sites import covers, parse_site
 
@@ -600,6 +600,10 @@ def folder(name: str, given: Input) -> None:
         return
     action, usage = given.choose(f"{name} folder", {"add": "<folder> [--read-only]", "remove": "<folder>"})
     path = Path(given.take(usage))
+
+    def waits(shown: str) -> bool:
+        return not containers.in_home(expand(shown)) and containers.is_open(name, podman.inspect(name))
+
     if action == "add":
         readonly = given.option("--read-only")
         folders.check_folder(path)
@@ -608,12 +612,12 @@ def folder(name: str, given: Input) -> None:
             allow_folder(path, given)
         shown = containers.add_folder(name, path, readonly)
         given.warn(containers.sync(name))
-        given.tell(f"{shown} is now in “{name}”, {'read-only' if readonly else 'writable'}.")
+        given.tell(f"{shown} {'will be' if waits(shown) else 'is now'} in “{name}”, {'read-only' if readonly else 'writable'}{', after a restart' if waits(shown) else ''}.")
     else:
         given.done(usage)
         shown = containers.remove_folder(name, path)
         given.warn(containers.sync(name))
-        given.tell(f"{shown} is no longer in “{name}”.")
+        given.tell(f"{shown} is removed from “{name}”. That applies after a restart." if waits(shown) else f"{shown} is no longer in “{name}”.")
 
 
 def number(typed: str) -> int:

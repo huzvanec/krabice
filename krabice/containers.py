@@ -936,6 +936,11 @@ def _access(values: settings.Settings) -> dict[str, bool]:
     return {folder["path"]: folder["readonly"] for folder in values.folders}
 
 
+def in_home(path: str | Path) -> bool:
+    """Others are a fixed part of the container, see `outside`."""
+    return Path(path).is_relative_to(HOME)
+
+
 def less_access(before: dict[str, bool], now: dict[str, bool]) -> list[str]:
     """Folders that agents could change or read before, and can't any more. The folders around them count too."""
     def allowed(path: str, places: dict[str, bool]) -> int:
@@ -971,7 +976,10 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
         problems.append(AfterRestart(f"Some changes need a restart. They apply after: krabice {name} restart"))
     elif limit_later:
         problems.append(AfterRestart(f"“{name}” uses more memory than that right now. The limit applies after: krabice {name} restart"))
-    if less:
+    if fixed := [path for path in less if not in_home(path)]:
+        problems.append(AfterRestart(f"Folders outside your home change only with a new container. Until then, all programs keep their old access to "
+                                     f"{listed([short(path) for path in fixed])}. To end it, run: krabice {name} restart"))
+    if less := [path for path in less if in_home(path)]:
         problems.append(AfterRestart(f"Programs and containers that already use {listed([short(path) for path in less])} keep their old access until they end. "
                                      f"To be sure, run: krabice {name} restart"))
     return problems

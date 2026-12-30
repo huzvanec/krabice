@@ -964,6 +964,7 @@ def test_less_access(before, now, less):
 def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, own_home, tmp_path):
     """A program that already uses the folder keeps the way it was mounted. Also after an edit by hand."""
     path, note = file(FILE), {"applied": "x", "folders": {}}
+    monkeypatch.setattr(containers, "HOME", own_home)
     for name, value in {"running_note": lambda name: note, "_remember_running": lambda name, **new: note.update(new), "connect_folders": lambda *_: [],
                         "_set_idle": lambda *_: None, "_memory": lambda info: 0, "_set_memory": lambda *_: None, "_sync_ports": lambda *_: [],
                         "prepare_t3": lambda *_: [], "needs_restart": lambda *_: note.get("started"), "data_folder": lambda name: tmp_path}.items():
@@ -978,6 +979,32 @@ def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, o
     assert "already use ~/code/touchpad keep their old access" in told(("code", "write"), ("code/touchpad", "read"))
     assert not told(("code", "write"), ("code/touchpad", "read"))  # once
     assert "~/code and ~/code/touchpad keep" in told()
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_folder_outside_the_home_changes_with_a_restart(one, file, tmp_path, running, own_home, monkeypatch, capsys):
+    """It is a part of the container, so also new programs keep the old access until then."""
+    file(FILE)
+    one.running, place = running, tmp_path / "outside"
+    place.mkdir()
+    monkeypatch.setattr(containers, "HOME", own_home)
+
+    def told(*words):
+        cli.dispatch(["touchpad", "folder", *map(str, words)])
+        return capsys.readouterr().out
+
+    assert ("will be in “touchpad”, read-only, after a restart" in told("add", place, "--read-only")) == running
+    assert ("That applies after a restart" in told("remove", place)) == running
+    assert "is now in “touchpad”, writable." in told("add", own_home / "code") and "is no longer in" in told("remove", own_home / "code")
+    before, note = {str(place): False, str(own_home / "code"): False}, {"applied": "x"}
+    for name, value in {"running_note": lambda name: {**note, "folders": before}, "_remember_running": lambda name, **new: None, "connect_folders": lambda *_: [],
+                        "_set_idle": lambda *_: None, "_memory": lambda info: 0, "_set_memory": lambda *_: None, "_sync_ports": lambda *_: [],
+                        "prepare_t3": lambda *_: [], "needs_restart": lambda *_: None}.items():
+        monkeypatch.setattr(containers, name, value)
+    monkeypatch.setattr(tools, "set_network", lambda *_: None)
+    fixed, others = containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}})
+    assert "all programs keep" in fixed and str(place) in fixed and "~/code" not in fixed
+    assert "that already use ~/code keep" in others and str(place) not in others
 
 
 @pytest.fixture
