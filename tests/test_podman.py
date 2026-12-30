@@ -91,6 +91,18 @@ def test_folders(world, name):
     assert (late / "new").stat().st_uid == late.stat().st_uid and not (fixed / "new").exists()
 
 
+def test_disk_space(world, name):
+    """With a volume that only another user may read, and without the project."""
+    code = f"import sys; sys.path.insert(0, '{world.source}'); from krabice import containers; print(containers._disk('{name}'))"
+    disk = lambda: int(run("python3", "-B", "-c", code, env=world.env).stdout)
+    before = disk()
+    done = world.agent(name, f"dd if=/dev/zero of={world.work}/alpha/large bs=1M count=200 status=none; podman run --rm -v data:/d {IMAGE} "
+                             "sh -c 'dd if=/dev/zero of=/d/file bs=1M count=50 2>/dev/null; chown -R 70 /d; chmod 700 /d'", 100)
+    assert done.returncode == 0, done.stderr
+    assert 50 * 2**20 <= disk() - before < 100 * 2**20
+    world.agent(name, f"rm {world.work}/alpha/large; podman volume rm data")
+
+
 def test_data_of_a_database_in_a_project_copy(world, name):
     """Only the database's own user can read it. Git says nothing about it, and would delete the rest of the copy."""
     project, copies = world.work / "alpha", world.data(name) / "t3/worktrees/alpha"

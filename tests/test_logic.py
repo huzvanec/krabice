@@ -1079,3 +1079,11 @@ def test_podman_bundle_twice_in_the_same_container(tmp_path):
         assert done.returncode == 0 and "cap_setuid=ep /usr/bin/newuidmap" in done.stdout, done.stderr
     assert (tmp_path / "etc/krabice/about.md").read_text().count("You can run containers here") == 1
     assert {path.stat().st_mode & 0o7777 for path in (tmp_path / "usr/bin").iterdir()} == {0o755}
+
+
+def test_disk_space_also_of_private_files(monkeypatch, tmp_path):
+    asked = []
+    monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path)
+    monkeypatch.setattr(containers, "run", lambda *command, why: asked.append(command) or subprocess.CompletedProcess(command, 1, "5\t/a\n12\ttotal\n"))
+    assert containers._disk("touchpad") == 12 * 1024
+    assert asked[0][:6] == ("unshare", "--user", "--map-auto", "--map-root-user", "--mount", "du")

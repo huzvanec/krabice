@@ -162,7 +162,9 @@ def overview(disk: bool = True) -> list[dict]:
 
 
 def _disk(name: str) -> int:
-    result = run("du", "-skx", "--total", home(name), t3_data(name), why=f"How much space does “{name}” use?")
+    # Nested containers have private files of other users. Not in `podman unshare`, because the projects are connected there.
+    result = run("unshare", "--user", "--map-auto", "--map-root-user", "--mount", "du", "-skx", "--total", home(name), t3_data(name),
+                 why=f"How much space does “{name}” use?")
     return int(result.stdout.splitlines()[-1].split()[0]) * 1024 if result.stdout else 0
 
 
