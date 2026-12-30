@@ -6,6 +6,7 @@ from pathlib import Path
 
 from rich.text import Text
 from textual.app import ComposeResult
+from textual.await_complete import AwaitComplete
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.screen import ModalScreen
@@ -98,6 +99,10 @@ class Dialog(ModalScreen):
 
     def wrong(self, text) -> None:
         self.query_one("#wrong", Static).update(Text(str(text)))
+
+    def dismiss(self, result=None) -> AwaitComplete:
+        """Only the dialog on top can be closed. Since Textual 8, a second answer would close the page below it."""
+        return super().dismiss(result) if self.is_active else AwaitComplete()
 
     def action_back(self) -> None:
         self.dismiss(BACK)

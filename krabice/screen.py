@@ -759,7 +759,7 @@ class KrabiceApp(App):
 
     def on_resize(self) -> None:
         if len(self.screen_stack) > 1:  # otherwise the first page would cover the box
-            self.check_size()
+            self.call_later(self.check_size)  # since Textual 6, the app still has its old size here
 
     def check_size(self) -> None:
         if self.too_small() and not any(isinstance(screen, TooSmall) for screen in self.screen_stack):

@@ -2,11 +2,12 @@
 
 import pytest
 from screen_app import app, drive, text  # noqa: F401
+from textual import events
 from textual.widgets import OptionList
 
 from krabice import cli, network, screen, settings, bundles
 from krabice.common import short
-from krabice.questions import Choose, Dialog, Folder, Limit, Reach, Several
+from krabice.questions import Choose, Dialog, Folder, Limit, Reach, Several, yes_or_no
 
 
 @pytest.fixture
@@ -231,4 +232,18 @@ def test_limits_work_the_same(app, kind, usual, none, own, shown, refused):
         assert "too" in text(app)
         await press(*["backspace"] * len(refused), *own, "enter")
         assert answers == [usual, none, own]
+    drive(app, steps)
+
+
+def test_two_quick_enters_answer_only_once(app):
+    async def steps(press, pilot):
+        await press("enter")
+        page, answers = app.screen, []
+        assert isinstance(page, screen.One)
+        app.push_screen(yes_or_no("Really?"), answers.append)
+        await pilot.pause(0.3)
+        for _ in range(2):  # without a pause, unlike `press`
+            app.post_message(events.Key("enter", "\r"))
+        await pilot.pause(0.3)
+        assert answers == [False] and app.screen is page
     drive(app, steps)
