@@ -28,6 +28,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(containers, "overview", lambda disk=True: [dict(row) for row in ROWS])
     monkeypatch.setattr(containers, "sync_all", lambda: [])
     monkeypatch.setattr(folders, "SYSTEM", [])  # the test's folders can be in /tmp
+    monkeypatch.setattr(folders, "PRIVATE", [])  # or in krabice's own data, where T3's copies of this project are
     monkeypatch.setattr(containers, "is_open", lambda name, info: True)
     monkeypatch.setattr(screen.podman, "inspect", lambda name: {})
     monkeypatch.setattr(containers, "branches", lambda name: {"left": [WORK]})
