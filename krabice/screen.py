@@ -99,6 +99,23 @@ class Questions(cli.Input):
         else:
             self.app.wait_for(Message(f"“{name}” is running", f"Open this address in your browser:\n\n{link}"))
 
+    def hand_over(self, name: str, link: str) -> None:
+        options = [("copy", "Copy the link"), ("open", "Open in my default browser"), ("close", "Close")]
+        note, answer = "", None
+        while True:  # the link stays in sight, because not every terminal lets a program copy
+            help = f"Open this address in the browser that you want to sign in. {cli.LINK_LIMITS}\n\n{link}" + (f"\n\n{note}" if note else "")
+            answer = self.app.wait_for(Choose(f"Sign in to “{name}” with another browser", options, answer, help))
+            if answer == "copy":
+                self.app.call_from_thread(self.app.copy_to_clipboard, link)
+                note = "Copied, if your terminal allows it. If not, select the link with the mouse. Many terminals need Shift for that."
+            elif answer == "open":
+                if cli.browse(link):
+                    self.tell("T3 is open in your browser.")
+                    return
+                note = "No browser could be opened."
+            else:
+                return
+
 
 class Activity(Static):
     """What krabice is doing: its last commands while it works, and the result afterwards."""
@@ -660,7 +677,7 @@ class One(Page):
                 Choose("T3's theme", THEMES, t3["theme"]), lambda theme: self.change("t3.theme", theme))),
             self.pair("Address", containers.address(self.krabice, t3["port"])),
             self.heading("Actions"),
-            self.pair("Open in another browser", Text("with a new sign-in link", "dim"), lambda: self.run_command("open", "--sign-in"), width=32),
+            self.pair("Sign in with another browser", Text("with a new link", "dim"), lambda: self.run_command("open", "--sign-in"), width=32),
             self.pair("Save as default for new krabice", Text("T3's settings, without logins", "dim"), lambda: self.app.do("Saving T3's settings", self.save_t3), width=32),
         ]
 
