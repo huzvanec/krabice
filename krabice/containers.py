@@ -564,7 +564,7 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
     if problems := check_folders(values):
         raise _folder_problem(name, problems.values())
     if new_rules(name, values):
-        raise KrabiceError(f"A bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} start")
+        raise KrabiceError(f"A bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} restart")
     for bundle in tools.chosen(values):
         tools.fill(bundle)
     if other := host_ports(except_for=name).get(values["t3"]["port"]):
@@ -785,7 +785,10 @@ def open_krabice(name: str, sign_in: bool = False, link: bool = True) -> tuple[s
                 warnings.append(reason)
             start(name, values)
         else:
-            warnings += _sync(name, values, info)
+            try:
+                warnings += _sync(name, values, info)
+            except KrabiceError as error:  # such as a missing bundle. The krabice still runs as before
+                warnings.append(f"{error}\n  The last working settings stay in use.")
         place = address(name, values["t3"]["port"])
         if link and (sign_in or not signed_in(name)):
             place += _pairing(name)

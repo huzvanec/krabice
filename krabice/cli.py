@@ -241,6 +241,16 @@ def allow_new_rules(name: str, given: Input) -> None:
         containers.agree_to_rules(name, rules)
 
 
+def allow_start(name: str, given: Input) -> None:
+    """Like above, but only if it doesn't run already: what runs has the old rules, and a new container needs a restart."""
+    try:
+        if not containers.new_rules(name) or containers.is_open(name, podman.inspect(name)):
+            return
+    except KrabiceError:
+        return  # the start says it, or a note if it runs
+    allow_new_rules(name, given)
+
+
 def allow_bundle(bundle: bundles.Bundle, given: Input) -> str:
     """Ask what a bundle needs from the owner. Returns the folder it uses, if any."""
     if bundle.rules:
@@ -377,7 +387,7 @@ def show_one(name: str, given: Input) -> None:
 def open_krabice(name: str, given: Input) -> None:
     sign_in = given.option("--sign-in")
     given.done(f"{name} open [--sign-in]")
-    allow_new_rules(name, given)
+    allow_start(name, given)
     link, problems = containers.open_krabice(name, sign_in)
     given.warn(problems)
     given.visit(name, link)
@@ -385,7 +395,7 @@ def open_krabice(name: str, given: Input) -> None:
 
 def start_krabice(name: str, given: Input) -> None:
     given.done(f"{name} start")
-    allow_new_rules(name, given)
+    allow_start(name, given)
     link, problems = containers.open_krabice(name, link=False)
     given.warn(problems)
     given.tell(f"“{name}” is running. T3 is at {link}")

@@ -952,3 +952,58 @@ def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, o
     assert not told("add", place)
     running = False
     assert not told("add", place, "--read-only") and not told("remove", place)
+
+
+@pytest.fixture
+def one(monkeypatch, file, tmp_path):
+    """A krabice whose container exists only here. `one.done` collects what happens to it."""
+    class One:
+        running, done = True, []
+
+        def bundle(self, text):
+            place = tmp_path / "own/bundles/vpn"
+            place.mkdir(parents=True, exist_ok=True)
+            (place / "bundle.toml").write_text(text)
+
+    one = One()
+    one.done = []
+    file(FILE + "[software]\nbundles = ['vpn']\n")
+    monkeypatch.setattr(bundles, "PLACES", (tmp_path / "own", bundles.PLACES[1]))
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    for name, value in {
+        "data_folder": lambda name: tmp_path, "lock": lambda name, wait=True: contextlib.nullcontext(True), "RUNTIME": tmp_path / "run",
+        "is_open": lambda name, info: one.running, "signed_in": lambda name: True, "check_folders": lambda values: {}, "sync_all": lambda: [],
+        "host_ports": lambda except_for="": {}, "why_stopped": lambda name: "", "_stop": lambda name, info=None: one.done.append("stop"),
+    }.items():
+        monkeypatch.setattr(containers, name, value)
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: {"State": {"Running": one.running, "Pid": 1}, "Config": {"Labels": {}}})
+    monkeypatch.setattr(tools, "fill", lambda bundle: None)
+    monkeypatch.setattr(cli.Input, "visit", lambda given, name, link: one.done.append("page"))
+    return one
+
+
+@pytest.mark.parametrize("text", ["", "[container]\nadd_tun_device = true\n", "[container]\nunknown = true\n", None])
+def test_a_running_krabice_always_opens(one, text, monkeypatch, capsys):
+    """Whatever its bundles need, are, or if they are gone: what runs doesn't change."""
+    monkeypatch.setattr(containers, "_sync", lambda name, values, info: tools.sites(values))
+    if text is not None:
+        one.bundle(text)
+    cli.dispatch(["touchpad", "open"])
+    assert one.done == ["page"] and ("stay in use" in capsys.readouterr().out) == (text is None or "unknown" in text)
+
+
+def test_looser_rules_are_asked_for_when_it_has_to_start(one, monkeypatch):
+    one.bundle("[container]\nadd_tun_device = true\n")
+    one.running = False
+    monkeypatch.setattr(containers, "start", lambda name, values: one.done.append("start"))
+    for command in ("open", "start", "restart"):
+        with pytest.raises(KrabiceError, match="You haven't agreed"):
+            cli.dispatch(["touchpad", command])
+    assert not one.done
+    cli.dispatch(["touchpad", "open", "--yes"])
+    assert one.done == ["start", "page"]
+    one.running, one.done = True, []
+    one.bundle("[container]\nunmask_proc_and_sys = true\n")
+    with pytest.raises(KrabiceError, match="You haven't agreed"):
+        cli.dispatch(["touchpad", "restart"])  # this one makes a new container
+    assert not one.done
