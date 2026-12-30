@@ -1156,11 +1156,26 @@ def test_nothing_is_said_twice(capsys):
 
 
 def test_notes_that_a_restart_takes_care_of(monkeypatch, tmp_path):
-    notes = [containers.AfterRestart("They apply after: krabice touchpad restart"), "The folder is gone"]
+    """They aren't told before a restart. If it doesn't happen, the next command tells them, once."""
+    applied, notes = {}, [containers.AfterRestart("They apply after: krabice touchpad restart"), "The folder is gone"]
+
+    def sync(name):
+        applied[name] = True
+        containers._remember_running(name, applied="new")
+        return notes
+
     for name, value in {"run": lambda *_, **__: subprocess.CompletedProcess([], 0, ""), "_repair": lambda rows: {"touchpad": "1", "exams": "2"},
-                        "_zone_changed": lambda name: [], "running_note": lambda name: {}, "_applied": lambda *_: "new", "sync": lambda name: notes}.items():
+                        "_zone_changed": lambda name: [], "RUNTIME": tmp_path, "_applied": lambda *_: "new", "sync": sync}.items():
         monkeypatch.setattr(containers, name, value)
     monkeypatch.setattr(settings, "names", lambda: ["touchpad", "exams"])
     monkeypatch.setattr(settings, "load", lambda name: None)
-    assert len(containers.sync_all()) == 4
     assert [note.partition(":")[0] for note in containers.sync_all(ends="touchpad")] == ["“touchpad”", "“exams”", "“exams”"]
+    assert containers.sync_all(ends="touchpad") == []  # asked again, and declined again
+    assert containers.sync_all() == ["“touchpad”: They apply after: krabice touchpad restart"]
+    assert containers.sync_all() == []
+    containers.sync_all(ends="touchpad")
+    containers._remember_running("touchpad", applied="old")
+    containers.sync_all(ends="touchpad")
+    containers._forget_running("touchpad")  # it did stop
+    monkeypatch.setattr(containers, "sync", lambda name: [])
+    assert containers.sync_all() == []

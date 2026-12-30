@@ -1015,9 +1015,18 @@ def _repair(rows: list[list[str]]) -> dict[str, str]:
     return running
 
 
+def _untold(name: str) -> list[str]:
+    """Notes that weren't told, because a restart was about to happen. It was declined, or it was refused."""
+    with lock(name, wait=False) as locked:
+        if not locked or not (found := running_note(name).get("untold")):
+            return []
+        _remember_running(name, untold=[])
+    return found
+
+
 def sync_all(ends: str = "") -> list[str]:
     """Notice settings files that were changed in an editor, and tidy up after commands that were killed.
-    The krabice that `ends` now anyway needs no note about a restart."""
+    The krabice that `ends` now anyway needs no note about a restart. If it goes on after all, the next command tells it."""
     result = run("podman", "ps", "--filter", "name=^krabice-", "--format", LABELS,
                  why="Which krabice are running? Changes in their settings files are applied now")
     running = _repair([line.split() for line in result.stdout.splitlines()])
@@ -1025,10 +1034,16 @@ def sync_all(ends: str = "") -> list[str]:
     for name in settings.names():
         if name in running:
             try:
-                problems += [f"“{name}”: {problem}" for problem in (_zone_changed(name) if name != ends else [])]
+                if name != ends:
+                    problems += [f"“{name}”: {problem}" for problem in [*_untold(name), *_zone_changed(name)]]
                 if running_note(name).get("applied") == _applied(settings.load(name), int(running[name])):
                     continue
-                problems += [f"“{name}”: {problem}" for problem in sync(name) if not (name == ends and isinstance(problem, AfterRestart))]
+                found = sync(name)
+                if name == ends and (later := [problem for problem in found if isinstance(problem, AfterRestart)]):
+                    with lock(name):
+                        _remember_running(name, untold=[*running_note(name).get("untold", []), *later])
+                    found = [problem for problem in found if problem not in later]
+                problems += [f"“{name}”: {problem}" for problem in found]
             except KrabiceError as error:
                 problems.append(f"“{name}”: {error}\n  The last working settings stay in use.")
     return problems
