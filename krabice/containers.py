@@ -1356,7 +1356,8 @@ def clean(name: str, choose) -> dict:
 
 
 def unfinished_work(name: str) -> list[dict] | None:
-    """T3's project copies with work that isn't merged or committed, or with files that Git doesn't know.
+    """T3's project copies with work that isn't merged or committed, or with files that Git doesn't know
+    or that can't be read.
     None if it couldn't be checked."""
     with lock(name):
         info, started = podman.inspect(name), False
@@ -1366,7 +1367,7 @@ def unfinished_work(name: str) -> list[dict] | None:
             if not (info and info["State"]["Running"]):
                 started = True
                 prepare(name, settings.load_working(name))
-            return [copy for copy in branches(name, measure=True)["left"] if copy["path"] and (copy["unsaved"] or copy["lost"] or not copy["merged"])]
+            return [copy for copy in branches(name, measure=True)["left"] if copy["path"] and (copy["unsaved"] or copy["lost"] or copy["closed"] or not copy["merged"])]
         except KrabiceError:
             return None
         finally:

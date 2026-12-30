@@ -90,6 +90,20 @@ def test_folders(world, name):
     assert (late / "new").stat().st_uid == late.stat().st_uid and not (fixed / "new").exists()
 
 
+def test_data_of_a_database_in_a_project_copy(world, name):
+    """Only the database's own user can read it. Git says nothing about it, and would delete the rest of the copy."""
+    project, copies = world.work / "alpha", world.data(name) / "t3/worktrees/alpha"
+    done = world.agent(name, f"""set -e; . /run/krabice/env; cd {project}; git init -q -b main 2>/dev/null; git add file; git commit -qm one; mkdir -p {copies}
+        git worktree add -q -b agent/db {copies}/db
+        podman run --rm -v {copies}/db:/w {IMAGE} sh -c 'mkdir /w/pgdata; echo x > /w/pgdata/base; chown -R 70 /w/pgdata; chmod 700 /w/pgdata'""", 100)
+    assert done.returncode == 0, done.stderr
+    text = world.krabice(name, "clean", "--yes").text
+    assert "Kept T3's copy “agent/db”" in text and "pgdata/" in text and (copies / "db/file").exists()
+    assert "pgdata/" in world.krabice(name, "delete", ok=False).text
+    assert world.agent(name, f"podman unshare rm -r {copies}/db/pgdata").returncode == 0
+    assert "Deleted T3's copy “agent/db”" in world.krabice(name, "clean", "--yes").text and not (copies / "db").exists()
+
+
 def test_restart_and_removal(world, name):
     assert world.agent(name, f"podman run -d --name stays {IMAGE} sleep 600").returncode == 0
     world.krabice(name, "restart", "--yes")

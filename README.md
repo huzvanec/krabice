@@ -224,7 +224,7 @@ Agents commit as `<krabice> agent`, and so does T3's **Commit** button. T3 hides
 
 T3 can only merge pull requests on a host such as GitHub. To merge a branch locally, run `git merge <branch>` in T3's terminal, which merges as the agent, or on your computer, which merges as you. The screen of a running krabice lists the branches that aren't merged yet, with the command for each.
 
-`krabice website clean` deletes the project copies that T3 made for conversations and whose work is merged. The branches, the commits and the conversations stay. It never deletes a copy with changes that aren't committed. If a copy has files that Git ignores, such as `.env`, you see them first and decide.
+`krabice website clean` deletes the project copies that T3 made for conversations and whose work is merged. The branches, the commits and the conversations stay. It never deletes a copy with changes that aren't committed. If a copy has files that Git ignores, such as `.env`, you see them first and decide. It keeps a copy with folders that the agent can't fully read or change, such as the data of a database in a container.
 
 ### Several agents at once
 

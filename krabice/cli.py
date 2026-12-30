@@ -461,7 +461,8 @@ def delete(name: str, given: Input) -> None:
         given.tell(f"  {short(copy['project'])}, {copy['branch']}: " + " and ".join(
             text for text, true in (("changes that aren't committed will be lost", copy["unsaved"]),
                                     ("not merged, the branch stays in your project", not copy["merged"]),
-                                    (f"files that aren't in Git will be lost:\n{lost_files(copy) if copy['lost'] else ''}", copy["lost"])) if true))
+                                    (f"files that aren't in Git will be lost:\n{lost_files(copy) if copy['lost'] else ''}", copy["lost"]),
+                                    (f"folders that krabice can't look into will be lost:\n{closed_folders(copy)}", copy["closed"])) if true))
     if not given.confirm(f"Delete the krabice “{name}” with its conversations and settings? Your project folders stay."):
         raise Declined("Nothing was deleted.")
     containers.delete(name)
@@ -474,6 +475,10 @@ def lost_files(copy: dict) -> str:
     return "\n".join(f"  {name.ljust(width)}  {text}" for name, text in rows)
 
 
+def closed_folders(copy: dict) -> str:
+    return "\n".join(f"  {folder}" for folder in copy["closed"])
+
+
 def clean(name: str, given: Input) -> None:
     given.done(f"{name} clean")
 
@@ -481,7 +486,7 @@ def clean(name: str, given: Input) -> None:
         return copy["branch"] or f"{Path(copy['path']).name}, without a branch"
 
     def choose(copies: list[dict]) -> list[dict]:
-        ready = [copy for copy in copies if copy["merged"] and not copy["unsaved"] and not copy["busy"]]
+        ready = [copy for copy in copies if copy["merged"] and not copy["unsaved"] and not copy["busy"] and not copy["closed"]]
         if not given.interactive:
             if ready and "--yes" not in given.options:
                 raise KrabiceError(f"{len(ready)} merged project cop{'ies' if len(ready) > 1 else 'y'} of T3 can be deleted. Nothing was changed. Add --yes to agree.")
@@ -513,8 +518,13 @@ def clean(name: str, given: Input) -> None:
     for copy in result["removed"]:
         given.tell(f"Deleted T3's copy “{label(copy)}”, {size(copy['size'])}. The branch, its commits and the conversation stay.")
     for copy in left:
+        if copy["broken"]:
+            given.tell(f"Git could delete only a part of T3's copy “{label(copy)}”. What is left is in {short(copy['path'])}")
+            continue
         reason = ("an agent uses it" if copy["busy"] else "it has changes that aren't committed" if copy["unsaved"]
                   else f"{copy['commits']} commit{'s aren' if copy['commits'] != 1 else ' isn'}'t merged" if not copy["merged"]
+                  else "the agent can't fully read or change these folders, so it could only be deleted in part:\n"
+                       f"{closed_folders(copy)}\n  If a container made them, delete them first in T3's terminal: podman unshare rm -r <folder>" if copy["closed"]
                   else "you chose to keep it" if given.interactive and copy["path"] not in chosen
                   else f"these files aren't in Git and would be lost:\n{lost_files(copy)}" if copy["lost"] else "Git refused to delete it")
         given.tell(f"Kept T3's copy “{label(copy)}”, because {reason}")

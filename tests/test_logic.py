@@ -847,3 +847,86 @@ def test_podman_leaves_no_file_where_the_owner_is(monkeypatch):
     monkeypatch.setattr(cli.subprocess, "run", lambda *_, cwd=None, **__: places.append(cwd))
     cli.shell("touchpad", cli.Input([]))
     assert places == ["/"]
+
+
+# ---------------------------------------------------------------- T3's project copies
+
+@pytest.fixture
+def copies(tmp_path, monkeypatch):
+    """A project with a merged copy. `branches` runs the real worktrees.py with the real Git, but here."""
+    project, place = tmp_path / "project", tmp_path / "copies"
+    git = lambda *words: subprocess.run(["git", "-c", "user.name=a", "-c", "user.email=a@x.invalid", "-C", project, *words], check=True, capture_output=True)
+    project.mkdir()
+    git("init", "-q", "-b", "main")
+    (project / "file").write_text("one")
+    (project / ".gitignore").write_text("ignored/\n")
+    git("add", ".")
+    git("commit", "-qm", "one")
+    git("worktree", "add", "-q", "-b", "agent", place / "copy")
+
+    def branches(name, remove=None, measure=False):
+        request = {"copies": str(place), "projects": [str(project)], "database": str(tmp_path / "none"), "busy_threads": "", "email": "x",
+                   "remove": remove or {}, "measure": True}
+        done = subprocess.run([common.sys.executable, "-I", containers.HERE / "worktrees.py", json.dumps(request)], capture_output=True, text=True)
+        assert done.returncode == 0, done.stderr
+        return json.loads(done.stdout)
+
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(settings, "load_working", lambda name: None)
+    monkeypatch.setattr(containers, "must_exist", lambda name: None)
+    monkeypatch.setattr(containers, "lock", lambda name: contextlib.nullcontext())
+    monkeypatch.setattr(containers, "is_open", lambda name, info: True)
+    monkeypatch.setattr(containers, "t3_data", lambda name: tmp_path)
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: {"State": {"Running": True}})
+    monkeypatch.setattr(containers, "branches", branches)
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    (tmp_path / "worktrees").mkdir()
+    yield place / "copy"
+    for folder in place.rglob("pgdata"):
+        folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("parent", [".", "ignored"])  # Git doesn't tell about either
+@pytest.mark.parametrize("mode", [0o000, 0o555])
+def test_copy_with_a_closed_folder_stays_whole(copies, parent, mode, capsys):
+    """For example the data of a database that runs in a container. Git would delete all other files."""
+    data = copies / parent / "pgdata"
+    data.mkdir(parents=True)
+    (data / "base").write_text("data")
+    data.chmod(mode)
+    before = sorted(copies.rglob("*"))
+    cli.dispatch(["touchpad", "clean", "--yes"])
+    shown = capsys.readouterr().out
+    assert "Kept T3's copy “agent”" in shown and "Deleted" not in shown
+    if (parent, mode) == (".", 0o555):
+        assert "aren't committed" in shown  # Git itself sees that one
+    else:
+        assert "pgdata/" in shown and "podman unshare rm -r" in shown
+    # also if the owner agreed to lose everything
+    left = containers.branches("touchpad", {str(copies): ["ignored/", "pgdata/"]})
+    assert not left["removed"] and sorted(copies.rglob("*")) == before and (copies / "file").exists()
+    with pytest.raises(KrabiceError):  # nobody is there to answer
+        cli.dispatch(["touchpad", "delete"])
+    assert "will be lost" in (shown := capsys.readouterr().out) and "pgdata/" in shown
+
+
+def test_copy_without_closed_folders_is_deleted(copies, capsys):
+    (copies / "ignored/empty").mkdir(parents=True)
+    (copies / "ignored/link").symlink_to("/root")
+    assert containers.branches("touchpad")["left"][0]["closed"] == []
+    (copies / "ignored/link").unlink()
+    cli.dispatch(["touchpad", "clean", "--yes"])
+    assert "Deleted T3's copy “agent”" in capsys.readouterr().out and not copies.exists()
+
+
+def test_half_deleted_copy_is_not_called_kept(copies, tmp_path, monkeypatch, capsys):
+    """If Git fails for a reason that krabice didn't see before."""
+    (copies / "pgdata").mkdir()
+    (copies / "pgdata/base").write_text("data")
+    (copies / "pgdata").chmod(0o000)
+    program = (containers.HERE / "worktrees.py").read_text()
+    (tmp_path / "worktrees.py").write_text(program.replace("closed=closed(path)", "closed=[]"))
+    monkeypatch.setattr(containers, "HERE", tmp_path)
+    cli.dispatch(["touchpad", "clean", "--yes"])
+    shown = capsys.readouterr().out
+    assert "only a part of T3's copy" in shown and "Kept" not in shown
