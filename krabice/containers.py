@@ -566,7 +566,7 @@ def check_start(name: str, values: settings.Settings) -> None:
     if problems := check_folders(values):
         raise _folder_problem(name, problems.values())
     if new_rules(name, values):
-        raise KrabiceError(f"A bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} restart")
+        raise KrabiceError(f"An agent or a bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} restart")
     for bundle in tools.chosen(values):
         tools.fill(bundle)
     connections(values)  # a bundle's own folder can be missing
@@ -992,8 +992,9 @@ def _repair(rows: list[list[str]]) -> dict[str, str]:
     return running
 
 
-def sync_all() -> list[str]:
-    """Notice settings files that were changed in an editor, and tidy up after commands that were killed."""
+def sync_all(ends: str = "") -> list[str]:
+    """Notice settings files that were changed in an editor, and tidy up after commands that were killed.
+    The krabice that `ends` now anyway needs no note about a restart."""
     result = run("podman", "ps", "--filter", "name=^krabice-", "--format", LABELS,
                  why="Which krabice are running? Changes in their settings files are applied now")
     running = _repair([line.split() for line in result.stdout.splitlines()])
@@ -1001,7 +1002,7 @@ def sync_all() -> list[str]:
     for name in settings.names():
         if name in running:
             try:
-                problems += [f"“{name}”: {problem}" for problem in _zone_changed(name)]
+                problems += [f"“{name}”: {problem}" for problem in (_zone_changed(name) if name != ends else [])]
                 if running_note(name).get("applied") == _applied(settings.load(name), int(running[name])):
                     continue
                 problems += [f"“{name}”: {problem}" for problem in sync(name)]

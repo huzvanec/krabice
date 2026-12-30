@@ -226,8 +226,9 @@ def allow_folder(path: Path, given: Input) -> None:
         raise Declined()
 
 
-def allow_rules(names: str, given: Input, question: str) -> None:
-    if not given.confirm(f"The bundle {names} loosens the restrictions inside this krabice.\n"
+def allow_rules(chosen: list[bundles.Bundle], given: Input, question: str) -> None:
+    names = listed([f"{'the agent' if bundle.agent else 'the bundle'} {bundle.name}" for bundle in chosen])
+    if not given.confirm(f"{names[0].upper()}{names[1:]} {'loosens' if len(chosen) == 1 else 'loosen'} the restrictions inside this krabice.\n"
                          f"The krabice remains safe, but it's less protected against kernel vulnerabilities.\n{question}"):
         raise Declined()
 
@@ -236,8 +237,7 @@ def allow_new_rules(name: str, given: Input) -> None:
     """Ask when a bundle loosens something since its installation, or was added in the settings file."""
     if rules := containers.new_rules(name):
         values = settings.load_working(name)
-        names = ", ".join(bundle.name for bundle in tools.chosen(values) if bundle.rules & rules)
-        allow_rules(names, given, f"You haven't agreed to that for “{name}” yet. Use it?")
+        allow_rules([bundle for bundle in tools.chosen(values) if bundle.rules & rules], given, f"You haven't agreed to that for “{name}” yet. Use it?")
         containers.agree_to_rules(name, rules)
 
 
@@ -254,7 +254,7 @@ def allow_start(name: str, given: Input) -> None:
 def allow_bundle(bundle: bundles.Bundle, given: Input) -> str:
     """Ask what a bundle needs from the owner. Returns the folder it uses, if any."""
     if bundle.rules:
-        allow_rules(bundle.name, given, "Install it?")
+        allow_rules([bundle], given, "Install it?")
     if bundle.agree and not bundle.shared_folder.exists():
         if not given.confirm(f"{bundle.agree}\nDo you accept it?"):
             raise Declined()
@@ -803,7 +803,7 @@ def agent(name: str, given: Input) -> None:
     given.done(usage)
     if action == "add":
         if chosen.rules:
-            allow_rules(chosen.name, given, "Add it?")
+            allow_rules([chosen], given, "Add it?")
         containers.add_agent(name, chosen.key)
         containers.agree_to_rules(name, chosen.rules)
         offer_sign_in(chosen, given)
@@ -912,7 +912,9 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
     action = given.words.pop(0)
     if action not in ACTIONS:
         raise KrabiceError(f"A krabice can't do “{action}”.{closest(action, ACTIONS)} See all commands with: krabice help")
-    if action != "delete":
+    if action in ("stop", "restart"):
+        given.before = lambda: containers.sync_all(ends=first)
+    elif action != "delete":
         given.before = containers.sync_all
     ACTIONS[action](first, given)
 

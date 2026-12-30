@@ -601,7 +601,7 @@ def test_number_of_backups(tmp_path, monkeypatch):
 def test_a_krabice_called_like_a_command(monkeypatch, capsys):
     """A later version may have a command with the name of an existing krabice."""
     monkeypatch.setattr(settings, "names", lambda: ["agents", "website"])
-    monkeypatch.setattr(cli.containers, "sync_all", lambda: [])
+    monkeypatch.setattr(cli.containers, "sync_all", lambda ends="": [])
     ran = []
     monkeypatch.setitem(cli.ACTIONS, "stop", lambda name, given: (given.done("stop"), ran.append(name)))
     for words in (["--", "agents", "stop"], ["--", "website", "stop"], ["website", "stop"]):
@@ -837,6 +837,7 @@ def test_flight_while_a_krabice_runs(tmp_path, monkeypatch):
     (tmp_path / "touchpad.json").write_text(json.dumps(running))
     assert not containers.sync_all()
     zone = "Asia/Tokyo"
+    assert not containers.sync_all(ends="touchpad")  # it restarts now, and if not, the next command says it
     assert "Asia/Tokyo now" in containers.sync_all()[0]
     assert not containers.sync_all()  # once is enough
     zone = "Europe/Prague"
@@ -980,7 +981,7 @@ def one(monkeypatch, file, tmp_path):
     monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
     for name, value in {
         "data_folder": lambda name: tmp_path, "lock": lambda name, wait=True: contextlib.nullcontext(True), "RUNTIME": tmp_path / "run",
-        "is_open": lambda name, info: one.running, "signed_in": lambda name: True, "check_folders": lambda values: {}, "sync_all": lambda: [],
+        "is_open": lambda name, info: one.running, "signed_in": lambda name: True, "check_folders": lambda values: {}, "sync_all": lambda ends="": [],
         "host_ports": lambda except_for="": {}, "why_stopped": lambda name: "", "sync": lambda name: [],
         "run": lambda *command, **_: pytest.fail(f"a real command: {command}"), "_stop": lambda name, info=None: one.done.append("stop"),
     }.items():
@@ -1087,3 +1088,27 @@ def test_disk_space_also_of_private_files(monkeypatch, tmp_path):
     monkeypatch.setattr(containers, "run", lambda *command, why: asked.append(command) or subprocess.CompletedProcess(command, 1, "5\t/a\n12\ttotal\n"))
     assert containers._disk("touchpad") == 12 * 1024
     assert asked[0][:6] == ("unshare", "--user", "--map-auto", "--map-root-user", "--mount", "du")
+
+
+def test_only_a_krabice_that_goes_on_is_told_to_restart(one, monkeypatch):
+    seen = []
+    one.bundle("")
+    monkeypatch.setattr(containers, "sync_all", lambda ends="": seen.append(ends) or [])
+    monkeypatch.setattr(containers, "busy_agents", lambda name: 0)
+    monkeypatch.setattr(containers, "needs_new_container", lambda name: False)
+    monkeypatch.setattr(containers, "stop", lambda name: True)
+    monkeypatch.setattr(containers, "open_krabice", lambda name, sign_in=False, link=True: ("", []))
+    for command in ("restart", "stop", "open", "start"):
+        cli.dispatch(["touchpad", command, *["--yes"] * (command == "restart")])
+    assert seen == ["touchpad", "touchpad", "", ""]
+
+
+def test_question_about_looser_rules_names_what_needs_them(one, tmp_path):
+    rules = "[container]\nadd_tun_device = true\n"
+    one.bundle(rules)
+    (tmp_path / "own/agents/robot").mkdir(parents=True)
+    (tmp_path / "own/agents/robot/agent.toml").write_text(f"name = 'Robot'\nlogin = {{ command = ['x'], variable = 'X', pattern = 'x' }}\n{rules}")
+    vpn, robot, given = bundles.load("vpn"), bundles.load("robot"), cli.Input([])
+    for chosen, told in (([vpn], "^The bundle vpn loosens the"), ([robot], "^The agent Robot loosens the"), ([robot, vpn], "^The agent Robot and the bundle vpn loosen the")):
+        with pytest.raises(KrabiceError, match=told):
+            cli.allow_rules(chosen, given, "Use it?")
