@@ -93,6 +93,7 @@ def test_restart_and_removal(world, name):
     assert ident(name) == before and world.agent(name, as_t3(CUDA)).stdout == "works\n"
     world.krabice(name, "bundle", "remove", "nvidia")
     text = world.krabice(name, "restart", "--yes").text
-    assert "tools/nvidia/libcuda.so.1" in text and ident(name) != before
+    assert re.search(r"> delete \S+/tools/nvidia/libcuda\.so\.1\n", text) and ident(name) != before
+    assert not list((world.data(name) / "tools/nvidia").iterdir())
     assert world.agent(name, f"ls /dev/nvidia* {PLACE}/*").stdout == ""
     assert "LD_LIBRARY_PATH" not in world.agent(name, "cat /run/krabice/env").stdout

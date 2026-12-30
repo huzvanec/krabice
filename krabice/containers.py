@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from krabice import folders, network, nvidia, podman, settings, bundles, tools
+from krabice import folders, mounts, network, nvidia, podman, settings, bundles, tools
 from krabice.common import (
     CONFIG, DATA, HOME, PACKAGE, RUNTIME, KrabiceError, data_folder, check_new_name, expand, listed, lock, settings_file, short, show, write_file,
 )
@@ -58,6 +58,7 @@ NOTES = {"installed": "which software its container has", "backups": "which comm
          "t3_settings": "that T3 got its first settings", "t3_name": "T3's name", "t3_theme": "T3's theme",
          "outside_git": "which Git projects outside your home it protects",
          "container_rules": "which looser restrictions you agreed to",
+         "driver_places": "where files of the NVIDIA driver appear in it",
          "replaced": "whether it may have to go back to its old container"}
 
 
@@ -558,6 +559,8 @@ def connect_folders(name: str, values: settings.Settings, driver: list[dict] | N
             driver = tools.nvidia_driver(values)
         except KrabiceError as error:
             driver, bad = [], {**bad, "": str(error)}
+    if driver:  # noted before they are created, so that they are found again after a crash
+        note(name, driver_places=sorted({*state(name).get("driver_places", []), *_driver_places(driver)}))
     wanted, chosen = [*driver], {folder["path"] for folder in values.folders} - {folder["path"] for folder in outside(values)}
     for folder in connections(values):
         if folder["path"] not in bad:
@@ -588,8 +591,7 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
             f"Port {values['t3']['port']} is used by {who_uses(values['t3']['port'])}. Stop that, "
             f"or change “port” under [t3] with: krabice {name} edit"
         )
-    mount(name, [])
-    _tidy_driver(name, driver)
+    _tidy_driver(name, driver, still_mounted=mount(name, []))
     _find_outside_git(name, values)
     with _or_go_back(name, image):
         missing = ensure_container(name, values, image)
@@ -621,14 +623,41 @@ def _prepare_nvidia(name: str, values: settings.Settings) -> list[dict]:
         raise KrabiceError(f"{error}\n  To use “{name}” without the graphics card: krabice {name} {kind} remove {needed[0].key}") from None
 
 
-def _tidy_driver(name: str, driver: list[dict]) -> None:
-    """Each of the driver's files was mounted on an empty one. Delete those that aren't needed any more, because the
-    driver has another version or its bundle is gone. Only while nothing is mounted there."""
-    needed = {tools_hub(name) / Path(file["target"]).relative_to(bundles.INSIDE) for file in driver}
-    for file in tools_hub(name).glob("*/*"):
-        if file not in needed and not file.is_symlink() and file.is_file() and not file.stat().st_size:
-            show("An old place for a file of the NVIDIA driver", f"> delete {short(file)}")
-            file.unlink()
+def _driver_places(driver: list[dict]) -> set[str]:
+    """Where the driver's files appear below the hub, such as nvidia/libcuda.so.1."""
+    return {str(Path(file["target"]).relative_to(bundles.INSIDE)) for file in driver}
+
+
+def _tidy_driver(name: str, driver: list[dict], still_mounted: list[str]) -> None:
+    """Each of the driver's files is mounted on an empty one. Delete those that aren't needed any more, because the driver
+    has another version or its bundle is gone. Only those that krabice noted, and only while nothing is mounted there."""
+    hub, needed, known = tools_hub(name), _driver_places(driver), set(state(name).get("driver_places", []))
+    left = known - needed
+    if left and not still_mounted and not mounts.mounted(str(hub)):
+        for place in sorted(left):
+            _delete_empty_file(hub, place)
+        left = set()
+    note(name, driver_places=sorted(needed | left) or None)
+
+
+def _delete_empty_file(hub: Path, place: str) -> None:
+    """Never through a link, and never a file that has something in it."""
+    folder, _, file = place.partition("/")
+    if folder in ("", ".", "..") or file in ("", ".", "..") or "/" in file:
+        return
+    try:
+        opened = os.open(hub / folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return  # the folder is gone, or it is a link
+    try:
+        status = os.stat(file, dir_fd=opened, follow_symlinks=False)
+        if stat.S_ISREG(status.st_mode) and not status.st_size:
+            show("A place for a file of the NVIDIA driver that isn't needed any more. It is empty", f"> delete {short(hub / place)}")
+            os.unlink(file, dir_fd=opened)
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(opened)
 
 
 def _open_debian(name: str, values: settings.Settings, what: dict) -> None:

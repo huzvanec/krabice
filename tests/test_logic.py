@@ -834,10 +834,12 @@ def test_nvidia_driver_in_a_krabice(computer, cuda, monkeypatch, tmp_path):
     library = {"path": f"{computer.place}/{LIB}/libcuda.so.595.104.02", "target": "/opt/krabice/cuda/libcuda.so.1", "readonly": True, "file": True}
     assert containers._prepare_nvidia("touchpad", cuda) == [library]
     assert tools.variables("touchpad", cuda)[0]["LD_LIBRARY_PATH"] == "/opt/krabice/cuda"
+    monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path / "data")
     monkeypatch.setattr(containers, "mount", lambda name, wanted: asked.append(wanted) or [])
     asked, computer.ran[:] = [], []
     assert containers.connect_folders("touchpad", cuda, [library]) == [] and library in asked[-1] and computer.ran == []
     assert containers.connect_folders("touchpad", cuda) == [] and library in asked[-1]
+    assert containers.state("touchpad")["driver_places"] == ["cuda/libcuda.so.1"]
     # updated while the krabice runs: only that is missing, and the owner hears why
     (computer.place / "version").write_text("594\n")
     assert "restart of the computer" in containers.connect_folders("touchpad", cuda)[0]
@@ -850,15 +852,53 @@ def test_nvidia_driver_in_a_krabice(computer, cuda, monkeypatch, tmp_path):
     assert containers._prepare_nvidia("touchpad", cuda) == []
 
 
-def test_old_places_of_the_nvidia_driver_go(monkeypatch, tmp_path):
+def files_in(hub):
+    return {str(file.relative_to(hub)) for file in hub.glob("*/*")}
+
+
+@pytest.fixture
+def places(monkeypatch, tmp_path):
+    """The hub of a krabice whose driver was mounted before, next to other bundles. Returns what is left in it."""
     monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path)
-    place = tmp_path / "tools/cuda"
-    place.mkdir(parents=True), (tmp_path / "tools/skills").mkdir()
-    for name in ("libcuda.so.1", "old.so.1"):
-        (place / name).touch()
-    (place / "full").write_text("x"), (place / "link").symlink_to(tmp_path / "nowhere")
-    containers._tidy_driver("touchpad", [{"target": "/opt/krabice/cuda/libcuda.so.1"}])
-    assert sorted(file.name for file in place.iterdir()) == ["full", "libcuda.so.1", "link"]
+    for name in ("cuda/libcuda.so.1", "cuda/old.so.1", "cuda/not-noted", "android/empty", "elsewhere/x"):
+        (tmp_path / "tools" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "tools" / name).touch()
+    containers.note("touchpad", driver_places=["cuda/libcuda.so.1", "cuda/old.so.1"])
+
+    def tidy(*driver, still_mounted=()):
+        containers._tidy_driver("touchpad", [{"target": f"/opt/krabice/{name}"} for name in driver], list(still_mounted))
+        return files_in(tmp_path / "tools")
+
+    tidy.hub, tidy.before = tmp_path / "tools", files_in(tmp_path / "tools")
+    return tidy
+
+
+def test_old_places_of_the_nvidia_driver_go(places):
+    """Only what krabice noted, and never anything of another bundle."""
+    assert places("cuda/libcuda.so.1", "cuda/new.so.1") == places.before - {"cuda/old.so.1"}
+    assert containers.state("touchpad")["driver_places"] == ["cuda/libcuda.so.1", "cuda/new.so.1"]
+    assert places() == places.before - {"cuda/old.so.1", "cuda/libcuda.so.1"}  # the bundle is removed
+    assert "driver_places" not in containers.state("touchpad")
+
+
+@pytest.mark.parametrize("seen_by", ["podman", "computer"])
+def test_nothing_is_deleted_while_something_is_mounted(places, monkeypatch, seen_by):
+    with monkeypatch.context() as patch:
+        patch.setattr(containers.mounts, "mounted", lambda below: [{"path": f"{below}/android"}] * (seen_by == "computer"))
+        assert places(still_mounted=["x couldn't be disconnected."] * (seen_by == "podman")) == places.before
+    assert containers.state("touchpad")["driver_places"] == ["cuda/libcuda.so.1", "cuda/old.so.1"]  # the next start tries again
+    assert places() == places.before - {"cuda/old.so.1", "cuda/libcuda.so.1"}
+
+
+def test_only_empty_files_and_no_links_are_deleted(places):
+    hub = places.hub
+    (hub / "cuda/libcuda.so.1").write_text("something")
+    (hub / "cuda/old.so.1").unlink(), (hub / "cuda/old.so.1").symlink_to(hub / "elsewhere/x")
+    (hub / "linked").symlink_to(hub / "elsewhere")
+    noted = ["cuda/libcuda.so.1", "cuda/old.so.1", "linked/x", "../tools/elsewhere/x", "elsewhere/../android/empty", "../empty", "gone/x", "cuda/gone"]
+    (hub.parent / "empty").touch()
+    containers.note("touchpad", driver_places=noted)
+    assert places() == files_in(hub) >= places.before and (hub.parent / "empty").exists()
 
 
 def test_the_nvidia_driver_needs_its_own_folder(cuda):
