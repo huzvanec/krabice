@@ -7,6 +7,8 @@ krabice (0.2.0) trixie; urgency=medium
   * Own bundles can loosen the same restrictions, under [container].
   * Install and remove several Debian packages at once.
   * Use the computer's time zone in every krabice.
+  * Scheduled tasks in T3 with a fixed time now follow that time zone instead
+    of UTC.
   * In new krabice, T3 starts worktrees from the local branch and doesn't ask
     for a GitHub star.
   * Warn in the root shell that changes may be lost.
