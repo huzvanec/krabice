@@ -590,6 +590,7 @@ def check_start(name: str, values: settings.Settings) -> list[dict]:
             f"Remove it with: krabice {other} host-port remove {values['t3']['port']}\n"
             f"  Or change “port” under [t3] with: krabice {name} edit"
         )
+    podman.base_image()  # a new version of krabice needs a new one, and building it can fail
     return driver
 
 
@@ -860,7 +861,7 @@ def open_krabice(name: str, sign_in: bool = False, link: bool = True) -> tuple[s
             try:
                 warnings += _sync(name, values, info)
             except KrabiceError as error:  # such as a missing bundle. The krabice still runs as before
-                warnings.append(f"{error}\n  The last working settings stay in use.")
+                warnings.append(settings.still_working(name, error))
         place = address(name, values["t3"]["port"])
         if link and (sign_in or not signed_in(name)):
             place += _pairing(name)
@@ -898,7 +899,7 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
         if _port_services(name, values, process):
             values.warnings += _sync_ports(name, values, process)
     _remember_running(name, applied=_applied(values, process), rules=_rules(values, process), started=needs_restart(name, values),
-                      zone=zone)
+                      zone=zone, folders=_access(values), first_folders=_access(values))
 
 
 def _back_up(name: str, values: settings.Settings) -> list[str]:
@@ -991,10 +992,34 @@ def _rules(values: settings.Settings, process: int) -> str:
     return hashlib.sha256(json.dumps([process, values["network"], tools.sites(values)]).encode()).hexdigest()
 
 
+class AfterRestart(str):
+    """A note about something that ends or applies with the next restart."""
+
+
+def _access(values: settings.Settings) -> dict[str, bool]:
+    """The owner's folders, and whether agents can only read them."""
+    return {folder["path"]: folder["readonly"] for folder in values.folders}
+
+
+def in_home(path: str | Path) -> bool:
+    """Others are a fixed part of the container, see `outside`."""
+    return Path(path).is_relative_to(HOME)
+
+
+def less_access(before: dict[str, bool], now: dict[str, bool]) -> list[str]:
+    """Folders that agents could change or read before, and can't any more. The folders around them count too."""
+    def allowed(path: str, places: dict[str, bool]) -> int:
+        around = [place for place in places if Path(path).is_relative_to(place)]
+        return 0 if not around else 1 if places[max(around, key=len)] else 2
+
+    return sorted(path for path in {*before, *now} if allowed(path, now) < allowed(path, before))
+
+
 def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = False) -> list[str]:
     process = info["State"]["Pid"]
     if running_note(name).get("applied") == _applied(values, process):
         return _sync_ports(name, values, process) if ports_too else []
+    _remember_running(name, applied="again")  # until all below worked, also if the settings change back meanwhile
     # Network first: a stricter rule shouldn't wait for anything else.
     if running_note(name).get("rules") != _rules(values, process):
         tools.set_network(name, values["network"], tools.sites(values))
@@ -1006,16 +1031,32 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
         _set_memory(name, values)
     problems += _sync_ports(name, values, process)
     problems += prepare_t3(name, values)
+    applied = "again" if problems else _applied(values, process)
     if not problems:
-        _remember_running(name, applied=_applied(values, process))
         settings.remember(name)
     installed = state(name).get("installed", {})
     gone = any(set(installed.get(kind, [])) - set(items) for kind, items in tools.wanted(values).items())
     if gone or running_note(name).get("started") != needs_restart(name, values):
-        problems.append(f"Some changes need a restart. They apply after: krabice {name} restart")
+        problems.append(AfterRestart(f"Some changes need a restart. They apply after: krabice {name} restart"))
     elif limit_later:
-        problems.append(f"“{name}” uses more memory than that right now. The limit applies after: krabice {name} restart")
+        problems.append(AfterRestart(f"“{name}” uses more memory than that right now. The limit applies after: krabice {name} restart"))
+    now, running = _access(values), running_note(name)
+    less = less_access(running.get("folders", {}), now)
+    # Those outside the home are still as they were at the start, whatever the settings said since.
+    if fixed := [path for path in less_access(running.get("first_folders", {}), now) if path in less and not in_home(path)]:
+        problems.append(AfterRestart(f"Folders outside your home change only with a new container. Until then, all programs keep their old access to "
+                                     f"{listed([short(path) for path in fixed])}. To end it, run: krabice {name} restart"))
+    if less := [path for path in less if in_home(path)]:
+        problems.append(AfterRestart(f"Programs and containers that already use {listed([short(path) for path in less])} keep their old access until they end. "
+                                     f"To be sure, run: krabice {name} restart"))
+    _remember_running(name, applied=applied, folders=now)  # last: if a step fails, the next command still tells all this
     return problems
+
+
+def folder_waits(name: str, path: Path) -> bool:
+    """Whether this folder changes only with a restart: the krabice runs, and started with something else there."""
+    now, first = _access(settings.load(name)), running_note(name).get("first_folders", {})
+    return not in_home(path) and now.get(str(path)) != first.get(str(path)) and is_open(name, podman.inspect(name))
 
 
 def sync(name: str, ports_too: bool = False) -> list[str]:
@@ -1058,7 +1099,7 @@ def _repair(rows: list[list[str]]) -> dict[str, str]:
 
 def sync_all(ends: str = "") -> list[str]:
     """Notice settings files that were changed in an editor, and tidy up after commands that were killed.
-    The krabice that `ends` now anyway needs no note about a restart."""
+    The krabice that `ends` now anyway needs no note about a restart. If it goes on after all, the next command compares again and tells it."""
     result = run("podman", "ps", "--filter", "name=^krabice-", "--format", LABELS,
                  why="Which krabice are running? Changes in their settings files are applied now")
     running = _repair([line.split() for line in result.stdout.splitlines()])
@@ -1066,12 +1107,19 @@ def sync_all(ends: str = "") -> list[str]:
     for name in settings.names():
         if name in running:
             try:
-                problems += [f"“{name}”: {problem}" for problem in (_zone_changed(name) if name != ends else [])]
+                if name != ends:
+                    problems += [f"“{name}”: {problem}" for problem in _zone_changed(name)]
                 if running_note(name).get("applied") == _applied(settings.load(name), int(running[name])):
                     continue
-                problems += [f"“{name}”: {problem}" for problem in sync(name)]
+                before = running_note(name).get("folders", {})
+                found = sync(name)
+                if name == ends and any(isinstance(problem, AfterRestart) for problem in found):
+                    with lock(name):
+                        _remember_running(name, applied="again", folders=before)
+                    found = [problem for problem in found if not isinstance(problem, AfterRestart)]
+                problems += [f"“{name}”: {problem}" for problem in found]
             except KrabiceError as error:
-                problems.append(f"“{name}”: {error}\n  The last working settings stay in use.")
+                problems.append(f"“{name}”: {settings.still_working(name, error)}")
     return problems
 
 

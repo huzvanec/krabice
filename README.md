@@ -62,6 +62,8 @@ After a crash or a killed command, the next command tidies up what was left behi
 
 `krabice website open` starts the krabice if needed and shows T3 in your browser. `start` does the same without the browser.
 
+To use T3 in another browser, profile or private window, run `krabice website open --sign-in`. It opens nothing, and prints a sign-in link that works once, within 5 minutes.
+
 A krabice stops by itself after an hour without use. Change that with `krabice website idle 3h`, `1h30m` or `never`. The shortest time is 5 minutes. It counts as used while an agent works, or waits for your answer or for its own work in the background, T3 is open in a browser, something is connected to an opened port, or T3 has an active scheduled task. If you leave T3 open in a tab, the krabice keeps running. A server that an agent only left running in the background doesn't count.
 
 A krabice may use up to three quarters of this computer's memory, in whole GB, but at least 1 GB and at most 8 GB. Change that with `krabice website memory 4g`, `1500m` or `unlimited`. At the limit, a program in the krabice is ended, usually the one that uses the most memory, and your computer keeps working. The limit is for each krabice, so several large ones together can still fill the memory.
@@ -78,7 +80,7 @@ T3 also has a button **Stop krabice**, among the project's scripts. It stops the
 
 A krabice sees only the folders you add. They have the same path as on your computer. Add one with `krabice website folder add ~/code/docs --read-only`. Folders that usually hold logins, such as `~/.ssh` or `~/.claude`, are refused. Deleting a krabice never touches your project folders.
 
-If you remove a folder or make it read-only while the krabice runs, programs and containers that already use it keep their old access until they end. `krabice website restart` ends them all.
+If you remove a folder or make it read-only while the krabice runs, programs and containers that already use it keep their old access until they end. `krabice website restart` ends them all. Folders outside your home always change with a restart only.
 
 ## Network
 
@@ -174,7 +176,7 @@ add_nvidia_devices = true
 
 | Rule | What it changes in the krabice's container |
 | --- | --- |
-| `allow_setuid_programs` | Programs can have more rights than the agent that starts them, such as `newuidmap`. It leaves out `no-new-privileges` and allows `SETUID` and `SETGID`, but only to such programs |
+| `allow_setuid_programs` | Programs can have more rights than the agent that starts them, such as `newuidmap`. It leaves out `no-new-privileges` and allows `SETUID` and `SETGID`, but only to such programs. Debian's own, such as `su`, have no such rights in a krabice. A script can turn one on again with `chmod u+s` |
 | `allow_chroot_and_sethostname` | The kernel no longer refuses these two system calls to everyone. It still checks the rights of the caller |
 | `unmask_proc_and_sys` | `/proc` and `/sys` are shown without Podman's masks |
 | `add_tun_device` | `/dev/net/tun` is there, for programs that make a network of their own |

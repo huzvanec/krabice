@@ -81,6 +81,11 @@ def test_rights(world, name):
     assert "CHANGED" not in result.stdout and "uid=0" not in result.stdout
 
 
+def test_no_program_of_the_base_runs_as_root(world, name):
+    """It couldn't here anyway, but a bundle may loosen that."""
+    assert world.agent(name, "test -x /usr/bin/su && find /usr -xdev -type f -perm /6000").stdout == ""
+
+
 def test_admin_shell(world, name):
     result = world.admin(name, "id -u; apt-get update -qq && apt-get install -y -qq hello >/dev/null 2>&1; hello; "
                                "mount -t tmpfs x /mnt && echo MOUNTED; grep CapEff /proc/self/status")

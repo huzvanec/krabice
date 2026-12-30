@@ -7,6 +7,8 @@ krabice (0.2.0) trixie; urgency=medium
   * Own bundles can loosen the same restrictions, under [container].
   * Install and remove several Debian packages at once.
   * Use the computer's time zone in every krabice.
+  * Scheduled tasks in T3 with a fixed time now follow that time zone instead
+    of UTC.
   * In new krabice, T3 starts worktrees from the local branch and doesn't ask
     for a GitHub star.
   * Warn in the root shell that changes may be lost.
@@ -14,10 +16,15 @@ krabice (0.2.0) trixie; urgency=medium
   * Never delete only a part of a project copy with "clean", if it has folders
     that the agent can't read or change, such as the data of a database.
   * Say that running programs keep their access to a folder until a restart.
-  * Don't stop a krabice in "update" that can't start again afterwards.
+  * Check the settings before "update" and "restart" stop a krabice, and say
+    so if it stays stopped afterwards.
+  * On the screen, show the agents' unfinished work before the question whether
+    to delete a krabice, and the script of an own bundle before it runs.
   * Keep the newest backups after a change of the time zone, and show them in
     the right order.
   * Keep the browser's messages out of the terminal.
+  * "open --sign-in" gives the sign-in link instead of using it up in the default
+    browser, so it works in any browser.
   * Don't leave a file "oom" behind when a krabice reaches its memory limit.
 
  -- Jeme Studios <studios@jeme.cz>  Tue, 29 Dec 2026 23:55:47 +0000

@@ -21,7 +21,7 @@ def created(app, tmp_path, monkeypatch):
 
 
 def usual(tmp_path):
-    return {"folder": short(tmp_path / "code/My Project"), "name": "my-project", "agents": ["claude"], "bundles": ["python", "web"],
+    return {"folder": short(tmp_path / "code/My Project"), "name": "my-project", "agents": ["claude"], "bundles": ["python", "web"], "agreed": set(),
             "network": network.PUBLIC_ONLY, "idle": "1h", "git_name": "my-project agent", "git_email": "agent@my-project.invalid"}
 
 
@@ -110,6 +110,27 @@ def test_other_answers(app, created):
         answers = created[0]
         assert answers["agents"] == [] and answers["bundles"] == ["web"] and answers["idle"] == "30m"
         assert answers["network"] == {**network.PUBLIC_ONLY, "internet": False, "computer": True, "allowed": ["github.com"], "blocked": ["bad.example"]}
+    drive(app, steps)
+
+
+def test_podman_warns_as_soon_as_it_is_ticked(app, created):
+    async def steps(press, pilot):
+        def ticked():
+            return "podman" in app.screen.query_one("SelectionList").selected
+
+        await press("n", *["enter"] * 5)
+        await press(*["down"] * [bundle.key for bundle in bundles.software()].index("podman"), "space")
+        assert "The bundle Podman loosens the restrictions" in text(app) and "Cancel" in text(app) and "Add anyway" in text(app)
+        await press("enter")  # Cancel comes first
+        assert not ticked()
+        await press("space", "escape")
+        assert not ticked()
+        await press("space", "down", "enter")
+        assert ticked()
+        await press("space")  # no warning when it loses its tick
+        assert isinstance(app.screen, Several) and not ticked()
+        await press("space", "down", "enter", *["enter"] * 5)
+        assert created[0]["bundles"] == ["python", "web", "podman"] and created[0]["agreed"] == {"podman"}
     drive(app, steps)
 
 

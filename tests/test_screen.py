@@ -1,10 +1,10 @@
 """The pages of the screen."""
 
 import pytest
-from screen_app import ROWS, app, drive, text  # noqa: F401
+from screen_app import ROWS, WORK, app, drive, text  # noqa: F401
 from textual.widgets import Tabs
 
-from krabice import cli, common, containers, network, questions, screen, settings
+from krabice import bundles, cli, common, containers, network, questions, screen, settings
 from krabice.cli import dispatch as real_dispatch
 from krabice.common import KrabiceError
 from krabice.questions import Choose, Message
@@ -71,7 +71,7 @@ def test_tabs_and_changes(app):
         await press("right", "enter")
         assert app.typed.pop() == ["touchpad", "backup", "on"]
         await press("right")
-        assert "Open in another browser" in text(app) and "Save as default for new krabice" in text(app)
+        assert "Sign in with another browser" in text(app) and "Save as default for new krabice" in text(app)
         await press("right")
         assert "agent@touchpad.invalid" in text(app)
         await press("right")
@@ -405,4 +405,115 @@ def test_welcome_without_a_krabice(app, monkeypatch):
         app.refresh_now()
         await pilot.pause(0.3)
         assert isinstance(app.screen, screen.Home) and "exams" in text(app)
+    drive(app, steps)
+
+
+LEFT = {**WORK, "branch": "agent/hello", "unsaved": True, "lost": [], "closed": [], "broken": False}
+
+
+@pytest.mark.parametrize("copies", [1, 40])
+def test_delete_shows_what_is_lost_before_it_asks(app, monkeypatch, copies):
+    deleted = []
+    monkeypatch.setattr(cli, "dispatch", real_dispatch)
+    monkeypatch.setattr(containers, "unfinished_work", lambda name: [{**LEFT, "branch": f"agent/{number}"} for number in range(copies)])
+    monkeypatch.setattr(containers, "delete", deleted.append)
+
+    async def steps(press, pilot):
+        await press("enter")
+        app.screen.run_command("delete")
+        await pilot.pause(0.5)
+        if copies > 1:  # a page of its own, from the start
+            assert "agent/0:" in text(app) and "more below" in text(app) and "agent/39:" not in text(app) and "Delete the krabice" not in text(app)
+            await press(*["pagedown"] * 12)
+            assert "agent/39:" in text(app) and not deleted
+            await press("enter")
+        else:
+            assert "agent/0:" in text(app) and "committed will be lost" in " ".join(text(app).replace("│", "").split())
+        assert "Delete the krabice" in text(app) and "Yes" in text(app) and not deleted
+        await press("enter")  # No comes first
+        assert not deleted
+    drive(app, steps)
+
+
+def test_script_of_an_own_bundle_is_shown_before_it_runs(app, tmp_path, monkeypatch):
+    place = tmp_path / "bundles/mine"
+    place.mkdir(parents=True)
+    (place / "bundle.toml").write_text("name = 'Mine'\nscript = 'in.sh'\n")
+    (place / "in.sh").write_text("echo the first line\n" + "true\n" * 60 + "echo the last line\n")
+    monkeypatch.setattr(bundles, "PLACES", (tmp_path, bundles.PLACES[1]))
+    monkeypatch.setattr(cli, "dispatch", real_dispatch)
+    monkeypatch.setattr(containers, "add_bundle", lambda *_: pytest.fail("nobody agreed"))
+
+    async def steps(press, pilot):
+        await press("enter")
+        app.screen.run_command("bundle", "install", "mine")
+        await pilot.pause(0.5)
+        assert "The script of Mine" in text(app) and "echo the first line" in text(app) and "Run it?" not in text(app)
+        await press(*["pagedown"] * 8)
+        assert "echo the last line" in text(app)
+        await press("enter")
+        assert "Run it?" in text(app)
+        await press("enter")
+    drive(app, steps)
+
+
+@pytest.mark.parametrize("width", [44, 50, 63, 80, 120])
+def test_question_stays_in_sight(app, width):
+    """With a list of any length in any window: together, or the list first on a page of its own."""
+    question = "Delete the krabice “touchpad” with its conversations and settings? Your project folders stay.\n\n"
+
+    async def steps(press, pilot):
+        for height in (16, 20, 24, 30, 40):
+            await pilot.resize_terminal(width, height)
+            for number in (1, 3, 5, 8, 12, 20):
+                rows = "\n".join(f"  ~/code/touchpad, agent/{row}: changes that aren't committed will be lost and not merged, the branch stays in your project" for row in range(number))
+                app.do("Asking", lambda given: given.confirm(question + rows))
+                await pilot.pause(0.05)
+                if isinstance(app.screen, Message):
+                    assert "agent/0:" in text(app), (width, height, number)
+                    await pilot.press("enter")
+                    await pilot.pause(0.05)
+                else:
+                    assert "agent/0:" in text(app) and f"agent/{number - 1}:" in text(app), (width, height, number, text(app))
+                shown = text(app)
+                assert "Delete the" in shown and " No " in shown and " Yes " in shown, (width, height, number, shown)
+                await pilot.press("enter")
+                await pilot.pause(0.05)
+    drive(app, steps)
+
+
+def test_sign_in_link_for_another_browser(app, monkeypatch):
+    """The link stays in sight after copying it, and only opens in the default browser if the owner says so."""
+    link, browsed, copied, works = "http://touchpad.localhost:4101/pair#token=ABCDEFGH2345", [], [], []
+    monkeypatch.setattr(cli, "browse", lambda link: browsed.append(link) or bool(works))
+    monkeypatch.setattr(app, "copy_to_clipboard", copied.append)
+
+    async def steps(press, pilot):
+        def ask():
+            app.do("Opening", lambda given: given.hand_over("touchpad", link))
+
+        ask()
+        await pilot.pause(0.2)
+        assert link in text(app) and "works once" in text(app) and not browsed
+        await press("enter")
+        assert copied == [link] and not browsed
+        assert link in text(app) and "Copied, if your terminal allows it" in text(app) and " Close " in text(app)
+        await press("down", "enter")
+        assert browsed == [link] and link in text(app) and "No browser could be opened" in text(app)
+        works.append(True)
+        await press("enter")
+        assert len(browsed) == 2 and not isinstance(app.screen, Choose)
+        assert "T3 is open in your browser." in text(app) and "token" not in text(app)
+        ask()
+        await pilot.pause(0.2)
+        await press("escape")
+        assert len(browsed) == 2 and not isinstance(app.screen, Choose) and "token" not in text(app)
+    drive(app, steps)
+
+
+def test_menu_offers_a_sign_in_link(app):
+    async def steps(press, pilot):
+        await press("down", "enter", *["right"] * screen.TABS.index("T3"))
+        await press("end", "up", "enter")
+        assert app.typed.pop() == ["touchpad", "open", "--sign-in"]
     drive(app, steps)

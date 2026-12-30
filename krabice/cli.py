@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from krabice import bundles, completion, containers, folders, help, network, nvidia, podman, settings, setup, tools, update
-from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, listed, settings_file, short, show, size
+from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, expand, listed, settings_file, short, show, size
 from krabice.pick import pick, tick
 from krabice.sites import covers, parse_site
 
@@ -22,6 +22,8 @@ class Input:
         self.words: list[str] = []
         self.values: dict[str, str] = {}
         self.used: set[str] = set()
+        self.warned: list[str] = []
+        self.about = ""  # the krabice that the command is for
         self.before = None  # what has to happen first, once all words are known to be right
         left = list(words[1:] if words[:1] == ["--"] else words)
         while left:
@@ -88,7 +90,9 @@ class Input:
 
     def warn(self, problems: list[str]) -> None:
         for problem in problems:
-            self.tell(f"Note: {problem}")
+            if problem not in self.warned and f"“{self.about}”: {problem}" not in self.warned:  # the look at all krabice found it already
+                self.tell(f"Note: {problem}")
+            self.warned.append(problem)
 
     def ask(self, question: str, default: str) -> str:
         return (input(f"{question} [{default}]: ").strip() or default) if self.interactive else default
@@ -96,11 +100,15 @@ class Input:
     def tick(self, question: str, options: list[str]) -> list[int]:
         return tick(question, options)
 
+    def read(self, title: str, text: str) -> None:
+        """Something the owner needs to read before the next question."""
+        self.tell(f"{title}:\n{text}")
+
     def confirm(self, question: str, no: str = "No", yes: str = "Yes") -> bool:
         if "--yes" in self.options:
             return True
         if not self.interactive:
-            raise KrabiceError(f"{question} Nothing was changed. Add --yes to agree.")
+            raise KrabiceError(question + ("\n" if "\n" in question else " ") + "Nothing was changed. Add --yes to agree.")
         return pick(question, [no, yes]) == 1
 
     def sign_in(self, bundle: bundles.Bundle) -> None:
@@ -112,6 +120,13 @@ class Input:
             self.tell(f"Open this address in your browser: {link}")
         else:
             self.tell(f"T3 is open in your browser: {link.partition('/pair')[0]}")
+
+    def hand_over(self, name: str, link: str) -> None:
+        """Give the owner a sign-in link for a browser of their choice. Opening it anywhere else would use it up."""
+        self.tell(f"Open this address in the browser that you want to sign in. {LINK_LIMITS}\n{link}")
+
+
+LINK_LIMITS = "It works once, within 5 minutes."  # T3's default for `t3 pair`
 
 
 def browse(link: str) -> bool:
@@ -226,13 +241,17 @@ def allow_folder(path: Path, given: Input) -> None:
         raise Declined()
 
 
-def allow_rules(chosen: list[bundles.Bundle], given: Input, question: str) -> None:
+def rules_warning(chosen: list[bundles.Bundle]) -> str:
     names = listed([f"{'the agent' if bundle.agent else 'the bundle'} {bundle.name}" for bundle in chosen])
     rules = set().union(*(bundle.rules for bundle in chosen))
     dangers = ["kernel vulnerabilities"] * bool(rules - {"add_nvidia_devices"})
     dangers += ["vulnerabilities in NVIDIA's driver"] * ("add_nvidia_devices" in rules)
-    if not given.confirm(f"{names[0].upper()}{names[1:]} {'loosens' if len(chosen) == 1 else 'loosen'} the restrictions inside this krabice.\n"
-                         f"The krabice remains safe, but it's less protected against {listed(dangers)}.\n{question}"):
+    return (f"{names[0].upper()}{names[1:]} {'loosens' if len(chosen) == 1 else 'loosen'} the restrictions inside this krabice.\n"
+            f"The krabice remains safe, but it's less protected against {listed(dangers)}.")
+
+
+def allow_rules(chosen: list[bundles.Bundle], given: Input, question: str) -> None:
+    if not given.confirm(f"{rules_warning(chosen)}\n{question}"):
         raise Declined()
 
 
@@ -254,9 +273,9 @@ def allow_start(name: str, given: Input) -> None:
     allow_new_rules(name, given)
 
 
-def allow_bundle(bundle: bundles.Bundle, given: Input) -> str:
-    """Ask what a bundle needs from the owner. Returns the folder it uses, if any."""
-    if bundle.rules:
+def allow_bundle(bundle: bundles.Bundle, given: Input, agreed: bool = False) -> str:
+    """Ask what a bundle needs from the owner. Returns the folder it uses, if any. With `agreed`, its rules are allowed already."""
+    if bundle.rules and not agreed:
         allow_rules([bundle], given, "Install it?")
     if "add_nvidia_devices" in bundle.rules:
         nvidia.prepare_devices()  # say now what is missing, not at the next start
@@ -284,7 +303,7 @@ def proposal(name: str = "", folder: str = "") -> dict:
     usual = settings.defaults()
     return {
         "folder": folder, "name": name or suggest_name(folder), "agents": usual["agents"],
-        "bundles": usual["software"]["bundles"],
+        "bundles": usual["software"]["bundles"], "agreed": set(),
         "network": usual["network"], "idle": usual["idle"],
         "git_name": usual["git"]["name"], "git_email": usual["git"]["email"],
     }
@@ -333,7 +352,7 @@ def create(answers: dict, given: Input) -> None:
         path = Path(answers["folder"]).expanduser()
         allow_folder(path, given)
     chosen = [bundles.load(key) for key in (*answers["agents"], *answers["bundles"])]
-    places = {bundle.key: place for bundle in chosen if (place := allow_bundle(bundle, given))}
+    places = {bundle.key: place for bundle in chosen if (place := allow_bundle(bundle, given, bundle.key in answers["agreed"]))}
     containers.create(name, path, answers["network"], answers["idle"], answers["git_name"] or f"{name} agent",
                  answers["git_email"] or f"agent@{name}.invalid", answers["agents"], answers["bundles"], places)
     containers.agree_to_rules(name, set().union(*(bundle.rules for bundle in chosen)))
@@ -397,7 +416,10 @@ def open_krabice(name: str, given: Input) -> None:
     allow_start(name, given)
     link, problems = containers.open_krabice(name, sign_in)
     given.warn(problems)
-    given.visit(name, link)
+    if sign_in:
+        given.hand_over(name, link)
+    else:
+        given.visit(name, link)
 
 
 def start_krabice(name: str, given: Input) -> None:
@@ -435,8 +457,12 @@ def restart(name: str, given: Input) -> None:
                      "except in the home folder.")
         if not given.confirm(f"Restart “{name}”?\n{text}"):
             raise Declined(f"“{name}” keeps running.")
+        containers.check_start(name, settings.load_working(name))  # if this fails, it keeps running
         containers.stop(name)
-    link, problems = containers.open_krabice(name, link=False)
+    try:
+        link, problems = containers.open_krabice(name, link=False)
+    except KrabiceError as error:
+        raise KrabiceError(f"{error}\n  “{name}” is stopped now. Start it with: krabice {name} start") from None
     given.warn(problems)
     given.tell(f"“{name}” is running again. T3 is at {link}")
 
@@ -471,16 +497,19 @@ def edit(name: str, given: Input) -> None:
 
 def delete(name: str, given: Input) -> None:
     given.done(f"{name} delete")
-    work = containers.unfinished_work(name)
+    work, lines = containers.unfinished_work(name), []
     if work is None:
-        given.tell("krabice couldn't check whether agents left unfinished work in this krabice.")
+        lines.append("krabice couldn't check whether agents left unfinished work in this krabice.")
     for copy in work or []:
-        given.tell(f"  {short(copy['project'])}, {copy['branch']}: " + " and ".join(
+        lines.append(f"  {short(copy['project'])}, {copy['branch']}: " + " and ".join(
             text for text, true in (("changes that aren't committed will be lost", copy["unsaved"]),
                                     ("not merged, the branch stays in your project", not copy["merged"]),
                                     (f"files that aren't in Git will be lost:\n{lost_files(copy) if copy['lost'] else ''}", copy["lost"]),
                                     (f"folders that krabice can't look into will be lost:\n{closed_folders(copy)}", copy["closed"])) if true))
-    if not given.confirm(f"Delete the krabice “{name}” with its conversations and settings? Your project folders stay."):
+    if "--yes" in given.options and lines:
+        given.tell("\n".join(lines))
+    # In the question itself: the screen shows everything else only when the command has ended.
+    if not given.confirm("\n".join([f"Delete the krabice “{name}” with its conversations and settings? Your project folders stay.", *([""] + lines if lines else [])])):
         raise Declined("Nothing was deleted.")
     containers.delete(name)
     given.tell(f"“{name}” is deleted. Your project folders are untouched.")
@@ -493,7 +522,12 @@ def lost_files(copy: dict) -> str:
 
 
 def closed_folders(copy: dict) -> str:
-    return "\n".join(f"  {folder}" for folder in copy["closed"])
+    return "\n".join(f"  {folder['name']}" for folder in copy["closed"])
+
+
+def open_folders(copy: dict) -> str:
+    """The commands that make a closed copy possible to delete. Only the agent's own folders can be opened up."""
+    return "\n".join(f"  {'chmod -R u+rwX' if folder['own'] else 'podman unshare rm -r'} {shlex.quote(str(Path(copy['path'], folder['name'])))}" for folder in copy["closed"])
 
 
 def clean(name: str, given: Input) -> None:
@@ -541,7 +575,7 @@ def clean(name: str, given: Input) -> None:
         reason = ("an agent uses it" if copy["busy"] else "it has changes that aren't committed" if copy["unsaved"]
                   else f"{copy['commits']} commit{'s aren' if copy['commits'] != 1 else ' isn'}'t merged" if not copy["merged"]
                   else "the agent can't fully read or change these folders, so it could only be deleted in part:\n"
-                       f"{closed_folders(copy)}\n  If a container made them, delete them first in T3's terminal: podman unshare rm -r <folder>" if copy["closed"]
+                       f"{closed_folders(copy)}\nIf you don't need them any more, run this in T3's terminal, and then clean again:\n{open_folders(copy)}" if copy["closed"]
                   else "you chose to keep it" if given.interactive and copy["path"] not in chosen
                   else f"these files aren't in Git and would be lost:\n{lost_files(copy)}" if copy["lost"] else "Git refused to delete it")
         given.tell(f"Kept T3's copy “{label(copy)}”, because {reason}")
@@ -584,13 +618,6 @@ def memory_limit(name: str, limit: str) -> str:
     return f"“{name}” has no memory limit." if shown == "unlimited" else f"The memory limit of “{name}” is {shown}."
 
 
-def still_open(name: str) -> str:
-    """A running program keeps the folder the way it was when it opened it. That can't be taken back from outside."""
-    if not containers.is_open(name, podman.inspect(name)):
-        return ""
-    return f" Programs and containers that already use it keep their old access until they end. To be sure, run: krabice {name} restart"
-
-
 def folder(name: str, given: Input) -> None:
     if not given.words:
         given.done(f"{name} folder")
@@ -598,22 +625,24 @@ def folder(name: str, given: Input) -> None:
         return
     action, usage = given.choose(f"{name} folder", {"add": "<folder> [--read-only]", "remove": "<folder>"})
     path = Path(given.take(usage))
+
+    def waits(shown: str) -> bool:
+        return containers.folder_waits(name, expand(shown))
+
     if action == "add":
         readonly = given.option("--read-only")
         folders.check_folder(path)
         given.done(usage)
         if not readonly:
             allow_folder(path, given)
-        before = {entry["path"]: entry["readonly"] for entry in settings.load(name).folders}
         shown = containers.add_folder(name, path, readonly)
         given.warn(containers.sync(name))
-        less = readonly and before.get(str(folders.check_folder(path))) is False
-        given.tell(f"{shown} is now in “{name}”, {'read-only' if readonly else 'writable'}.{still_open(name) if less else ''}")
+        given.tell(f"{shown} {'will be' if waits(shown) else 'is now'} in “{name}”, {'read-only' if readonly else 'writable'}{', after a restart' if waits(shown) else ''}.")
     else:
         given.done(usage)
         shown = containers.remove_folder(name, path)
         given.warn(containers.sync(name))
-        given.tell(f"{shown} is no longer in “{name}”.{still_open(name)}")
+        given.tell(f"{shown} is removed from “{name}”. That applies after a restart." if waits(shown) else f"{shown} is no longer in “{name}”.")
 
 
 def number(typed: str) -> int:
@@ -742,7 +771,7 @@ def bundle(name: str, given: Input) -> None:
         chosen, known = settings.load_working(name)["software"]["bundles"], bundles.software()
         for title, found in ((f"Bundles in “{name}”", [one for one in known if one.key in chosen]),
                              ("Others that you can install", [one for one in known if one.key not in chosen])):
-            rows(given, title, [(one.key, one.name, one.about) for one in found])
+            rows(given, title, [(one.key, one.name, one.contents) for one in found])
         return
     action, usage = given.choose(f"{name} bundle", {"install": "<bundle>", "remove": "<bundle>"})
     key = given.take(usage)
@@ -759,7 +788,7 @@ def bundle(name: str, given: Input) -> None:
     given.done(usage)
     place = allow_bundle(chosen, given)
     if chosen.own and chosen.script and not chosen.shared:
-        given.tell(chosen.script_text)
+        given.read(f"The script of {chosen.name}", chosen.script_text)
         if not given.confirm("This script runs as root inside the krabice, which can see its folders and logins. Run it?"):
             raise Declined()
     later = containers.needs_other_container(name, chosen, place)
@@ -916,7 +945,7 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
             given.before = containers.sync_all
             show_one(first, given)
         return
-    action = given.words.pop(0)
+    action, given.about = given.words.pop(0), first
     if action not in ACTIONS:
         raise KrabiceError(f"A krabice can't do “{action}”.{closest(action, ACTIONS)} See all commands with: krabice help")
     if action in ("stop", "restart"):

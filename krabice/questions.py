@@ -66,7 +66,7 @@ def shown_name(bundle: bundles.Bundle) -> Text:
 def with_contents(found: list[bundles.Bundle]) -> list[tuple[str, Text]]:
     """Bundles to choose from, in two columns: the name, and what is in it."""
     width = max((len(bundle.name) for bundle in found), default=0) + 2
-    return [(bundle.key, Text(bundle.name.ljust(width)).append(bundle.about, "dim").append("  added by you" if bundle.own else "", "dim")) for bundle in found]
+    return [(bundle.key, Text(bundle.name.ljust(width)).append(bundle.contents, "dim").append("  added by you" if bundle.own else "", "dim")) for bundle in found]
 
 
 def add_your_own(kind: str) -> str:
@@ -131,8 +131,20 @@ class Dialog(ModalScreen):
 class Message(Dialog):
     """Something to read. Lines that start with two spaces are commands to type, so they stand out."""
 
-    BINDINGS = [Binding("enter", "back", "Close")]
+    BINDINGS = [Binding("enter", "back", "Close"), Binding("up", "scroll(-1)", "Up"), Binding("down", "scroll(1)", "Down"),
+                Binding("pageup", "scroll(-10)", "Page up"), Binding("pagedown,space", "scroll(10)", "Page down")]
     KEYS = "Enter close"
+
+    def on_mount(self) -> None:
+        self.call_after_refresh(self.tell_about_more)
+
+    def tell_about_more(self) -> None:
+        frame = self.query_one("#dialog")
+        if frame.max_scroll_y > 0:
+            frame.border_subtitle = "↑↓ scroll, there is more below"
+
+    def action_scroll(self, lines: int) -> None:
+        self.query_one("#dialog").scroll_relative(y=lines, animate=False)
 
     def content(self) -> ComposeResult:
         text = Text()
@@ -224,20 +236,27 @@ class Write(Dialog):
 
 
 class Several(Dialog):
-    """Several of a few options. `careful` has what to say before some of them lose their tick."""
+    """Several of a few options. `careful` has what to say before some of them lose their tick,
+    and `risky` before some get one. `agreed` collects the risky ones that the owner agreed to."""
 
     BINDINGS = [Binding("enter", "done", "Continue", priority=True)]
 
-    def __init__(self, title: str, options: list[tuple[str, str]], chosen: list[str], help: str = "", careful: dict[str, str] | None = None):
+    def __init__(self, title: str, options: list[tuple[str, str]], chosen: list[str], help: str = "", careful: dict[str, str] | None = None,
+                 risky: dict[str, str] | None = None, agreed: set[str] | None = None):
         super().__init__(title, help, "↑↓ move   Space select   Enter continue   Esc back")
         self.options, self.chosen, self.careful = options, chosen, careful or {}
+        self.risky, self.agreed = risky or {}, set() if agreed is None else agreed
 
     def content(self) -> ComposeResult:
         yield SelectionList(*(Selection(label if isinstance(label, Text) else Text(label), value, value in self.chosen) for value, label in self.options))
 
     def on_selection_list_selection_toggled(self, event) -> None:
         menu, value = event.selection_list, event.selection.value
-        if value in menu.selected or value not in self.careful:
+        if value in menu.selected:
+            if value in self.risky:
+                self.ask_about_risk(menu, value)
+            return
+        if value not in self.careful:
             return
 
         def use(answer) -> None:
@@ -246,6 +265,15 @@ class Several(Dialog):
 
         label = str(dict(self.options)[value]).partition("  ")[0]
         self.app.push_screen(yes_or_no(f"Leave out {label}?\n{self.careful[value]}"), use)
+
+    def ask_about_risk(self, menu: SelectionList, value: str) -> None:
+        def use(answer) -> None:
+            if answer is True:
+                self.agreed.add(value)
+            else:
+                menu.deselect(value)
+
+        self.app.push_screen(yes_or_no(self.risky[value], "Cancel", "Add anyway"), use)
 
     def action_done(self) -> None:
         picked = self.query_one(SelectionList).selected
@@ -413,7 +441,7 @@ async def sign_in_now(app, chosen: list[str], frame: str):
 
 async def new_krabice(app, answers: dict) -> dict | None:
     """Ask everything about a new krabice. Every question has an answer, so Enter through all of them works."""
-    answers, named = dict(answers), answers["name"] != cli.suggest_name(answers["folder"])
+    answers, named = {**answers, "agreed": set()}, answers["name"] != cli.suggest_name(answers["folder"])
 
     def folder():
         known = Path(answers["folder"]).expanduser()
@@ -431,7 +459,9 @@ async def new_krabice(app, answers: dict) -> dict | None:
                                         + add_your_own("agents"))),
         ("bundles", lambda: Several("Which software does it need?", with_contents(bundles.software()),
                                     answers["bundles"], help=f"{ALWAYS} You can add and remove software at any time. {add_your_own('bundles')}",
-                                    careful={bundle.key: bundle.warning for bundle in bundles.software() if bundle.warning})),
+                                    careful={bundle.key: bundle.warning for bundle in bundles.software() if bundle.warning},
+                                    risky={bundle.key: cli.rules_warning([bundle]) for bundle in bundles.software() if bundle.rules},
+                                    agreed=answers["agreed"])),
         ("network", lambda: Reach("What may it reach in the network?", answers["network"])),
         ("idle", lambda: Limit("idle", answers["idle"])),
         ("git_name", lambda: Write("The agent's name in Git", answers["git_name"] or f"{answers['name']} agent",

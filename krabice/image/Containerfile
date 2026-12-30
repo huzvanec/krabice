@@ -8,7 +8,10 @@ RUN set -e; \
       ca-certificates curl wget git ripgrep tree gawk patch jq less file zip unzip xz-utils \
       procps python3 dnsmasq-base nftables libatomic1 python3-venv; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/*.log /var/log/apt /usr/share/doc/* /usr/share/man/*; \
-    mkdir -p /usr/share/man/man1 /usr/share/man/man7  # Java's package needs these folders, and Node.js needs libatomic1
+    mkdir -p /usr/share/man/man1 /usr/share/man/man7; \
+    find /usr -xdev -type f -perm /6000 -exec chmod ug-s {} +
+# Java's package needs the folders for manuals, and Node.js needs libatomic1. The last line is for krabice with looser
+# rules, where su, mount and similar programs could run as root. A bundle that needs one can turn it on again.
 
 COPY policy.json /etc/t3code/policy.json
 COPY about.md /etc/krabice/about.md

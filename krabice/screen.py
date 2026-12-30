@@ -1,5 +1,6 @@
 """The screen. It shows the krabice, and runs the same commands as the terminal."""
 
+import textwrap
 import time
 from collections import deque
 from concurrent.futures import CancelledError, Future
@@ -77,7 +78,16 @@ class Questions(cli.Input):
             raise Declined("Nothing was deleted.")
         return [int(number) for number in answer]
 
+    def read(self, title: str, text: str) -> None:
+        self.app.wait_for(Message(title, text))
+
     def confirm(self, question: str, no: str = "No", yes: str = "Yes") -> bool:
+        title, _, rest = question.partition("\n")
+        width = min(self.app.size.width, 80) - 5  # without the frame and a scroll bar
+        lines = sum(len(textwrap.wrap(line, width, break_on_hyphens=False)) or 1 for line in question.splitlines())
+        if rest and lines + 12 > self.app.size.height:  # the question would be out of sight. The rest of the dialog has 12 lines
+            self.read("Read this first", rest.strip("\n"))
+            question = title
         return self.app.wait_for(yes_or_no(question, no, yes)) is True
 
     def sign_in(self, bundle) -> None:
@@ -88,6 +98,23 @@ class Questions(cli.Input):
             self.tell("T3 is open in your browser.")
         else:
             self.app.wait_for(Message(f"“{name}” is running", f"Open this address in your browser:\n\n{link}"))
+
+    def hand_over(self, name: str, link: str) -> None:
+        options = [("copy", "Copy the link"), ("open", "Open in my default browser"), ("close", "Close")]
+        note, answer = "", None
+        while True:  # the link stays in sight, because not every terminal lets a program copy
+            help = f"Open this address in the browser that you want to sign in. {cli.LINK_LIMITS}\n\n{link}" + (f"\n\n{note}" if note else "")
+            answer = self.app.wait_for(Choose(f"Sign in to “{name}” with another browser", options, answer, help))
+            if answer == "copy":
+                self.app.call_from_thread(self.app.copy_to_clipboard, link)
+                note = "Copied, if your terminal allows it. If not, select the link with the mouse. Many terminals need Shift for that."
+            elif answer == "open":
+                if cli.browse(link):
+                    self.tell("T3 is open in your browser.")
+                    return
+                note = "No browser could be opened."
+            else:
+                return
 
 
 class Activity(Static):
@@ -517,7 +544,7 @@ class One(Page):
     @staticmethod
     def contents_of(key: str) -> str:
         try:
-            return bundles.load(key).about
+            return bundles.load(key).contents
         except KrabiceError:
             return "its description is missing"
 
@@ -650,7 +677,7 @@ class One(Page):
                 Choose("T3's theme", THEMES, t3["theme"]), lambda theme: self.change("t3.theme", theme))),
             self.pair("Address", containers.address(self.krabice, t3["port"])),
             self.heading("Actions"),
-            self.pair("Open in another browser", Text("with a new sign-in link", "dim"), lambda: self.run_command("open", "--sign-in"), width=32),
+            self.pair("Sign in with another browser", Text("with a new link", "dim"), lambda: self.run_command("open", "--sign-in"), width=32),
             self.pair("Save as default for new krabice", Text("T3's settings, without logins", "dim"), lambda: self.app.do("Saving T3's settings", self.save_t3), width=32),
         ]
 

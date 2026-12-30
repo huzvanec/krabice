@@ -62,11 +62,11 @@ def closed(path):
                 shut = not os.access(place, os.R_OK | os.X_OK)
                 fixed = not os.access(place, os.W_OK) or about.st_mode & stat.S_ISVTX and about.st_uid != os.geteuid()
                 if shut or fixed and os.listdir(place):
-                    found.append(os.path.relpath(place, path) + "/")
+                    found.append({"name": os.path.relpath(place, path) + "/", "own": about.st_uid == os.geteuid()})
                     folders.remove(name)
             except OSError:
                 pass  # deleted meanwhile
-    return sorted(found)
+    return sorted(found, key=lambda folder: folder["name"])
 
 
 def bytes_of(files):

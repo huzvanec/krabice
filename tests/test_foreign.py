@@ -11,6 +11,17 @@ def get(port, host="127.0.0.1"):
     return run("curl", "-g", "-s", "-m", "4", f"http://{host}:{port}/hostname").stdout
 
 
+def answers(other, port, host="127.0.0.1"):
+    """Whether the other container's web server can be reached. Rarely it can't, so the failed test shows more then."""
+    if wait_until(lambda: get(port, host) == "theirs\n"):
+        return True
+    for command in (f"curl -g -v -m 4 http://{host}:{port}/hostname", f"podman ps -a --filter name={other}", f"podman logs {other}",
+                    f"podman exec {other} curl -s -m 4 http://127.0.0.1/hostname", f"ss -ltnp 'sport = :{port}'", "ip -brief address"):
+        shown = run("sh", "-c", command)
+        print(f"$ {command}\n{shown.stdout}{shown.stderr}")
+    return False
+
+
 @contextmanager
 def server(foreign, address, port):
     """Somebody else's container with a web server, published on the computer."""
@@ -37,7 +48,7 @@ def test_a_foreign_container_took_the_port_of_t3(world, foreign, ports):
     world.krabice(name, "stop")
     port = int(re.search(r"port = (\d+)", world.settings(name).read_text())[1])
     with server(foreign, "127.0.0.1", port) as other:
-        assert wait_until(lambda: get(port) == "theirs\n")
+        assert answers(other, port)
         text = world.krabice(name, "open", ok=False).text
         assert f"Port {port} is used by the container “{other}”" in text and not world.running(name)
         assert get(port) == "theirs\n"
@@ -49,7 +60,7 @@ def test_a_foreign_container_uses_the_number(world, foreign, ports, address):
     name, port = ports
     with server(foreign, address, port) as other:
         host = address.replace("0.0.0.0", "127.0.0.1")
-        assert wait_until(lambda: get(port, host) == "theirs\n")
+        assert answers(other, port, host)
         assert f"http://localhost:{port + 1}\n" in world.krabice(name, "port", "add", str(port)).stdout  # the next free one
         world.krabice(name, "port", "remove", str(port))
         assert "already used" in world.krabice(name, "port", "add", str(port), "--as", str(port), ok=False).text
@@ -63,7 +74,7 @@ def test_a_foreign_container_uses_the_number(world, foreign, ports, address):
         run("podman", "stop", other)
         assert f"http://localhost:{port + 1}\n" in world.krabice(name, "port", "add", str(port)).stdout  # it needs it again later
         world.krabice(name, "port", "remove", str(port))
-        assert run("podman", "start", other).returncode == 0 and wait_until(lambda: get(port, host) == "theirs\n")
+        assert run("podman", "start", other).returncode == 0 and answers(other, port, host)
 
 
 def test_a_foreign_container_as_host_port(world, foreign, ports):

@@ -272,6 +272,11 @@ def remember(name: str) -> None:
     write_file(_last_good(name), settings_file(name).read_text(), f"Keep a copy of the settings of “{name}”, because they work")
 
 
+def still_working(name: str, error: Exception) -> str:
+    """The same words everywhere, so the owner doesn't read them twice."""
+    return f"{error}\n  The last working settings stay in use. Change them with: krabice {name} edit"
+
+
 def load_working(name: str) -> Settings:
     """The settings, or the last working ones together with a warning."""
     try:
@@ -282,7 +287,7 @@ def load_working(name: str) -> Settings:
         except (KrabiceError, OSError):
             raise error from None
         values["t3"]["name"] = values["t3"]["name"] or name
-        return Settings(name, values, [f"{error}\n  Using the last working settings until it is fixed: krabice {name} edit"])
+        return Settings(name, values, [still_working(name, error)])
 
 
 def defaults() -> dict:
