@@ -559,20 +559,26 @@ def connect_folders(name: str, values: settings.Settings) -> list[str]:
     return [*bad.values(), *mount(name, list(unique.values()))]
 
 
-def prepare(name: str, values: settings.Settings, image: str = "") -> int:
-    """Start the container with its protections and tools, but don't let T3 start yet. With `image` it is a new one."""
+def check_start(name: str, values: settings.Settings) -> None:
+    """Everything about a start that can be known before, also while the krabice still runs."""
     if problems := check_folders(values):
         raise _folder_problem(name, problems.values())
     if new_rules(name, values):
         raise KrabiceError(f"A bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} restart")
     for bundle in tools.chosen(values):
         tools.fill(bundle)
+    connections(values)  # a bundle's own folder can be missing
     if other := host_ports(except_for=name).get(values["t3"]["port"]):
         raise KrabiceError(
             f"Port {values['t3']['port']} is a host port of “{other}”, which could open the page of T3 there. "
             f"Remove it with: krabice {other} host-port remove {values['t3']['port']}\n"
             f"  Or change “port” under [t3] with: krabice {name} edit"
         )
+
+
+def prepare(name: str, values: settings.Settings, image: str = "") -> int:
+    """Start the container with its protections and tools, but don't let T3 start yet. With `image` it is a new one."""
+    check_start(name, values)
     if not port_becomes_free(values["t3"]["port"]):
         raise KrabiceError(
             f"Port {values['t3']['port']} is used by {who_uses(values['t3']['port'])}. Stop that, "

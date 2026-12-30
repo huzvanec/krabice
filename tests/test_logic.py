@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, containers, folders, help, network, podman, settings, bundles, tools
+from krabice import cli, common, containers, folders, help, network, podman, settings, bundles, tools, update
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -1007,3 +1007,36 @@ def test_looser_rules_are_asked_for_when_it_has_to_start(one, monkeypatch):
     with pytest.raises(KrabiceError, match="You haven't agreed"):
         cli.dispatch(["touchpad", "restart"])  # this one makes a new container
     assert not one.done
+
+
+@pytest.mark.parametrize("text, told", [
+    ("[container]\nadd_tun_device = true\n", "haven't agreed"), ("nonsense = 1\n", "nonsense"), (None, "no agent or bundle"),
+    ("[folder]\nplaces = []\n", "needs a folder"), ("", ""),
+])
+@pytest.mark.parametrize("running", [True, False])
+def test_update_checks_before_it_stops(one, text, told, running, monkeypatch):
+    """What can't start again keeps running, with its old version."""
+    monkeypatch.setattr(update, "lock", lambda name: contextlib.nullcontext())
+    monkeypatch.setattr(containers, "start", lambda name, values, image: one.done.append("start"))
+    one.running = running
+    if text is not None:
+        one.bundle(text)
+    if not told:
+        assert update.update_one("touchpad", "base") and one.done == ["stop", "start"] + ["stop"] * (not running)
+        return
+    with pytest.raises(KrabiceError, match=told) as error:
+        update.update_one("touchpad", "base")
+    assert not one.done and "stopped now" not in str(error.value)
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_failed_update_says_that_the_krabice_is_off(one, running, monkeypatch):
+    def fails(*_):
+        raise KrabiceError("T3 didn't start.")
+    monkeypatch.setattr(update, "lock", lambda name: contextlib.nullcontext())
+    monkeypatch.setattr(containers, "start", fails)
+    one.running = running
+    one.bundle("")
+    with pytest.raises(KrabiceError, match="T3 didn't start") as error:
+        update.update_one("touchpad", "base")
+    assert ("It is stopped now. Start it with: krabice touchpad start" in str(error.value)) == running
