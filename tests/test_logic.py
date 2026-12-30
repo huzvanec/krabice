@@ -332,6 +332,8 @@ def test_backups_after_a_flight_to_the_west(tmp_path, monkeypatch):
             os.utime(file, (1700000000 + hour * 3600,) * 2)
     assert [file.name for file in tools.too_many_backups("touchpad", 1)] == ["site-aaaaaa-20261230-063320.bundle", "site-aaaaaa-20261230-073320.bundle"]
     assert tools.t3_backups("touchpad")[0]["file"].name == "t3-20261230-013320.tar.gz"
+    shown = tools.backups("touchpad", [])
+    assert [one["file"].name[-13:-7] for one in shown] == ["013320", "073320", "063320"] and [one["time"] for one in shown] == [1700007200, 1700003600, 1700000000]
     (tmp_path / "t3").mkdir()
     monkeypatch.setattr(tools.time, "strftime", lambda form: "20261230-003320")
     made = tools.back_up_t3("touchpad", tmp_path / "t3")

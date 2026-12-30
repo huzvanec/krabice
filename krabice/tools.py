@@ -345,11 +345,10 @@ def _label(project: str) -> str:
 def backups(name: str, projects) -> list[dict]:
     """The saved commits of each project, the newest first. `projects` are the known ones, by path."""
     known, found = {_label(project): short(project) for project in projects}, []
-    for file in (BACKUPS / name).glob("*.bundle"):
-        label, day, clock = file.stem.rsplit("-", 2)
-        found.append({"project": known.get(label, label.rpartition("-")[0]), "file": file, "size": file.stat().st_size,
-                      "time": time.mktime(time.strptime(day + clock, "%Y%m%d%H%M%S"))})
-    return sorted(found, key=lambda one: (one["project"], -one["time"]))
+    for file in reversed(_oldest_first((BACKUPS / name).glob("*.bundle"))):
+        label = file.stem.rsplit("-", 2)[0]
+        found.append({"project": known.get(label, label.rpartition("-")[0]), "file": file, "size": file.stat().st_size, "time": file.stat().st_mtime})
+    return sorted(found, key=lambda one: one["project"])
 
 
 def _oldest_first(files) -> list[Path]:
