@@ -964,10 +964,15 @@ def test_less_access(before, now, less):
 
 def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, own_home, tmp_path):
     """A program that already uses the folder keeps the way it was mounted. Also after an edit by hand."""
-    path, note = file(FILE), {"applied": "x", "folders": {}}
+    path, note, broken = file(FILE), {"applied": "x", "folders": {}}, []
+
+    def idle(*_):
+        if broken:
+            raise KrabiceError("The idle time couldn't be set.")
+
     monkeypatch.setattr(containers, "HOME", own_home)
     for name, value in {"running_note": lambda name: note, "_remember_running": lambda name, **new: note.update(new), "connect_folders": lambda *_: [],
-                        "_set_idle": lambda *_: None, "_memory": lambda info: 0, "_set_memory": lambda *_: None, "_sync_ports": lambda *_: [],
+                        "_set_idle": idle, "_memory": lambda info: 0, "_set_memory": lambda *_: None, "_sync_ports": lambda *_: [],
                         "prepare_t3": lambda *_: [], "needs_restart": lambda *_: note.get("started"), "data_folder": lambda name: tmp_path}.items():
         monkeypatch.setattr(containers, name, value)
     monkeypatch.setattr(tools, "set_network", lambda *_: None)
@@ -979,7 +984,14 @@ def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, o
     assert not told(("code", "write"))
     assert "already use ~/code/touchpad keep their old access" in told(("code", "write"), ("code/touchpad", "read"))
     assert not told(("code", "write"), ("code/touchpad", "read"))  # once
-    assert "~/code and ~/code/touchpad keep" in told()
+    worked = note["applied"]
+    broken.append(True)
+    with pytest.raises(KrabiceError, match="idle time"):
+        told()
+    assert note["applied"] not in ("", worked)  # so also going back to the old settings applies them again
+    broken.clear()
+    assert "~/code and ~/code/touchpad keep" in told()  # not lost with the error
+    assert not told()
 
 
 @pytest.mark.parametrize("running", [True, False])
@@ -995,10 +1007,15 @@ def test_folder_outside_the_home_changes_with_a_restart(one, file, tmp_path, run
         return capsys.readouterr().out
 
     assert ("will be in “touchpad”, read-only, after a restart" in told("add", place, "--read-only")) == running
+    assert "is no longer in “touchpad”" in told("remove", place)  # it never was in there
+    monkeypatch.setattr(containers, "running_note", lambda name: {"first_folders": {str(place): False}})
+    told("add", place)
     assert ("That applies after a restart" in told("remove", place)) == running
+    assert "is now in “touchpad”, writable." in told("add", place)  # it still is
+    told("remove", place)
     assert "is now in “touchpad”, writable." in told("add", own_home / "code") and "is no longer in" in told("remove", own_home / "code")
-    before, note = {str(place): False, str(own_home / "code"): False}, {"applied": "x"}
-    for name, value in {"running_note": lambda name: {**note, "folders": before}, "_remember_running": lambda name, **new: None, "connect_folders": lambda *_: [],
+    note = {"applied": "x", "folders": {str(place): False, str(own_home / "code"): False}, "first_folders": {str(place): False}}
+    for name, value in {"running_note": lambda name: note, "_remember_running": lambda name, **new: None, "connect_folders": lambda *_: [],
                         "_set_idle": lambda *_: None, "_memory": lambda info: 0, "_set_memory": lambda *_: None, "_sync_ports": lambda *_: [],
                         "prepare_t3": lambda *_: [], "needs_restart": lambda *_: None}.items():
         monkeypatch.setattr(containers, name, value)
@@ -1006,6 +1023,8 @@ def test_folder_outside_the_home_changes_with_a_restart(one, file, tmp_path, run
     fixed, others = containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}})
     assert "all programs keep" in fixed and str(place) in fixed and "~/code" not in fixed
     assert "that already use ~/code keep" in others and str(place) not in others
+    note["first_folders"] = {}  # added and removed again without a restart
+    assert str(place) not in " ".join(containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}}))
 
 
 @pytest.fixture
@@ -1216,26 +1235,29 @@ def test_broken_settings_are_told_once(one, file, tmp_path, monkeypatch, capsys)
 
 
 def test_notes_that_a_restart_takes_care_of(monkeypatch, tmp_path):
-    """They aren't told before a restart. If it doesn't happen, the next command tells them, once."""
-    applied, notes = {}, [containers.AfterRestart("They apply after: krabice touchpad restart"), "The folder is gone"]
+    """They aren't told before a restart. If it doesn't happen, the next command tells those that are still true, once."""
+    path = {"touchpad": "old", "exams": "old"}
 
     def sync(name):
-        applied[name] = True
-        containers._remember_running(name, applied="new")
-        return notes
+        note = containers.running_note(name)
+        less = note.get("folders") == {"/a": False} and path[name] == "new"
+        containers._remember_running(name, applied=path[name], folders={} if path[name] == "new" else {"/a": False})
+        return [containers.AfterRestart("Programs keep /a")] * less + ["The folder is gone"] * (name == "exams")
 
     for name, value in {"run": lambda *_, **__: subprocess.CompletedProcess([], 0, ""), "_repair": lambda rows: {"touchpad": "1", "exams": "2"},
-                        "_zone_changed": lambda name: [], "RUNTIME": tmp_path, "_applied": lambda *_: "new", "sync": sync}.items():
+                        "_zone_changed": lambda name: [], "RUNTIME": tmp_path, "_applied": lambda values, process: values, "sync": sync}.items():
         monkeypatch.setattr(containers, name, value)
     monkeypatch.setattr(settings, "names", lambda: ["touchpad", "exams"])
-    monkeypatch.setattr(settings, "load", lambda name: None)
-    assert [note.partition(":")[0] for note in containers.sync_all(ends="touchpad")] == ["“touchpad”", "“exams”", "“exams”"]
+    monkeypatch.setattr(settings, "load", path.get)
+    containers.sync_all()
+    path.update(touchpad="new", exams="new")
+    assert containers.sync_all(ends="touchpad") == ["“exams”: Programs keep /a", "“exams”: The folder is gone"]
     assert containers.sync_all(ends="touchpad") == []  # asked again, and declined again
-    assert containers.sync_all() == ["“touchpad”: They apply after: krabice touchpad restart"]
+    assert containers.sync_all() == ["“touchpad”: Programs keep /a"]
     assert containers.sync_all() == []
-    containers.sync_all(ends="touchpad")
-    containers._remember_running("touchpad", applied="old")
-    containers.sync_all(ends="touchpad")
-    containers._forget_running("touchpad")  # it did stop
-    monkeypatch.setattr(containers, "sync", lambda name: [])
+    path["touchpad"] = "old"
+    containers.sync_all()
+    path["touchpad"] = "new"
+    assert containers.sync_all(ends="touchpad") == []
+    path["touchpad"] = "old"  # declined, and the edit is undone
     assert containers.sync_all() == []

@@ -835,7 +835,7 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
         if _port_services(name, values, process):
             values.warnings += _sync_ports(name, values, process)
     _remember_running(name, applied=_applied(values, process), rules=_rules(values, process), started=needs_restart(name, values),
-                      zone=zone, folders=_access(values))
+                      zone=zone, folders=_access(values), first_folders=_access(values))
 
 
 def _back_up(name: str, values: settings.Settings) -> list[str]:
@@ -955,21 +955,20 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
     process = info["State"]["Pid"]
     if running_note(name).get("applied") == _applied(values, process):
         return _sync_ports(name, values, process) if ports_too else []
+    _remember_running(name, applied="again")  # until all below worked, also if the settings change back meanwhile
     # Network first: a stricter rule shouldn't wait for anything else.
     if running_note(name).get("rules") != _rules(values, process):
         tools.set_network(name, values["network"], tools.sites(values))
         _remember_running(name, rules=_rules(values, process))
     problems = connect_folders(name, values)
-    less = less_access(running_note(name).get("folders", {}), _access(values))
-    _remember_running(name, folders=_access(values))
     _set_idle(name, values)
     limit_later = (_memory(info) or 0) > settings.memory_bytes(values["memory"])  # setting it now would end programs
     if not limit_later:
         _set_memory(name, values)
     problems += _sync_ports(name, values, process)
     problems += prepare_t3(name, values)
+    applied = "again" if problems else _applied(values, process)
     if not problems:
-        _remember_running(name, applied=_applied(values, process))
         settings.remember(name)
     installed = state(name).get("installed", {})
     gone = any(set(installed.get(kind, [])) - set(items) for kind, items in tools.wanted(values).items())
@@ -977,13 +976,23 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
         problems.append(AfterRestart(f"Some changes need a restart. They apply after: krabice {name} restart"))
     elif limit_later:
         problems.append(AfterRestart(f"“{name}” uses more memory than that right now. The limit applies after: krabice {name} restart"))
-    if fixed := [path for path in less if not in_home(path)]:
+    now, running = _access(values), running_note(name)
+    less = less_access(running.get("folders", {}), now)
+    # Those outside the home are still as they were at the start, whatever the settings said since.
+    if fixed := [path for path in less_access(running.get("first_folders", {}), now) if path in less and not in_home(path)]:
         problems.append(AfterRestart(f"Folders outside your home change only with a new container. Until then, all programs keep their old access to "
                                      f"{listed([short(path) for path in fixed])}. To end it, run: krabice {name} restart"))
     if less := [path for path in less if in_home(path)]:
         problems.append(AfterRestart(f"Programs and containers that already use {listed([short(path) for path in less])} keep their old access until they end. "
                                      f"To be sure, run: krabice {name} restart"))
+    _remember_running(name, applied=applied, folders=now)  # last: if a step fails, the next command still tells all this
     return problems
+
+
+def folder_waits(name: str, path: Path) -> bool:
+    """Whether this folder changes only with a restart: the krabice runs, and started with something else there."""
+    now, first = _access(settings.load(name)), running_note(name).get("first_folders", {})
+    return not in_home(path) and now.get(str(path)) != first.get(str(path)) and is_open(name, podman.inspect(name))
 
 
 def sync(name: str, ports_too: bool = False) -> list[str]:
@@ -1024,18 +1033,9 @@ def _repair(rows: list[list[str]]) -> dict[str, str]:
     return running
 
 
-def _untold(name: str) -> list[str]:
-    """Notes that weren't told, because a restart was about to happen. It was declined, or it was refused."""
-    with lock(name, wait=False) as locked:
-        if not locked or not (found := running_note(name).get("untold")):
-            return []
-        _remember_running(name, untold=[])
-    return found
-
-
 def sync_all(ends: str = "") -> list[str]:
     """Notice settings files that were changed in an editor, and tidy up after commands that were killed.
-    The krabice that `ends` now anyway needs no note about a restart. If it goes on after all, the next command tells it."""
+    The krabice that `ends` now anyway needs no note about a restart. If it goes on after all, the next command compares again and tells it."""
     result = run("podman", "ps", "--filter", "name=^krabice-", "--format", LABELS,
                  why="Which krabice are running? Changes in their settings files are applied now")
     running = _repair([line.split() for line in result.stdout.splitlines()])
@@ -1044,14 +1044,15 @@ def sync_all(ends: str = "") -> list[str]:
         if name in running:
             try:
                 if name != ends:
-                    problems += [f"“{name}”: {problem}" for problem in [*_untold(name), *_zone_changed(name)]]
+                    problems += [f"“{name}”: {problem}" for problem in _zone_changed(name)]
                 if running_note(name).get("applied") == _applied(settings.load(name), int(running[name])):
                     continue
+                before = running_note(name).get("folders", {})
                 found = sync(name)
-                if name == ends and (later := [problem for problem in found if isinstance(problem, AfterRestart)]):
+                if name == ends and any(isinstance(problem, AfterRestart) for problem in found):
                     with lock(name):
-                        _remember_running(name, untold=[*running_note(name).get("untold", []), *later])
-                    found = [problem for problem in found if problem not in later]
+                        _remember_running(name, applied="again", folders=before)
+                    found = [problem for problem in found if not isinstance(problem, AfterRestart)]
                 problems += [f"“{name}”: {problem}" for problem in found]
             except KrabiceError as error:
                 problems.append(f"“{name}”: {settings.still_working(name, error)}")

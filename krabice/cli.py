@@ -606,7 +606,7 @@ def folder(name: str, given: Input) -> None:
     path = Path(given.take(usage))
 
     def waits(shown: str) -> bool:
-        return not containers.in_home(expand(shown)) and containers.is_open(name, podman.inspect(name))
+        return containers.folder_waits(name, expand(shown))
 
     if action == "add":
         readonly = given.option("--read-only")
