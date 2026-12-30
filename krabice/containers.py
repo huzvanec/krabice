@@ -834,7 +834,7 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
         if _port_services(name, values, process):
             values.warnings += _sync_ports(name, values, process)
     _remember_running(name, applied=_applied(values, process), rules=_rules(values, process), started=needs_restart(name, values),
-                      zone=zone)
+                      zone=zone, folders=_access(values))
 
 
 def _back_up(name: str, values: settings.Settings) -> list[str]:
@@ -927,6 +927,20 @@ def _rules(values: settings.Settings, process: int) -> str:
     return hashlib.sha256(json.dumps([process, values["network"], tools.sites(values)]).encode()).hexdigest()
 
 
+def _access(values: settings.Settings) -> dict[str, bool]:
+    """The owner's folders, and whether agents can only read them."""
+    return {folder["path"]: folder["readonly"] for folder in values.folders}
+
+
+def less_access(before: dict[str, bool], now: dict[str, bool]) -> list[str]:
+    """Folders that agents could change or read before, and can't any more. The folders around them count too."""
+    def allowed(path: str, places: dict[str, bool]) -> int:
+        around = [place for place in places if Path(path).is_relative_to(place)]
+        return 0 if not around else 1 if places[max(around, key=len)] else 2
+
+    return sorted(path for path in {*before, *now} if allowed(path, now) < allowed(path, before))
+
+
 def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = False) -> list[str]:
     process = info["State"]["Pid"]
     if running_note(name).get("applied") == _applied(values, process):
@@ -936,6 +950,8 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
         tools.set_network(name, values["network"], tools.sites(values))
         _remember_running(name, rules=_rules(values, process))
     problems = connect_folders(name, values)
+    less = less_access(running_note(name).get("folders", {}), _access(values))
+    _remember_running(name, folders=_access(values))
     _set_idle(name, values)
     limit_later = (_memory(info) or 0) > settings.memory_bytes(values["memory"])  # setting it now would end programs
     if not limit_later:
@@ -951,6 +967,9 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
         problems.append(f"Some changes need a restart. They apply after: krabice {name} restart")
     elif limit_later:
         problems.append(f"“{name}” uses more memory than that right now. The limit applies after: krabice {name} restart")
+    if less:
+        problems.append(f"Programs and containers that already use {listed([short(path) for path in less])} keep their old access until they end. "
+                        f"To be sure, run: krabice {name} restart")
     return problems
 
 

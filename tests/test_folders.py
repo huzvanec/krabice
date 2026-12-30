@@ -96,6 +96,15 @@ def test_folder_replaced_by_a_link(world, name):
     (alpha / "sub").unlink()
 
 
+def test_less_access_is_told(world, name):
+    """Of a running krabice, which started with other folders."""
+    folder = world.folder("less/inside", file="x").parent
+    world.krabice(name, "folder", "add", folder)
+    assert "keep their old access" in world.krabice(name, "folder", "add", folder / "inside", "--read-only").text
+    assert "keep their old access" not in world.krabice(name, "folder", "remove", folder / "inside").text
+    assert "keep their old access" in world.krabice(name, "folder", "remove", folder).text
+
+
 def test_marker_is_nowhere(world, name):
     alpha = world.work / "alpha"
     script = f"""

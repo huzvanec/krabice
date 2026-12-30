@@ -942,26 +942,34 @@ def test_half_deleted_copy_is_not_called_kept(copies, tmp_path, monkeypatch, cap
     assert "only a part of T3's copy" in shown and "Kept" not in shown
 
 
-def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, own_home, capsys):
-    file(FILE)
-    running, place = True, own_home / "code/touchpad"
-    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
-    monkeypatch.setattr(containers, "sync_all", lambda: [])
-    monkeypatch.setattr(containers, "sync", lambda name: [])
-    monkeypatch.setattr(containers, "is_open", lambda name, info: running)
-    monkeypatch.setattr(containers.podman, "inspect", lambda name: None)
+@pytest.mark.parametrize("before, now, less", [
+    ({}, {"/a": True}, []), ({"/a": True}, {"/a": False}, []), ({"/a": False}, {"/a": False, "/b": False}, []),
+    ({"/a": False}, {"/a": True}, ["/a"]), ({"/a": True}, {}, ["/a"]),
+    ({"/a": False}, {"/a": False, "/a/docs": True}, ["/a/docs"]),  # a part of it becomes read-only
+    ({"/a": True}, {"/a": True, "/a/docs": True}, []), ({"/a": False}, {"/a": False, "/ab": True}, []),
+    ({"/a": True, "/a/out": False}, {"/a": True}, ["/a/out"]), ({"/a": False, "/a/docs": True}, {"/a": False}, []),
+])
+def test_less_access(before, now, less):
+    assert containers.less_access(before, now) == less
 
-    def told(*words):
-        cli.dispatch(["touchpad", "folder", *map(str, words)])
-        return "keep their old access until they end" in capsys.readouterr().out
 
-    assert not told("add", place, "--read-only")  # it wasn't there before
-    assert not told("add", place)
-    assert told("add", place, "--read-only")
-    assert told("remove", place)
-    assert not told("add", place)
-    running = False
-    assert not told("add", place, "--read-only") and not told("remove", place)
+def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, own_home, tmp_path):
+    """A program that already uses the folder keeps the way it was mounted. Also after an edit by hand."""
+    path, note = file(FILE), {"applied": "x", "folders": {}}
+    for name, value in {"running_note": lambda name: note, "_remember_running": lambda name, **new: note.update(new), "connect_folders": lambda *_: [],
+                        "_set_idle": lambda *_: None, "_memory": lambda info: 0, "_set_memory": lambda *_: None, "_sync_ports": lambda *_: [],
+                        "prepare_t3": lambda *_: [], "needs_restart": lambda *_: note.get("started"), "data_folder": lambda name: tmp_path}.items():
+        monkeypatch.setattr(containers, name, value)
+    monkeypatch.setattr(tools, "set_network", lambda *_: None)
+
+    def told(*folders):
+        path.write_text(FILE + "".join(f'[[folders]]\npath = "~/{place}"\naccess = "{access}"\n' for place, access in folders))
+        return " ".join(containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}}))
+
+    assert not told(("code", "write"))
+    assert "already use ~/code/touchpad keep their old access" in told(("code", "write"), ("code/touchpad", "read"))
+    assert not told(("code", "write"), ("code/touchpad", "read"))  # once
+    assert "~/code and ~/code/touchpad keep" in told()
 
 
 @pytest.fixture
