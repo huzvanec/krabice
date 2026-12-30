@@ -1227,12 +1227,15 @@ def _forget_rules(name: str) -> None:
             note(name, container_rules=sorted(tools.container_rules(settings.load(name)) & set(agreed)) or None)
 
 
-def needs_other_container(name: str, bundle: bundles.Bundle) -> bool:
-    """Whether a bundle loosens something that the present container doesn't allow. It is installed with a new one then."""
+def needs_other_container(name: str, bundle: bundles.Bundle, place: str = "") -> bool:
+    """Whether a bundle loosens something that the present container doesn't allow. It is installed with a new one then.
+    `place` is the folder that the owner chose for it."""
     if not bundle.rules:
         return False
     info, values = podman.inspect(name), settings.load(name)
     values["software"]["bundles"].append(bundle.key)
+    if place:
+        values["software"]["folders"][bundle.key] = place
     return not info or info["Config"]["Labels"].get("krabice.options") != fingerprint(container_options(name, values))
 
 
@@ -1250,7 +1253,7 @@ def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
         _change_list(name, "software.bundles", add=[key])
 
     scripts = [key] if bundle.script and not bundle.shared else []
-    if not bundle.packages and not scripts or needs_other_container(name, bundle):
+    if not bundle.packages and not scripts or needs_other_container(name, bundle, place):
         save()
         return True
     return install_software(name, bundle.packages, scripts, confirm, save)

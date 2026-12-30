@@ -755,7 +755,7 @@ def bundle(name: str, given: Input) -> None:
         given.tell(chosen.script_text)
         if not given.confirm("This script runs as root inside the krabice, which can see its folders and logins. Run it?"):
             raise Declined()
-    later = containers.needs_other_container(name, chosen)
+    later = containers.needs_other_container(name, chosen, place)
     if not containers.add_bundle(name, key, lambda size: given.confirm(f"{chosen.name} needs {size}. Install it?"), place):
         raise Declined("Nothing was installed.")
     containers.agree_to_rules(name, chosen.rules)

@@ -973,7 +973,8 @@ def one(monkeypatch, file, tmp_path):
     for name, value in {
         "data_folder": lambda name: tmp_path, "lock": lambda name, wait=True: contextlib.nullcontext(True), "RUNTIME": tmp_path / "run",
         "is_open": lambda name, info: one.running, "signed_in": lambda name: True, "check_folders": lambda values: {}, "sync_all": lambda: [],
-        "host_ports": lambda except_for="": {}, "why_stopped": lambda name: "", "_stop": lambda name, info=None: one.done.append("stop"),
+        "host_ports": lambda except_for="": {}, "why_stopped": lambda name: "", "sync": lambda name: [],
+        "run": lambda *command, **_: pytest.fail(f"a real command: {command}"), "_stop": lambda name, info=None: one.done.append("stop"),
     }.items():
         monkeypatch.setattr(containers, name, value)
     monkeypatch.setattr(containers.podman, "inspect", lambda name: {"State": {"Running": one.running, "Pid": 1}, "Config": {"Labels": {}}})
@@ -1040,3 +1041,13 @@ def test_failed_update_says_that_the_krabice_is_off(one, running, monkeypatch):
     with pytest.raises(KrabiceError, match="T3 didn't start") as error:
         update.update_one("touchpad", "base")
     assert ("It is stopped now. Start it with: krabice touchpad start" in str(error.value)) == running
+
+
+@pytest.mark.parametrize("more", ["", "packages = ['hello']\n"])
+def test_bundle_with_a_folder_and_looser_rules(one, more, file, tmp_path):
+    (place := tmp_path / "texlive").mkdir()
+    file(FILE)
+    one.bundle(f"{more}[folder]\nplaces = ['{place}']\n[container]\nadd_tun_device = true\n")
+    cli.dispatch(["touchpad", "bundle", "install", "vpn", "--yes"])
+    software = settings.load("touchpad")["software"]
+    assert "vpn" in software["bundles"] and common.expand(software["folders"]["vpn"]) == place
