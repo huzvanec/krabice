@@ -750,7 +750,7 @@ def bundle(name: str, given: Input) -> None:
         chosen, known = settings.load_working(name)["software"]["bundles"], bundles.software()
         for title, found in ((f"Bundles in “{name}”", [one for one in known if one.key in chosen]),
                              ("Others that you can install", [one for one in known if one.key not in chosen])):
-            rows(given, title, [(one.key, one.name, one.about) for one in found])
+            rows(given, title, [(one.key, one.name, one.contents) for one in found])
         return
     action, usage = given.choose(f"{name} bundle", {"install": "<bundle>", "remove": "<bundle>"})
     key = given.take(usage)

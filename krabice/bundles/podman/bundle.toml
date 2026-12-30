@@ -1,5 +1,5 @@
 name = "Podman"
-contents = "podman, podman-compose"
+contents = "nested podman, podman-compose"
 packages = ["podman", "podman-compose", "uidmap", "passt", "aardvark-dns", "catatonit", "libcap2-bin"]
 script = "install.sh"
 sites = ["docker.io", "docker.com"]

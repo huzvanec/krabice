@@ -58,11 +58,6 @@ class Bundle:
         return {rule for rule, on in self.container.items() if on}
 
     @property
-    def about(self) -> str:
-        """What is in it, for the lists."""
-        return ", ".join(filter(None, [self.contents, "fewer restrictions" if self.rules else ""]))
-
-    @property
     def own(self) -> bool:
         """Whether the owner made it, instead of coming with krabice."""
         return self.place.parent.parent == PLACES[0]
