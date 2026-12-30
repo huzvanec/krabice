@@ -455,3 +455,28 @@ def test_script_of_an_own_bundle_is_shown_before_it_runs(app, tmp_path, monkeypa
         assert "Run it?" in text(app)
         await press("enter")
     drive(app, steps)
+
+
+@pytest.mark.parametrize("width", [44, 50, 63, 80, 120])
+def test_question_stays_in_sight(app, width):
+    """With a list of any length in any window: together, or the list first on a page of its own."""
+    question = "Delete the krabice “touchpad” with its conversations and settings? Your project folders stay.\n\n"
+
+    async def steps(press, pilot):
+        for height in (16, 20, 24, 30, 40):
+            await pilot.resize_terminal(width, height)
+            for number in (1, 3, 5, 8, 12, 20):
+                rows = "\n".join(f"  ~/code/touchpad, agent/{row}: changes that aren't committed will be lost and not merged, the branch stays in your project" for row in range(number))
+                app.do("Asking", lambda given: given.confirm(question + rows))
+                await pilot.pause(0.05)
+                if isinstance(app.screen, Message):
+                    assert "agent/0:" in text(app), (width, height, number)
+                    await pilot.press("enter")
+                    await pilot.pause(0.05)
+                else:
+                    assert "agent/0:" in text(app) and f"agent/{number - 1}:" in text(app), (width, height, number, text(app))
+                shown = text(app)
+                assert "Delete the" in shown and " No " in shown and " Yes " in shown, (width, height, number, shown)
+                await pilot.press("enter")
+                await pilot.pause(0.05)
+    drive(app, steps)

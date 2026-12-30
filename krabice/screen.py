@@ -1,5 +1,6 @@
 """The screen. It shows the krabice, and runs the same commands as the terminal."""
 
+import textwrap
 import time
 from collections import deque
 from concurrent.futures import CancelledError, Future
@@ -82,7 +83,9 @@ class Questions(cli.Input):
 
     def confirm(self, question: str, no: str = "No", yes: str = "Yes") -> bool:
         title, _, rest = question.partition("\n")
-        if sum(1 + len(line) // 70 for line in rest.splitlines()) > self.app.size.height - 14:  # its start would be out of sight
+        width = min(self.app.size.width, 80) - 5  # without the frame and a scroll bar
+        lines = sum(len(textwrap.wrap(line, width, break_on_hyphens=False)) or 1 for line in question.splitlines())
+        if rest and lines + 12 > self.app.size.height:  # the question would be out of sight. The rest of the dialog has 12 lines
             self.read("Read this first", rest.strip("\n"))
             question = title
         return self.app.wait_for(yes_or_no(question, no, yes)) is True
