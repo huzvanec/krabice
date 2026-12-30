@@ -550,6 +550,7 @@ def test_agents_and_tools_are_separate():
     assert [agent.key for agent in bundles.agents()] == ["claude"]
     names = [tool.key for tool in bundles.software()]
     assert names[:2] == ["python", "web"] and {"java21", "java25", "android"} < set(names) and "claude" not in names
+    assert names[names.index("documents") + 1] == "podman"
     needed = tools.needed_sites(settings.Settings("x", usual))
     assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == "Web development" and needed["pypi.org"] == "Python"
 
