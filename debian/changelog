@@ -1,6 +1,8 @@
 krabice (0.3.1) UNRELEASED; urgency=medium
 
-  *
+  * "krabice <name> folder" and the screen show internal folders below the
+    agent or bundle that adds them, also where they are in the krabice, and
+    each file of the NVIDIA driver.
 
  -- Jeme Studios <studios@jeme.cz>  Thu, 31 Dec 2026 22:54:18 +0000
 

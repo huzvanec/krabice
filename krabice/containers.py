@@ -306,12 +306,31 @@ def outside(values: settings.Settings) -> list[dict]:
 
 
 def internal_folders(name: str, values: settings.Settings, process: int | None = None) -> list[dict]:
-    """What krabice mounts besides the owner's folders, for reading: each with its path on the computer and its access.
-    With `process`, that of the running krabice, the Git folders are those that are really mounted now."""
-    found = {str(home(name)): False, str(t3_data(name)): False, str(tools_hub(name)): True, **tools.shown_connections(values),
-             **_git_mounts(values, process)}
-    own = {folder["path"] for folder in values.folders}
-    return [{"path": path, "readonly": readonly} for path, readonly in found.items() if path not in own]
+    """What krabice mounts besides the owner's folders, for reading: each with its path on the computer, its target in the
+    krabice and its access. With `process`, that of the running krabice, the Git folders and the files of the NVIDIA driver
+    are those that are really mounted now. Those of a `bundle` come last, one bundle after the other."""
+    found = [{"path": str(path), "target": str(target), "readonly": readonly} for path, target, readonly in (
+        (home(name), HOME, False), (t3_data(name), t3_data(name), False), (tools_hub(name), bundles.INSIDE, True))]
+    found += [*tools.shown_connections(values), *_driver_mounts(values, process)]
+    found += [{"path": path, "target": path, "readonly": readonly} for path, readonly in _git_mounts(values, process).items()]
+    own, order = {folder["path"] for folder in values.folders}, [None, *(bundle.key for bundle in tools.shown(values))]
+    return sorted((folder for folder in found if folder["path"] not in own),
+                  key=lambda folder: order.index(folder["bundle"].key if folder.get("bundle") else None))
+
+
+def _driver_mounts(values: settings.Settings, process: int | None) -> list[dict]:
+    """Each file of the NVIDIA driver, for the bundles that need them."""
+    needed = [bundle for bundle in tools.shown(values) if bundle.mount_nvidia_driver]
+    found = None
+    if process:
+        try:
+            found = [{**file, "bundle": bundle} for bundle in needed for file in mounts.sources(str(bundle.inside), process)]
+        except OSError:
+            pass  # it has just stopped
+    if found is None:
+        found = [{"path": str(file), "target": str(bundle.inside / name), "readonly": True, "bundle": bundle}
+                 for bundle in needed for name, file in nvidia.shown_files().items()]
+    return sorted(found, key=lambda file: file["target"])
 
 
 def _git_mounts(values: settings.Settings, process: int | None) -> dict[str, bool]:
