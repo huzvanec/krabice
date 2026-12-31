@@ -1,13 +1,13 @@
 """The pages of the screen."""
 
 import pytest
-from screen_app import ROWS, WORK, app, drive, text  # noqa: F401
+from screen_app import ROWS, WORK, app, drive, settles, text  # noqa: F401
 from textual.widgets import Tabs
 
 from krabice import bundles, cli, common, containers, network, questions, screen, settings
 from krabice.cli import dispatch as real_dispatch
 from krabice.common import KrabiceError
-from krabice.questions import Choose, Message
+from krabice.questions import Choose, Dialog, Message
 
 
 def test_overview(app):
@@ -498,17 +498,19 @@ def test_question_stays_in_sight(app, width):
             for number in (1, 3, 5, 8, 12, 20):
                 rows = "\n".join(f"  ~/code/touchpad, agent/{row}: changes that aren't committed will be lost and not merged, the branch stays in your project" for row in range(number))
                 app.do("Asking", lambda given: given.confirm(question + rows))
-                await pilot.pause(0.05)
-                if isinstance(app.screen, Message):
-                    assert "agent/0:" in text(app), (width, height, number)
+                case = width, height, number
+                assert await settles(pilot, lambda: isinstance(app.screen, Dialog) and "agent/0:" in text(app)), (case, text(app))
+                alone = isinstance(app.screen, Message)
+                if alone:
                     await pilot.press("enter")
-                    await pilot.pause(0.05)
-                else:
-                    assert "agent/0:" in text(app) and f"agent/{number - 1}:" in text(app), (width, height, number, text(app))
-                shown = text(app)
-                assert "Delete the" in shown and " No " in shown and " Yes " in shown, (width, height, number, shown)
+
+                def in_sight():
+                    shown = text(app)
+                    return (isinstance(app.screen, Choose) and "Delete the" in shown and " No " in shown and " Yes " in shown
+                            and (alone or "agent/0:" in shown and f"agent/{number - 1}:" in shown))
+                assert await settles(pilot, in_sight), (case, text(app))
                 await pilot.press("enter")
-                await pilot.pause(0.05)
+                assert await settles(pilot, lambda: not app.job and not isinstance(app.screen, Dialog)), (case, text(app))
     drive(app, steps)
 
 

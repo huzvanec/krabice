@@ -118,14 +118,16 @@ def test_network_stays_as_it_is_when_debian_is_open_anyway(world, name):
 
 
 def test_killed_installation_does_not_leave_debian_open(world, name):
-    bundle(world, "waits", 'script = "in.sh"', in_sh="touch /etc/waits; sleep 15")
+    bundle(world, "waits", 'script = "in.sh"', in_sh="touch /etc/waits; sleep 60")
     world.krabice(name, "net", "internet", "off")
     process = subprocess.Popen([sys.executable, "-B", SOURCE / "bin/krabice", name, "bundle", "install", "waits", "--yes"],
                                env=world.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     probe = "curl -s -m 5 -o /dev/null http://deb.debian.org/"
     try:
         assert wait_until(lambda: world.agent(name, "ls /etc/waits").returncode == 0, 60)
-        assert world.agent(name, probe).returncode == 0
+        # More than once: after a lost DNS answer the system asks again only after 5 seconds, when curl gives up.
+        assert wait_until(lambda: world.agent(name, probe).returncode == 0, 20)
+        assert process.poll() is None  # it is killed in the middle, not after it closed Debian's servers itself
     finally:
         process.kill()
         process.wait()
