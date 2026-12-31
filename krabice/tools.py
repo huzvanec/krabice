@@ -461,6 +461,20 @@ def back_up_t3(name: str, folder: Path) -> Path:
     return file
 
 
+def delete_t3_backups(name: str) -> None:
+    """A deleted krabice's conversations go everywhere. The Git backups stay, because they are the owner's commits."""
+    folder = BACKUPS / name
+    try:
+        for file in (*_oldest_first(folder.glob("t3-*.tar.gz")), *folder.glob("t3.part")):  # the last one is left by an interrupted backup
+            file.unlink()
+            show(f"Delete the saved conversations of “{name}” too", f"> delete {short(file)}")
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+            show("No Git backups are in this folder", f"> delete {short(folder)}")
+    except OSError as error:
+        raise KrabiceError(f"The saved conversations in {short(folder)} couldn't be deleted: {error.strerror}. Delete the krabice again.") from None
+
+
 def restore_t3(file: Path, folder: Path) -> None:
     """Put T3's data back as it was. It is unpacked completely before anything is replaced, and the backup stays,
     so this can be done again after a crash. Agents can write in this folder, so nothing here follows a link."""

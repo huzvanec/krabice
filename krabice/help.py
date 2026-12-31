@@ -68,7 +68,7 @@ ONE = {
     "edit": Command(["<name> edit"], "Opens its settings file in $EDITOR, then checks and applies your changes."),
     "clean": Command(
         ["<name> clean"], "Deletes T3's copies of your project whose work is merged. Copies with uncommitted changes always stay."),
-    "delete": Command(["<name> delete"], "Deletes the krabice and its conversations. Your project folders and backups stay."),
+    "delete": Command(["<name> delete"], "Deletes the krabice and its conversations. Your project folders and Git backups stay."),
     "idle": Command(
         ["<name> idle", "<name> idle <time>"],
         "How long it may be unused before it stops by itself. A working agent or an open T3 page counts as use.",

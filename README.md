@@ -224,6 +224,8 @@ Git backups are off at first. After `krabice website backup on`, `krabice` saves
 
 Before `krabice update`, and when a krabice gets another base for another reason, it also saves T3's conversations and settings there, as `t3-<time>.tar.gz`. It keeps the last two.
 
+`krabice website delete` deletes these saved conversations too. The Git backups stay.
+
 ## Updating
 
 `krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, Node.js (with long-term support), npm, pnpm and uv, and recreates every krabice with them. Those that run stop for a moment. What is already the newest version isn't downloaded again. T3 is updated too. `krabice` reads a few tables of T3's database, for example to see whether an agent is working, so it starts every new T3 once and checks that this still works. If not, your krabice keep the T3 they have, and the update says so.

@@ -490,7 +490,7 @@ def test_script_of_an_own_bundle_is_shown_before_it_runs(app, tmp_path, monkeypa
 @pytest.mark.parametrize("width", [44, 50, 63, 80, 120])
 def test_question_stays_in_sight(app, width):
     """With a list of any length in any window: together, or the list first on a page of its own."""
-    question = "Delete the krabice “touchpad” with its conversations and settings? Your project folders stay.\n\n"
+    question = "Delete the krabice “touchpad” with its conversations and settings? Your project folders and Git backups stay.\n\n"
 
     async def steps(press, pilot):
         for height in (16, 20, 24, 30, 40):
