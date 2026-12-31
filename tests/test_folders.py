@@ -270,9 +270,10 @@ def connect(tmp_path):
         shell.stdin.flush()
         return "".join(iter(shell.stdout.readline, "END\n")).strip()
 
-    def connect(**files):
+    def connect(keep=(), **files):
         wanted = [{"path": str(path), "target": f"/opt/krabice/driver/{name}", "readonly": True, "file": True} for name, path in files.items()]
-        (tmp_path / "request").write_text(json.dumps({"hubs": [{"hub": str(tmp_path / "hub"), "seen_as": "/opt/krabice", "folders": wanted}]}))
+        (tmp_path / "request").write_text(json.dumps({"hubs": [{"hub": str(tmp_path / "hub"), "seen_as": "/opt/krabice", "folders": wanted,
+                                                                "keep": [f"/opt/krabice/driver/{name}" for name in keep]}]}))
         return json.loads(inside(f"{sys.executable} -I {SOURCE}/krabice/mounts.py < {tmp_path}/request"))
 
     connect.inside = inside
@@ -298,6 +299,18 @@ def test_single_files(connect, tmp_path):
     two.unlink()
     assert connect(a=one)["problems"] == [] and connect.inside(f"cat {place}/a {place}/b") == "newer"
     assert connect()["done"] == [f"unmount {place}/a"] and connect.inside(f"cat {place}/a") == ""
+
+
+def test_files_that_are_kept(connect, tmp_path):
+    """After an update the old file is gone, but what is mounted still has it."""
+    one, two, place = tmp_path / "one", tmp_path / "two", tmp_path / "hub/driver"
+    one.write_text("one"), two.write_text("two")
+    connect(a=one, b=two)
+    one.unlink()
+    assert connect(keep=["a", "never-there"]) == {"problems": [], "done": [f"unmount {place}/b"]}
+    assert connect.inside(f"cat {place}/a") == "one" and not (place / "never-there").exists()
+    assert connect(keep=["a"], a=two)["done"] == [f"unmount {place}/a", f"mount {two} at {place}/a (read-only)"]  # a new file comes first
+    assert connect()["done"] == [f"unmount {place}/a"]
 
 
 def test_only_ordinary_files(connect, tmp_path):

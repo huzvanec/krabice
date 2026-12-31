@@ -847,21 +847,25 @@ def test_nvidia_driver_in_a_krabice(computer, cuda, monkeypatch, tmp_path):
         assert containers.check_start("touchpad", cuda) == libraries
     assert tools.variables("touchpad", cuda)[0]["LD_LIBRARY_PATH"] == "/opt/krabice/cuda"
     monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path / "data")
-    monkeypatch.setattr(containers, "mount", lambda name, wanted: asked.append(wanted) or [])
-    asked, computer.ran[:] = [], []
+    monkeypatch.setattr(containers, "mount", lambda name, wanted, keep=(): asked.append(wanted) or kept.append(sorted(keep)) or [])
+    asked, kept, computer.ran[:] = [], [], []
     assert containers.connect_folders("touchpad", cuda, libraries) == [] and all(library in asked[-1] for library in libraries) and computer.ran == []
     assert containers.connect_folders("touchpad", cuda) == [] and asked[-1] == asked[0]
     assert containers.state("touchpad")["driver_places"] == ["cuda/libcuda.so", "cuda/libcuda.so.1"]
-    # updated while the krabice runs: only that is missing, and the owner hears why
+    # updated while the krabice runs: it keeps the files from before, which fit to the running driver
     (computer.place / "version").write_text("594\n")
-    assert "restart of the computer" in containers.connect_folders("touchpad", cuda)[0]
+    assert containers.connect_folders("touchpad", cuda) == [] and kept == [[], [], ["/opt/krabice/cuda/libcuda.so", "/opt/krabice/cuda/libcuda.so.1"]]
     assert asked[-1] == [folder for folder in asked[0] if folder not in libraries]
+    with monkeypatch.context() as patch:  # the bundle is new in the settings, so there is nothing to keep, and the owner hears why
+        patch.setattr(containers, "state", lambda name: {"driver_places": ["other/libcuda.so.1"]})
+        assert "restart of the computer" in containers.connect_folders("touchpad", cuda)[0] and kept[-1] == []
     with pytest.raises(KrabiceError, match="restart of the computer.*\n  To use “touchpad” without the graphics card: krabice touchpad bundle remove cuda"):
         containers._prepare_nvidia("touchpad", cuda)
     # the options never depend on the driver's files, so an update needs no new container
     assert not any("libcuda" in option for option in containers.container_options("touchpad", cuda))
     cuda["software"]["bundles"] = []
     assert containers._prepare_nvidia("touchpad", cuda) == []
+    assert containers.connect_folders("touchpad", cuda) == [] and kept[-1] == []  # without the bundle, nothing stays
 
 
 def files_in(hub):
