@@ -29,6 +29,7 @@ krabice (0.3.0) UNRELEASED; urgency=medium
     use "systemctl --user". It loosens one more restriction, so krabice asks
     you again, and krabice with this bundle get a new container.
   * Own bundles can do the same, with "allow_systemd" under [container].
+  * Own bundles can tell agents how to use them, with "about".
   * krabice works inside a krabice that has the bundle "podman".
   * If a bundle loosens more than you have agreed to, the question says so.
   * Use the computer's time zone also in shells opened with "podman exec".
