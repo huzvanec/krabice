@@ -17,7 +17,7 @@ SHARED = DATA / "shared"
 INSIDE = Path("/opt/krabice")  # where a krabice sees shared software
 LOGINS = DATA / "logins"
 # What a bundle may loosen in the krabice's container, under [container]. `container_options` says how.
-RULES = ("allow_setuid_programs", "allow_chroot_and_sethostname", "unmask_proc_and_sys", "add_tun_device")
+RULES = ("allow_setuid_programs", "allow_chroot_and_sethostname", "unmask_proc_and_sys", "add_tun_device", "add_nvidia_devices")
 
 
 @dataclass
@@ -39,6 +39,7 @@ class Bundle:
     warning: str = ""       # what no longer works without it
     folder: dict = field(default_factory=dict)  # a folder the owner already has: places and help
     container: dict = field(default_factory=dict)  # which of the RULES it needs
+    mount_nvidia_driver: bool = False  # the files of this computer's driver appear in its folder, read-only
     login: dict = field(default_factory=dict)   # command, the variable for the token, and its pattern
 
     @property
@@ -92,7 +93,8 @@ class Bundle:
 
 
 KINDS = {"packages": list, "path": list, "sites": list, "env": dict, "home": dict, "folder": dict,
-         "source": dict, "container": dict, "contents": str, "after": str, "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str}
+         "source": dict, "container": dict, "contents": str, "after": str, "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str,
+         "mount_nvidia_driver": bool}
 
 
 def load(key: str) -> Bundle:
@@ -123,6 +125,8 @@ def load(key: str) -> Bundle:
         wrong("login", "an agent needs a sign-in, and only agents have one. Agents are in the folder “agents”, everything else in “bundles”.")
     if values.get("shared", "") not in ("", "read", "write"):
         wrong("shared", "choose “read” or “write”.")
+    if values.get("shared") and values.get("mount_nvidia_driver"):
+        wrong("mount_nvidia_driver", "this needs the folder of the bundle for itself, so leave out “shared”.")
     for package in values.get("packages", []):
         if not PACKAGE.fullmatch(package):
             wrong("packages", f"“{package}” isn't a Debian package name.")

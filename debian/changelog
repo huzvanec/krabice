@@ -17,6 +17,13 @@ krabice (0.3.0) UNRELEASED; urgency=medium
     restart.
   * Tell programs at once when their connection is closed, instead of letting
     them hang.
+  * New bundle "nvidia": programs in a krabice can compute on an NVIDIA
+    graphics card with CUDA. It loosens a restriction, so krabice asks before
+    that.
+  * Own bundles can do the same, with "add_nvidia_devices" under [container]
+    and "mount_nvidia_driver".
+  * Work with Textual 6 and newer, which Debian forky has: own limits are saved
+    again, and two quick Enters no longer close the page below a question.
 
  -- Jeme Studios <studios@jeme.cz>  Wed, 30 Dec 2026 23:24:48 +0000
 

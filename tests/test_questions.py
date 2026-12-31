@@ -2,11 +2,12 @@
 
 import pytest
 from screen_app import app, drive, text  # noqa: F401
+from textual import events
 from textual.widgets import OptionList
 
 from krabice import cli, network, screen, settings, bundles
 from krabice.common import short
-from krabice.questions import Choose, Dialog, Folder, Limit, Reach, Several
+from krabice.questions import Choose, Dialog, Folder, Limit, Reach, Several, yes_or_no
 
 
 @pytest.fixture
@@ -119,14 +120,19 @@ def test_other_answers(app, created):
     drive(app, steps)
 
 
-def test_podman_warns_as_soon_as_it_is_ticked(app, created):
+@pytest.mark.parametrize("key, danger", [("podman", "kernel vulnerabilities"), ("nvidia", "vulnerabilities in NVIDIA's driver")])
+def test_looser_rules_warn_as_soon_as_they_are_ticked(app, created, monkeypatch, key, danger):
+    monkeypatch.setattr(cli, "check_computer", lambda bundle: None)
+
     async def steps(press, pilot):
         def ticked():
-            return "podman" in app.screen.query_one("SelectionList").selected
+            return key in app.screen.query_one("SelectionList").selected
 
         await press("n", *["enter"] * 5)
-        await press(*["down"] * [bundle.key for bundle in bundles.software()].index("podman"), "space")
-        assert "The bundle Podman loosens the restrictions" in text(app) and "Cancel" in text(app) and "Add anyway" in text(app)
+        await press(*["down"] * [bundle.key for bundle in bundles.software()].index(key), "space")
+        said = " ".join(text(app).replace("│", " ").split())  # without the frame, because the lines are wrapped
+        assert f"The bundle {bundles.load(key).name} loosens the restrictions" in said and f"less protected against {danger}." in said
+        assert "Cancel" in text(app) and "Add anyway" in text(app)
         await press("enter")  # Cancel comes first
         assert not ticked()
         await press("space", "escape")
@@ -136,7 +142,23 @@ def test_podman_warns_as_soon_as_it_is_ticked(app, created):
         await press("space")  # no warning when it loses its tick
         assert isinstance(app.screen, Several) and not ticked()
         await press("space", "down", "enter", *["enter"] * 5)
-        assert created[0]["bundles"] == ["python", "web", "podman"] and created[0]["agreed"] == {"podman"}
+        assert created[0]["bundles"] == ["python", "web", key] and created[0]["agreed"] == {key}
+    drive(app, steps)
+
+
+def test_no_tick_without_a_graphics_card(app, created, monkeypatch, tmp_path):
+    """The message comes at once, and the other answers stay."""
+    monkeypatch.setattr(cli.nvidia, "VERSION", tmp_path / "no-driver")
+    monkeypatch.setattr(cli.nvidia.shutil, "which", lambda *_, **__: None)
+
+    async def steps(press, pilot):
+        await press("n", *["enter"] * 5)
+        await press(*["down"] * [bundle.key for bundle in bundles.software()].index("nvidia"), "space")
+        assert isinstance(app.screen, screen.Message) and "NVIDIA's own driver doesn't run on this computer" in text(app)
+        await press("enter")
+        assert isinstance(app.screen, Several) and app.screen.query_one("SelectionList").selected == ["python", "web"]
+        await press(*["enter"] * 6)
+        assert created == [usual(tmp_path)]
     drive(app, steps)
 
 
@@ -237,4 +259,18 @@ def test_limits_work_the_same(app, kind, usual, none, own, shown, refused):
         assert "too" in text(app)
         await press(*["backspace"] * len(refused), *own, "enter")
         assert answers == [usual, none, own]
+    drive(app, steps)
+
+
+def test_two_quick_enters_answer_only_once(app):
+    async def steps(press, pilot):
+        await press("enter")
+        page, answers = app.screen, []
+        assert isinstance(page, screen.One)
+        app.push_screen(yes_or_no("Really?"), answers.append)
+        await pilot.pause(0.3)
+        for _ in range(2):  # without a pause, unlike `press`
+            app.post_message(events.Key("enter", "\r"))
+        await pilot.pause(0.3)
+        assert answers == [False] and app.screen is page
     drive(app, steps)

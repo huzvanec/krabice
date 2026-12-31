@@ -1,4 +1,4 @@
-"""Connect folders to a krabice, also while it runs.
+"""Connect folders and single files to a krabice, also while it runs.
 
 This file runs on its own inside `podman unshare`, because Podman's mounts exist only there.
 A krabice has two hubs: its home, and a folder for tools that it sees as /opt/krabice. A hub is mounted on
@@ -13,6 +13,7 @@ import errno
 import json
 import os
 import re
+import stat
 import sys
 
 AT_EMPTY_PATH = 0x1000
@@ -42,14 +43,19 @@ def syscall(number, *arguments):
     return call(libc.syscall(ctypes.c_long(number), *arguments))
 
 
-def open_folder(start: int, path: str, resolve: int) -> int:
-    """Open a folder, refusing any symbolic link on the way."""
-    how = (ctypes.c_uint64 * 3)(os.O_PATH | os.O_DIRECTORY | os.O_CLOEXEC, 0, resolve)
+def open_path(start: int, path: str, resolve: int, kind: int = os.O_DIRECTORY) -> int:
+    """Open a folder, or anything if `kind` is 0, refusing any symbolic link on the way."""
+    how = (ctypes.c_uint64 * 3)(os.O_PATH | kind | os.O_CLOEXEC, 0, resolve)
     return syscall(SYS_OPENAT2, start, path.encode(), ctypes.byref(how), ctypes.c_size_t(24))
 
 
-def open_source(path: str) -> int:
-    return open_folder(-1, path, NO_SYMLINKS | NO_MAGICLINKS)
+def open_source(path: str, file: bool = False) -> int:
+    """A folder, or with `file` an ordinary file. Never the other one, because somebody may have swapped them."""
+    source = open_path(-1, path, NO_SYMLINKS | NO_MAGICLINKS, 0 if file else os.O_DIRECTORY)
+    if file and not stat.S_ISREG(os.fstat(source).st_mode):
+        os.close(source)
+        raise OSError(errno.EINVAL, "it isn't an ordinary file")
+    return source
 
 
 def open_inside(hub: str, relative: str, create: bool) -> int:
@@ -57,15 +63,29 @@ def open_inside(hub: str, relative: str, create: bool) -> int:
     current = open_source(hub)
     for part in relative.split("/"):
         try:
-            following = open_folder(current, part, NO_SYMLINKS | BENEATH)
+            following = open_path(current, part, NO_SYMLINKS | BENEATH)
         except FileNotFoundError:
             if not create:
                 raise
             os.mkdir(part, 0o755, dir_fd=current)
-            following = open_folder(current, part, NO_SYMLINKS | BENEATH)
+            following = open_path(current, part, NO_SYMLINKS | BENEATH)
         os.close(current)
         current = following
     return current
+
+
+def open_file_inside(hub: str, relative: str) -> int:
+    """Open a file below the hub, where another file can be mounted. A missing one is created, empty."""
+    folder, name = os.path.split(relative)
+    parent = open_inside(hub, folder, create=True)
+    try:
+        try:
+            os.close(os.open(name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_CLOEXEC, 0o644, dir_fd=parent))
+        except FileExistsError:
+            pass
+        return open_path(parent, name, NO_SYMLINKS | BENEATH, 0)
+    finally:
+        os.close(parent)
 
 
 def mounted(below: str) -> list[dict]:
@@ -81,28 +101,28 @@ def mounted(below: str) -> list[dict]:
 
 
 def unmount(path: str) -> None:
-    folder = open_source(path)
+    place = open_path(-1, path, NO_SYMLINKS | NO_MAGICLINKS, 0)
     try:
-        call(libc.umount2(f"/proc/self/fd/{folder}".encode(), MNT_DETACH))
+        call(libc.umount2(f"/proc/self/fd/{place}".encode(), MNT_DETACH))
         done.append(f"unmount {path}")
     finally:
-        os.close(folder)
+        os.close(place)
 
 
-def identity(path: str):
-    folder = open_source(path)
+def identity(path: str, file: bool):
+    opened = open_source(path, file)
     try:
-        status = os.fstat(folder)
+        status = os.fstat(opened)
         return status.st_dev, status.st_ino
     finally:
-        os.close(folder)
+        os.close(opened)
 
 
-def connect(hub: str, relative: str, source: str, readonly: bool) -> None:
-    origin = open_source(source)
-    target = open_inside(hub, relative, create=True)
+def connect(hub: str, relative: str, source: str, readonly: bool, file: bool) -> None:
+    origin = open_source(source, file)
+    target = open_file_inside(hub, relative) if file else open_inside(hub, relative, create=True)
     tree = syscall(SYS_OPEN_TREE, origin, b"", OPEN_TREE_CLONE | AT_EMPTY_PATH | AT_RECURSIVE | os.O_CLOEXEC)
-    # Set the rights before the krabice can see the folder, so there is no writable moment.
+    # Set the rights before the krabice can see it, so there is no writable moment.
     rights = ATTR_NOSUID | ATTR_NODEV | (ATTR_RDONLY if readonly else 0)
     attributes = (ctypes.c_uint64 * 4)(rights, 0, 0, 0)
     syscall(SYS_MOUNT_SETATTR, tree, b"", AT_EMPTY_PATH | AT_RECURSIVE, ctypes.byref(attributes), ctypes.c_size_t(32))
@@ -120,10 +140,11 @@ def explain(error: OSError, path: str) -> str:
     return f"{path} couldn't be connected: {error.strerror}."
 
 
-def apply(hub: str, seen_as: str, folders: list[dict], own: list[str] = ()) -> list[str]:
+def apply(hub: str, seen_as: str, folders: list[dict], own: list[str] = (), keep: list[str] = ()) -> list[str]:
     """Make the mounts below the hub match the wanted folders. Returns the problems.
 
-    The krabice sees the hub as `seen_as`, and each folder at its `target`.
+    The krabice sees the hub as `seen_as`, and each folder at its `target`. One with `file` is a single file.
+    What is mounted at a target in `keep` stays as it is.
     """
     if not any(mount["path"] == hub for mount in mounted(hub)):
         call(libc.mount(hub.encode(), hub.encode(), None, MS_BIND, None))
@@ -134,20 +155,22 @@ def apply(hub: str, seen_as: str, folders: list[dict], own: list[str] = ()) -> l
 
     problems, wanted = [], {}
     for folder in folders:
+        file = folder.get("file", False)
         try:
             wanted[hub + "/" + os.path.relpath(folder["target"], seen_as)] = (
-                identity(folder["path"]), folder["readonly"], folder["path"])
+                identity(folder["path"], file), folder["readonly"], folder["path"], file)
         except OSError as error:
             problems.append(explain(error, folder["path"]))
 
     # Remove what is wrong, and everything inside it, and what lies on top of a folder to be added.
     present = [mount for mount in mounted(hub) if mount["path"] != hub]
     tops = {mount["path"]: mount for mount in present if mount["path"] in wanted}
-    correct = set()
-    for path, (what, readonly, _) in wanted.items():
+    kept = {hub + "/" + os.path.relpath(target, seen_as) for target in keep} - set(wanted)
+    correct = {mount["path"] for mount in present if mount["path"] in kept}
+    for path, (what, readonly, _, file) in wanted.items():
         mount = tops.get(path)
         try:
-            if mount and mount["readonly"] == readonly and identity(path) == what:
+            if mount and mount["readonly"] == readonly and identity(path, file) == what:
                 correct.add(path)
         except OSError:
             pass
@@ -168,10 +191,10 @@ def apply(hub: str, seen_as: str, folders: list[dict], own: list[str] = ()) -> l
     left = [m["path"] for m in mounted(hub) if m["path"] in bad and m["path"] != hub]
     problems += [f"{path} couldn't be disconnected." for path in left]
 
-    for path, (_, readonly, source) in sorted(wanted.items(), key=lambda item: item[0].split("/")):
+    for path, (_, readonly, source, file) in sorted(wanted.items(), key=lambda item: item[0].split("/")):
         if path not in correct and path not in left:
             try:
-                connect(hub, os.path.relpath(path, hub), source, readonly)
+                connect(hub, os.path.relpath(path, hub), source, readonly, file)
             except OSError as error:
                 problems.append(explain(error, source))
     return problems

@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from krabice import bundles, completion, containers, folders, help, network, podman, settings, setup, tools, update
+from krabice import bundles, completion, containers, folders, help, network, nvidia, podman, settings, setup, tools, update
 from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, expand, listed, settings_file, short, show, size
 from krabice.pick import pick, tick
 from krabice.sites import covers, is_address, parse_site
@@ -260,8 +260,11 @@ def allow_folder(path: Path, given: Input) -> None:
 
 def rules_warning(chosen: list[bundles.Bundle]) -> str:
     names = listed([f"{'the agent' if bundle.agent else 'the bundle'} {bundle.name}" for bundle in chosen])
+    rules = set().union(*(bundle.rules for bundle in chosen))
+    dangers = ["kernel vulnerabilities"] * bool(rules - {"add_nvidia_devices"})
+    dangers += ["vulnerabilities in NVIDIA's driver"] * ("add_nvidia_devices" in rules)
     return (f"{names[0].upper()}{names[1:]} {'loosens' if len(chosen) == 1 else 'loosen'} the restrictions inside this krabice.\n"
-            "The krabice remains safe, but it's less protected against kernel vulnerabilities.")
+            f"The krabice remains safe, but it's less protected against {listed(dangers)}.")
 
 
 def allow_rules(chosen: list[bundles.Bundle], given: Input, question: str) -> None:
@@ -287,8 +290,17 @@ def allow_start(name: str, given: Input) -> None:
     allow_new_rules(name, given)
 
 
+def check_computer(bundle: bundles.Bundle) -> None:
+    """Say what the computer is missing for this bundle before the owner chooses it, not at the next start."""
+    if "add_nvidia_devices" in bundle.rules:
+        nvidia.prepare_devices()
+    if bundle.mount_nvidia_driver:
+        nvidia.driver_files()
+
+
 def allow_bundle(bundle: bundles.Bundle, given: Input, agreed: bool = False) -> str:
     """Ask what a bundle needs from the owner. Returns the folder it uses, if any. With `agreed`, its rules are allowed already."""
+    check_computer(bundle)
     if bundle.rules and not agreed:
         allow_rules([bundle], given, "Install it?")
     if bundle.agree and not bundle.shared_folder.exists():
@@ -343,14 +355,14 @@ def command_new(given: Input) -> None:
     given.done("new [name] [folder]")
     with collect() as lines:
         ready()
-    if name:
-        new_name(name)
-    answers = proposal(name, folder)
-    if given.interactive:
-        from krabice import screen  # Textual takes a moment to load, and other commands don't need it
-        answers = screen.ask_for_krabice(answers)
-        if not answers:
-            raise KeyboardInterrupt
+        if name:
+            new_name(name)
+        answers = proposal(name, folder)
+        if given.interactive:
+            from krabice import screen  # Textual takes a moment to load, and other commands don't need it
+            answers = screen.ask_for_krabice(answers)
+            if not answers:
+                raise KeyboardInterrupt
     for line in lines:
         show("", line)
     create(answers, given)

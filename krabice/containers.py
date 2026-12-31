@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from krabice import folders, network, podman, settings, bundles, tools
+from krabice import folders, mounts, network, nvidia, podman, settings, bundles, tools
 from krabice.common import (
     CONFIG, DATA, HOME, PACKAGE, RUNTIME, KrabiceError, data_folder, check_new_name, expand, listed, lock, settings_file, short, show, write_file,
 )
@@ -59,6 +59,7 @@ NOTES = {"installed": "which software its container has", "backups": "which comm
          "outside_git": "which Git projects outside your home it protects",
          "container_rules": "which looser restrictions you agreed to",
          "closed_sites": "which blocked sites you know about",
+         "driver_places": "where files of the NVIDIA driver appear in it",
          "replaced": "whether it may have to go back to its old container"}
 
 
@@ -380,7 +381,9 @@ def container_options(name: str, values: settings.Settings) -> list[str]:
         options.append("--security-opt=unmask=ALL")
     if "add_tun_device" in rules:
         options.append("--device=/dev/net/tun")
-    if rules:  # empty after every start, and the only place where AppArmor lets Podman's network program work
+    if "add_nvidia_devices" in rules:
+        options += [f"--device={device}" for device in nvidia.devices()]
+    if rules - {"add_nvidia_devices"}:  # empty after every start, and the only place where AppArmor lets Podman's network program work
         options += ["--tmpfs", "/run/user:rw,mode=1777,size=64m"]
     for folder in [*outside(values), *state(name).get("outside_git", [])]:
         rights = ",ro=true" if folder["readonly"] else ""
@@ -538,36 +541,50 @@ def check_folders(values: settings.Settings) -> dict[str, str]:
     return problems
 
 
-def mount(name: str, wanted: list[dict]) -> list[str]:
-    """Make these the only folders connected to the krabice."""
+def mount(name: str, wanted: list[dict], keep: list[str] = ()) -> list[str]:
+    """Make these the only folders and files connected to the krabice. What is connected at the places in `keep` stays too."""
     tools.make(tools_hub(name), f"“{name}” sees its tools and skills in this folder")
     hubs = [(home(name), HOME, own_folders(name)), (tools_hub(name), bundles.INSIDE, [])]
-    why = f"Connect exactly these folders to “{name}”" if wanted else f"Disconnect all folders of “{name}”"
+    what = "folders, and the files of the NVIDIA driver," if any(folder.get("file") for folder in wanted) else "folders"
+    why = f"Connect exactly these {what} to “{name}”" if wanted else f"Disconnect all folders of “{name}”"
     return podman.in_podman(HERE / "mounts.py", why=why, request={"hubs": [
         {"hub": str(hub), "seen_as": str(place), "own": own,
-         "folders": [folder for folder in wanted if Path(folder["target"]).is_relative_to(place)]}
+         "folders": [folder for folder in wanted if Path(folder["target"]).is_relative_to(place)],
+         "keep": [target for target in keep if Path(target).is_relative_to(place)]}
         for hub, place, own in hubs]})
 
 
-def connect_folders(name: str, values: settings.Settings) -> list[str]:
-    """Connect the folders in the home, disconnect all others. Folders with a problem are left out."""
-    bad = check_folders(values)
-    wanted, chosen = [], {folder["path"] for folder in values.folders} - {folder["path"] for folder in outside(values)}
+def connect_folders(name: str, values: settings.Settings, driver: list[dict] | None = None) -> list[str]:
+    """Connect the folders in the home, disconnect all others. Folders with a problem are left out.
+    `driver` has the files of the NVIDIA driver, if they are known already."""
+    bad, keep = check_folders(values), []
+    if driver is None:
+        try:
+            driver = tools.nvidia_driver(values)
+        except KrabiceError as error:  # such as an update of the driver. Until the computer restarts, only the files from before fit
+            driver, keep = [], _connected_driver(name, values)
+            if not keep:
+                bad[""] = str(error)
+    if driver:  # noted before they are created, so that they are found again after a crash
+        note(name, driver_places=sorted({*state(name).get("driver_places", []), *_driver_places(driver)}))
+    wanted, chosen = [*driver], {folder["path"] for folder in values.folders} - {folder["path"] for folder in outside(values)}
     for folder in connections(values):
         if folder["path"] not in bad:
             wanted.append(folder)
             if folder["path"] in chosen and not folder["readonly"]:
                 wanted += [{**place, "target": place["path"]} for place in folders.git_folders(Path(folder["path"]))]
     unique = {folder["target"]: folder for folder in reversed(wanted)}  # what the owner chose comes first
-    return [*bad.values(), *mount(name, list(unique.values()))]
+    return [*bad.values(), *mount(name, list(unique.values()), keep)]
 
 
-def check_start(name: str, values: settings.Settings) -> None:
-    """Everything about a start that can be known before, also while the krabice still runs."""
+def check_start(name: str, values: settings.Settings) -> list[dict]:
+    """Everything about a start that can be known before, also while the krabice still runs. Returns the files of the
+    NVIDIA driver, if a bundle needs them."""
     if problems := check_folders(values):
         raise _folder_problem(name, problems.values())
     if new_rules(name, values):
         raise KrabiceError(f"An agent or a bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} restart")
+    driver = _prepare_nvidia(name, values)
     for bundle in tools.chosen(values):
         tools.fill(bundle)
     connections(values)  # a bundle's own folder can be missing
@@ -578,17 +595,18 @@ def check_start(name: str, values: settings.Settings) -> None:
             f"  Or change “port” under [t3] with: krabice {name} edit"
         )
     podman.base_image()  # a new version of krabice needs a new one, and building it can fail
+    return driver
 
 
 def prepare(name: str, values: settings.Settings, image: str = "") -> int:
     """Start the container with its protections and tools, but don't let T3 start yet. With `image` it is a new one."""
-    check_start(name, values)
+    driver = check_start(name, values)
     if not port_becomes_free(values["t3"]["port"]):
         raise KrabiceError(
             f"Port {values['t3']['port']} is used by {who_uses(values['t3']['port'])}. Stop that, "
             f"or change “port” under [t3] with: krabice {name} edit"
         )
-    mount(name, [])
+    _tidy_driver(name, driver, still_mounted=mount(name, []))
     _find_outside_git(name, values)
     with _or_go_back(name, image):
         missing = ensure_container(name, values, image)
@@ -603,9 +621,64 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
                 values.warnings.append(str(error))
         if not any(missing.values()) or not values["network"]["internet"]:
             tools.set_network(name, values["network"])
-        if problems := connect_folders(name, values):
+        if problems := connect_folders(name, values, driver):
             raise _folder_problem(name, problems)
     return podman.inspect(name)["State"]["Pid"]
+
+
+def _prepare_nvidia(name: str, values: settings.Settings) -> list[dict]:
+    """Before anything else, because Podman refuses to start a container whose devices are missing. Returns the driver's files."""
+    needed = [bundle for bundle in tools.chosen(values) if bundle.mount_nvidia_driver or "add_nvidia_devices" in bundle.rules]
+    try:
+        if "add_nvidia_devices" in tools.container_rules(values):
+            nvidia.prepare_devices()
+        return tools.nvidia_driver(values)
+    except KrabiceError as error:
+        kind = "agent" if needed[0].agent else "bundle"
+        raise KrabiceError(f"{error}\n  To use “{name}” without the graphics card: krabice {name} {kind} remove {needed[0].key}") from None
+
+
+def _driver_places(driver: list[dict]) -> set[str]:
+    """Where the driver's files appear below the hub, such as nvidia/libcuda.so.1."""
+    return {str(Path(file["target"]).relative_to(bundles.INSIDE)) for file in driver}
+
+
+def _connected_driver(name: str, values: settings.Settings) -> list[str]:
+    """Where the krabice has files of the driver since its start, for the bundles that still need them."""
+    needed = [bundle.key for bundle in tools.chosen(values) if bundle.mount_nvidia_driver]
+    return [str(bundles.INSIDE / place) for place in state(name).get("driver_places", []) if place.partition("/")[0] in needed]
+
+
+def _tidy_driver(name: str, driver: list[dict], still_mounted: list[str]) -> None:
+    """Each of the driver's files is mounted on an empty one. Delete those that aren't needed any more, because the driver
+    has another version or its bundle is gone. Only those that krabice noted, and only while nothing is mounted there."""
+    hub, needed, known = tools_hub(name), _driver_places(driver), set(state(name).get("driver_places", []))
+    left = known - needed
+    if left and not still_mounted and not mounts.mounted(str(hub)):
+        for place in sorted(left):
+            _delete_empty_file(hub, place)
+        left = set()
+    note(name, driver_places=sorted(needed | left) or None)
+
+
+def _delete_empty_file(hub: Path, place: str) -> None:
+    """Never through a link, and never a file that has something in it."""
+    folder, _, file = place.partition("/")
+    if folder in ("", ".", "..") or file in ("", ".", "..") or "/" in file:
+        return
+    try:
+        opened = os.open(hub / folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return  # the folder is gone, or it is a link
+    try:
+        status = os.stat(file, dir_fd=opened, follow_symlinks=False)
+        if stat.S_ISREG(status.st_mode) and not status.st_size:
+            show("A place for a file of the NVIDIA driver that isn't needed any more. It is empty", f"> delete {short(hub / place)}")
+            os.unlink(file, dir_fd=opened)
+    except FileNotFoundError:
+        pass
+    finally:
+        os.close(opened)
 
 
 def _open_debian(name: str, values: settings.Settings, what: dict) -> None:

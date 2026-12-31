@@ -1,11 +1,14 @@
 """What a krabice sees of the computer's files, and that deleting it never deletes a project."""
 
+import json
 import os
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from conftest import MARKER, repository, run, wait_until
+from conftest import MARKER, SOURCE, repository, run, wait_until
 
 
 @pytest.fixture(scope="module")
@@ -252,3 +255,74 @@ def test_git_hooks_outside_the_home(world, outside):
     assert not leaves_a_hook(world, name, project) and not leaves_a_hook(world, name, late)
     world.krabice(name, "delete", "--yes")
     assert (project / "file").read_text() == "two\n"
+
+
+@pytest.fixture
+def connect(tmp_path):
+    """Connects single files, without a container. All happens in one namespace, which ends with the test."""
+    (tmp_path / "hub").mkdir()
+    shell = subprocess.Popen(["unshare", "--user", "--map-root-user", "--mount", "sh"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+
+    def inside(script):
+        """What a script prints there."""
+        shell.stdin.write(f"( {script}\n) </dev/null\necho; echo END\n")
+        shell.stdin.flush()
+        return "".join(iter(shell.stdout.readline, "END\n")).strip()
+
+    def connect(keep=(), **files):
+        wanted = [{"path": str(path), "target": f"/opt/krabice/driver/{name}", "readonly": True, "file": True} for name, path in files.items()]
+        (tmp_path / "request").write_text(json.dumps({"hubs": [{"hub": str(tmp_path / "hub"), "seen_as": "/opt/krabice", "folders": wanted,
+                                                                "keep": [f"/opt/krabice/driver/{name}" for name in keep]}]}))
+        return json.loads(inside(f"{sys.executable} -I {SOURCE}/krabice/mounts.py < {tmp_path}/request"))
+
+    connect.inside = inside
+    yield connect
+    shell.communicate("exit\n", timeout=10)
+
+
+def test_single_files(connect, tmp_path):
+    one, two, place = tmp_path / "one", tmp_path / "two", tmp_path / "hub/driver"
+    one.write_text("one"), two.write_text("two")
+    assert connect(a=one, b=two) == {"problems": [], "done": [
+        f"mount {tmp_path}/hub on itself, so folders can be added while the krabice runs",
+        f"mount {one} at {place}/a (read-only)", f"mount {two} at {place}/b (read-only)"]}
+    assert connect.inside(f"cat {place}/a {place}/b") == "onetwo"
+    assert connect.inside(f"echo x > {place}/a").endswith("Read-only file system") and one.read_text() == "one"
+    assert connect(a=one, b=two)["done"] == []  # nothing changed
+    # a new version of a file has the same name
+    (tmp_path / "new").write_text("newer")
+    (tmp_path / "new").rename(one)
+    assert connect.inside(f"cat {place}/a") == "one"
+    assert connect(a=one, b=two)["done"] == [f"unmount {place}/a", f"mount {one} at {place}/a (read-only)"]
+    assert connect.inside(f"cat {place}/a") == "newer"
+    two.unlink()
+    assert connect(a=one)["problems"] == [] and connect.inside(f"cat {place}/a {place}/b") == "newer"
+    assert connect()["done"] == [f"unmount {place}/a"] and connect.inside(f"cat {place}/a") == ""
+
+
+def test_files_that_are_kept(connect, tmp_path):
+    """After an update the old file is gone, but what is mounted still has it."""
+    one, two, place = tmp_path / "one", tmp_path / "two", tmp_path / "hub/driver"
+    one.write_text("one"), two.write_text("two")
+    connect(a=one, b=two)
+    one.unlink()
+    assert connect(keep=["a", "never-there"]) == {"problems": [], "done": [f"unmount {place}/b"]}
+    assert connect.inside(f"cat {place}/a") == "one" and not (place / "never-there").exists()
+    assert connect(keep=["a"], a=two)["done"] == [f"unmount {place}/a", f"mount {two} at {place}/a (read-only)"]  # a new file comes first
+    assert connect()["done"] == [f"unmount {place}/a"]
+
+
+def test_only_ordinary_files(connect, tmp_path):
+    """Not a link, not something behind one, and nothing else that was put in its place."""
+    file, folder = tmp_path / "file", tmp_path / "folder"
+    file.write_text(MARKER), folder.mkdir(), (folder / "x").write_text(MARKER)
+    (tmp_path / "link").symlink_to(file), (tmp_path / "way").symlink_to(folder), os.mkfifo(tmp_path / "pipe")
+    for wrong, told in (("link", "symbolic link"), ("way/x", "symbolic link"), ("folder", "ordinary file"), ("pipe", "ordinary file"), ("gone", "doesn't exist")):
+        answer = connect(a=tmp_path / wrong)
+        assert len(answer["problems"]) == 1 and told in answer["problems"][0], answer
+    # a link where the file should appear
+    (tmp_path / "hub/driver").mkdir()
+    (tmp_path / "hub/driver/a").symlink_to(tmp_path / "elsewhere")
+    assert "symbolic link" in connect(a=file)["problems"][0] and not (tmp_path / "elsewhere").exists()
+    assert MARKER not in connect.inside(f"cat {tmp_path}/hub/driver/*")

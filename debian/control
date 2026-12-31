@@ -11,6 +11,7 @@ Architecture: amd64
 Depends: ${misc:Depends}, ${python3:Depends}, python3-rich, python3-textual (>= 2.1.2), python3-tomlkit (>= 0.13.2),
  podman (>= 5), catatonit, dbus-user-session, git, nftables, passt, uidmap
 Recommends: xdg-utils
+Suggests: nvidia-modprobe
 Description: closed container for each project, in which AI agents work
  A krabice is a rootless Podman container in which AI agents work on one
  project, without permission prompts and without reaching your other files.
