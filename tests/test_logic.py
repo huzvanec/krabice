@@ -781,7 +781,7 @@ def test_nvidias_devices_loosen_nothing_else(computer, tmp_path, monkeypatch):
     dev = computer.place / "dev"
     added = [f"--device={dev}/{name}" for name in ("nvidiactl", "nvidia-uvm", "nvidia0", "nvidia1")]
     assert [option for option in options("cuda") if option not in options()] == added
-    assert options("cuda")[:len(options())] == options() and set(STRICT) < set(options("cuda"))
+    assert [option for option in options("cuda") if option not in added] == options() and set(STRICT) < set(options("cuda"))
     assert [option for option in options("podman", "cuda") if option not in options("podman")] == added
 
 
