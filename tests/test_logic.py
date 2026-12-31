@@ -546,13 +546,14 @@ def test_completion(monkeypatch, file, capsys):
 
 def test_agents_and_tools_are_separate():
     usual = settings.defaults()
-    assert usual["agents"] == ["claude"] and usual["software"]["bundles"] == ["python", "web"]
+    assert usual["agents"] == ["claude"] and usual["software"]["bundles"] == ["python"]
     assert [agent.key for agent in bundles.agents()] == ["claude"]
     names = [tool.key for tool in bundles.software()]
-    assert names[:2] == ["python", "web"] and {"java21", "java25", "android"} < set(names) and "claude" not in names
+    assert names[0] == "python" and {"java21", "java25", "android", "web"} < set(names) and "claude" not in names
     assert names[names.index("documents") + 1] == "podman"
+    usual["software"]["bundles"].append("web")
     needed = tools.needed_sites(settings.Settings("x", usual))
-    assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == "Web development" and needed["pypi.org"] == "Python"
+    assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == needed["yarnpkg.com"] == "Webdev" and needed["pypi.org"] == "Python"
 
 
 def test_the_folder_decides_what_is_an_agent(tmp_path, monkeypatch):

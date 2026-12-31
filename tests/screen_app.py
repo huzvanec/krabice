@@ -21,6 +21,7 @@ def app(tmp_path, monkeypatch):
         values = settings.defaults()
         values["t3"].update(name=name, port=4101)
         values["folders"] = [{"path": "/srv/docs", "access": "read"}]
+        values["software"]["bundles"] = ["python", "web"]
         (tmp_path / f"{name}.toml").write_text(settings.new_document(values))
     for module in (settings, common):
         monkeypatch.setattr(module, "settings_file", lambda name: tmp_path / f"{name}.toml")

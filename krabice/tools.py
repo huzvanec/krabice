@@ -101,6 +101,7 @@ def variables(name: str, values) -> tuple[dict, list[str]]:
         "npm_config_cache": CACHE / "npm",
         "PNPM_CONFIG_STORE_DIR": CACHE / "pnpm",
         "PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE": "true",
+        "BUN_INSTALL_CACHE_DIR": CACHE / "bun",
         "UV_CACHE_DIR": CACHE / "uv",
         "UV_LINK_MODE": "symlink",
         "PIP_CACHE_DIR": CACHE / "pip",
