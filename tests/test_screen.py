@@ -305,6 +305,36 @@ def test_done(app):  # noqa: F811
     drive(app, steps)
 
 
+def test_sites_to_tick(app):  # noqa: F811
+    """With the internet off, there is a row for each agent and bundle, and for each of their sites. Nothing is ticked at first."""
+    async def steps(press, pilot):
+        await press("enter")
+        app.screen.query_one(Tabs).active = "network"
+        await pilot.pause(0.2)
+        assert "Claude Code" not in text(app)
+        await press("enter")
+        assert app.typed.pop() == ["exams", "net", "internet", "off"]
+        containers.set_option("exams", "network.internet", False)
+        app.redraw()
+        await pilot.pause(0.2)
+        shown = text(app)
+        assert "[ ] Claude Code" in shown and "[ ] pypi.org" in shown and "Sites needed by agents and bundles" in shown and "✓" not in shown and "–" not in shown
+        await press("down", "down", "down", "enter")
+        assert app.typed.pop() == ["exams", "net", "allowed", "add", "claude"]
+        await press("down", "space")  # as in the questions for a new krabice
+        assert app.typed.pop() == ["exams", "net", "allowed", "add", "api.anthropic.com"]
+        containers.set_option("exams", "network.allowed", ["anthropic.com", "pypi.org", "files.pythonhosted.org", "other.example"])
+        containers.set_option("exams", "network.blocked", ["claude.ai"])
+        app.redraw()
+        await pilot.pause(0.2)
+        shown = text(app)
+        assert "[–] Claude Code" in shown and "[✓] api.anthropic.com  through anthropic.com" in shown and "claude.ai  but blocked" in shown and "[✓] Python" in shown
+        assert shown.count("pypi.org") == 1 and "  other.example" in shown  # each allowed site has one row
+        await press(*["down"] * 4, "enter")
+        assert app.typed.pop() == ["exams", "net", "allowed", "remove", "python"]
+    drive(app, steps, size=(80, 40))
+
+
 def test_backups_to_keep(app):  # noqa: F811
     async def steps(press, pilot):
         await press("enter")

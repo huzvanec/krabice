@@ -91,9 +91,10 @@ ONE = {
         ["<name> apt", "<name> apt install <package>...", "<name> apt remove <package>..."], "Single packages from Debian.",
         [("<name> apt install gnuplot figlet", "")]),
     "net": Command(
-        ["<name> net", "<name> net internet|computer|local on|off", "<name> net allowed|blocked add|remove <site>"],
-        "What it can reach. “allowed” and “blocked” are exceptions for sites, IPv4 addresses and ranges, and “blocked” always wins.",
-        [("<name> net local on", "router, printer and other devices"),
+        ["<name> net", "<name> net internet|computer|local on|off", "<name> net allowed|blocked add|remove <site>..."],
+        "What it can reach. “blocked” always wins. Both lists take sites and IPv4 ranges. "
+        "With the internet off, agents and bundles work only if you allow them.",
+        [("<name> net allowed add claude", "all sites that Claude Code needs"),
          ("<name> net allowed add 192.168.1.20", "only this device")]),
     "port": Command(
         ["<name> port", "<name> port add <port> [--as <port>] [--network]", "<name> port remove <port>"],

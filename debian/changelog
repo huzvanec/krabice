@@ -1,5 +1,22 @@
 krabice (0.3.0) UNRELEASED; urgency=medium
 
+  * "internet off" blocks everything. Until now, the sites that agents and
+    bundles need stayed open. This also applies to your krabice that have it
+    off already: Claude Code doesn't answer there until you allow its sites,
+    with "krabice <name> net allowed add claude" or on the screen.
+  * With the internet off, the tab "Network" and the questions for a new
+    krabice have a tick for each agent, each bundle and each of their sites.
+  * "net" shows which needed sites are blocked. "net allowed" takes several
+    sites, and names of agents and bundles.
+  * New agents, bundles and their updates never open a site without asking,
+    and neither does an installation from Debian.
+  * Close connections that are already open too, when "internet", "computer" or
+    "local" is turned off or a site is no longer allowed. Until now, they
+    went on.
+  * Say that connections to a site that gets blocked by its name go on until a
+    restart.
+  * Tell programs at once when their connection is closed, instead of letting
+    them hang.
   * New bundle "nvidia": programs in a krabice can compute on an NVIDIA
     graphics card with CUDA. It loosens a restriction, so krabice asks before
     that.

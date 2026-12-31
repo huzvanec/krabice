@@ -97,7 +97,13 @@ def test_other_answers(app, created):
         await press("down", "enter")
         await press("enter")
         assert isinstance(app.screen, Reach)
-        await press("space", "down", "space", "down", "down", "enter")  # internet off, computer on
+        await press("space", "down", "space", "down")  # internet off, computer on
+        assert "Web development" in text(app) and "Claude Code" not in text(app) and "[ ] registry.npmjs.org" in text(app)
+        await press("down", "space")  # all sites of a bundle
+        assert "[✓] Web development" in text(app) and "[✓] nodejs.org" in text(app)
+        await press("down", "space")
+        assert "[–] Web development" in text(app) and "[ ] registry.npmjs.org" in text(app) and "[✓] nodejs.org" in text(app)
+        await press("down", "down", "enter")
         await press(*"github.com", "enter")
         await press("down", "down", "space")
         await press(*"bad.example", "enter")
@@ -110,7 +116,7 @@ def test_other_answers(app, created):
         await press("enter", "enter")
         answers = created[0]
         assert answers["agents"] == [] and answers["bundles"] == ["web"] and answers["idle"] == "30m"
-        assert answers["network"] == {**network.PUBLIC_ONLY, "internet": False, "computer": True, "allowed": ["github.com"], "blocked": ["bad.example"]}
+        assert answers["network"] == {**network.PUBLIC_ONLY, "internet": False, "computer": True, "allowed": ["nodejs.org", "github.com"], "blocked": ["bad.example"]}
     drive(app, steps)
 
 

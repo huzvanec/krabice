@@ -1,6 +1,6 @@
 """Completing commands with the Tab key."""
 
-from krabice import help, network, settings, bundles
+from krabice import help, network, settings, bundles, tools
 from krabice.common import KrabiceError
 
 # completions/krabice asks `krabice __complete …` for the words that fit. “<folder>” lets bash complete folders itself.
@@ -68,6 +68,8 @@ def _for_action(action: str, rest: list[str], values: settings.Settings) -> list
             return [*network.TICKS, "allowed", "blocked"]
         case "net", 1:
             return ["on", "off"] if rest[0] in network.TICKS else ["add", "remove"]
-        case "net", 2 if rest[1] == "remove" and rest[0] in ("allowed", "blocked"):
-            return values["network"][rest[0]]
+        case "net", number if number > 1 and rest[0] in ("allowed", "blocked"):
+            present, needed = values["network"][rest[0]], tools.needed_sites(values) if rest[0] == "allowed" else {}
+            keys = [bundle.key for bundle in tools.with_sites(values)] if needed else []
+            return [*keys, *(present if rest[1] == "remove" else [site for site in needed if site not in present])]
     return []

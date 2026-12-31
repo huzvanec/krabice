@@ -50,17 +50,35 @@ def container_rules(values) -> set[str]:
     return set().union(*(bundle.rules for bundle in chosen(values)))
 
 
+def with_sites(values) -> list[Bundle]:
+    """The chosen agents and bundles that need sites. A missing description is left out here, because other places report it."""
+    found = []
+    for key in dict.fromkeys([*values["agents"], *values["software"]["bundles"]]):
+        try:
+            found.append(bundles.load(key))
+        except KrabiceError:
+            continue
+    return [bundle for bundle in found if bundle.sites]
+
+
 def needed_sites(values) -> dict[str, str]:
     """The sites that the chosen agents and bundles can't work without, and which of them needs it."""
     found: dict[str, list[str]] = {}
-    for bundle in chosen(values):
+    for bundle in with_sites(values):
         for site in bundle.sites:
-            found.setdefault(site, []).append(bundle.name.partition(" (")[0])
+            found.setdefault(site, []).append(bundle.short_name)
     return {site: ", ".join(names) for site, names in found.items()}
 
 
-def sites(values) -> list[str]:
-    return list(needed_sites(values))
+def closed_sites(values) -> dict[str, list[str]]:
+    """What the chosen agents and bundles need, by their key, but can't reach because the internet is off.
+    Sites that the owner blocked aren't part of this."""
+    rules = values["network"]
+    if rules["internet"]:
+        return {}
+    closed = {bundle.key: [site for site in bundle.sites if not any(network.entry_for(rules, kind, site) for kind in ("allowed", "blocked"))]
+              for bundle in with_sites(values)}
+    return {key: sites for key, sites in closed.items() if sites}
 
 
 def owner_folder(bundle: Bundle, values) -> Path:
@@ -137,8 +155,10 @@ def home_files(values) -> dict:
 def set_network(name: str, rules: dict, extra: list[str] = (), why: str = "") -> None:
     """Load the firewall and restart the krabice's DNS server. The agent can change neither."""
     process = podman.inspect_any(name)["State"]["Pid"]
-    text = network.firewall(rules, network.computer_addresses(), list(extra))
-    run("podman", "unshare", "nsenter", "-t", process, "-n", "nft", "-f", "-", stdin=text,
+    nft = ["podman", "unshare", "nsenter", "-t", process, "-n", "nft"]
+    listing = run(*nft, "-j", "list", "sets", why=f"Which addresses of allowed sites does “{name}” know? Their connections stay open").stdout
+    text = network.firewall(rules, network.computer_addresses(), list(extra), network.known_addresses(listing))
+    run(*nft, "-f", "-", stdin=text,
         why=f"{why or f'Limit what “{name}” can reach'}. The input is the network rules", check="The network rules couldn't be set.")
     execute(name, "krabice-dns", stdin=network.resolver(rules, list(extra)), network=True,
             why=f"Start the name server of “{name}”. The input is the allowed and blocked sites",

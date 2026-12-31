@@ -102,6 +102,8 @@ def test_debian_is_open_only_while_installing(world, name):
     world.krabice(name, "net", "internet", "off")
     probe = "curl -s -m 5 -o /dev/null http://deb.debian.org/"
     assert world.agent(name, probe).returncode != 0
+    refused = world.krabice(name, "apt", "install", "hello", ok=False)  # nobody there to agree
+    assert "Allow deb.debian.org and security.debian.org" in refused.text and "nft" not in refused.stderr
     world.krabice(name, "bundle", "install", "inside", "--yes")
     assert world.agent(name, "hello").returncode == 0
     assert world.agent(name, probe).returncode != 0
