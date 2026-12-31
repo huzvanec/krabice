@@ -1,5 +1,6 @@
 """The real Claude Code and Java. Signing in needs the owner, so it is not part of the automated tests."""
 
+import json
 import subprocess
 import sys
 import time
@@ -23,6 +24,15 @@ def test_real_agents(world):
         readlink ~/.claude/skills ~/.claude/CLAUDE.md; rm -rf "$(dirname "$(readlink -f "$(command -v claude)")")" 2>/dev/null; claude --version""")
     assert result.stdout.count("(Claude Code)") == 2 and "/opt/krabice/skills" in result.stdout, result.stdout + result.stderr
     assert "/etc/krabice/about.md" in result.stdout
+    # artifacts are off. "/cost" makes Claude Code list its tools without asking a model. It has them only if T3 starts it
+    def claude_tools(without=""):
+        result = world.agent(name, f". /run/krabice/env; env {without} CLAUDE_CODE_ENTRYPOINT=t3-code claude -p /cost --output-format stream-json --verbose")
+        events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+        found = [event["tools"] for event in events if event.get("subtype") == "init"]
+        assert found, result.stdout + result.stderr
+        return found[0]
+    assert "Artifact" in claude_tools("-u CLAUDE_CODE_DISABLE_ARTIFACT")  # else the next line proves nothing
+    assert "Artifact" not in claude_tools()
     # nothing that an agent or the root shell tries changes the program that all krabice share
     shared = world.root / "data/krabice/shared/claude"
     before = snapshot(shared)
