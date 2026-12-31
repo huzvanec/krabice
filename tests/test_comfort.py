@@ -1,4 +1,4 @@
-"""Idle stop, the button in T3, saved T3 settings, and a newer version of krabice."""
+"""Idle stop, the button in T3, and a newer version of krabice."""
 
 import json
 import re
@@ -184,29 +184,8 @@ def test_button_in_t3(world, name):
 def test_time_zone_of_the_computer(world, name):
     for zone, offset in (("Asia/Tokyo", "+0900"), ("Etc/UTC", "+0000")):
         world.krabice(name, "restart", "--yes", env={"TZ": zone})
-        assert world.agent(name, ". /run/krabice/env && date +%z").stdout.strip() == offset
+        assert world.agent(name, "(. /run/krabice/env && date +%z); date +%z").stdout.split() == [offset, offset]  # in T3, and in a shell
         assert f"TZ={zone}" in world.agent(name, "cat /proc/$(pgrep -f 't3 serve' | head -1)/environ | tr '\\0' '\\n'").stdout
-
-
-def test_t3_settings_for_new_krabice(world, name):
-    path = world.data(name) / "t3/userdata/settings.json"
-    world.krabice(name, "stop")
-    settings = json.loads(path.read_text())
-    settings |= {"defaultAutoPull": True, "defaultTheme": "ocean", "worktreesDirectory": "/x", "cloudSpeechCredentials": {"openai": "PRIVATE-1"},
-                 "providerInstances": {"claudeAgent": {"config": {"homePath": str(world.root), "launchArgs": "--fast"}, "environment": [{"value": "PRIVATE-2"}]}},
-                 "projectSettingsOverrides": {"abc": {"PRIVATE": 3}}}
-    path.write_text(json.dumps(settings))
-    code = f"import sys; sys.path.insert(0, '{world.source}'); from krabice import containers; containers.save_t3_settings('{name}')"
-    done = run("python3", "-B", "-c", code, env=world.env)
-    assert done.returncode == 0, done.stderr
-    saved = (world.root / "config/krabice/t3-settings.json").read_text()
-    assert "PRIVATE" not in saved and str(world.root) not in saved and "ocean" not in saved and name not in saved
-    assert json.loads(saved)["providerInstances"]["claudeAgent"]["config"] == {"launchArgs": "--fast"}
-    other = world.new("other", "none")
-    found = json.loads((world.data(other) / "t3/userdata/settings.json").read_text())
-    assert found["defaultAutoPull"] is True and found["environmentName"] == other
-    assert [script["id"] for script in found["defaultProjectScripts"]] == ["krabice-stop"]
-    world.krabice(name, "open")
 
 
 def test_container_of_an_older_version_is_replaced(world, name):

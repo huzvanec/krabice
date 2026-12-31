@@ -1,12 +1,20 @@
 name = "Podman"
 contents = "nested podman, podman-compose"
 after = "documents"
-packages = ["podman", "podman-compose", "uidmap", "passt", "aardvark-dns", "catatonit", "libcap2-bin"]
+packages = ["podman", "podman-compose", "uidmap", "passt", "aardvark-dns", "catatonit", "libcap2-bin", "systemd", "dbus-user-session"]
 script = "install.sh"
 sites = ["docker.io", "docker.com"]
+about = """
+- Run containers with `podman` and `podman-compose`. There is no `docker`.
+- Steps of `podman build` can't use ports that are already in use here, such as T3's 3773.
+- Run services with `systemctl --user`. There is no journal.
+- If you can't delete files that a container made, use `podman unshare rm -r FILE`.
+- Remove images and volumes you no longer need.
+"""
 
 [container]
 allow_setuid_programs = true         # newuidmap gives nested containers their users
 allow_chroot_and_sethostname = true  # for unpacking images, and for the names of containers
 unmask_proc_and_sys = true           # each nested container mounts its own /proc
 add_tun_device = true                # the network of nested containers
+allow_systemd = true                 # limits and health checks of nested containers

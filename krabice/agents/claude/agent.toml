@@ -12,6 +12,8 @@ DISABLE_TELEMETRY = "1"
 DISABLE_ERROR_REPORTING = "1"
 DISABLE_FEEDBACK_COMMAND = "1"
 CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY = "1"
+# No artifacts: Claude may publish these pages on claude.ai without being asked, and it is one of the sites above.
+CLAUDE_CODE_DISABLE_ARTIFACT = "1"
 
 [home]
 ".claude/skills" = "skills"

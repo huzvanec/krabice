@@ -17,7 +17,8 @@ SHARED = DATA / "shared"
 INSIDE = Path("/opt/krabice")  # where a krabice sees shared software
 LOGINS = DATA / "logins"
 # What a bundle may loosen in the krabice's container, under [container]. `container_options` says how.
-RULES = ("allow_setuid_programs", "allow_chroot_and_sethostname", "unmask_proc_and_sys", "add_tun_device", "add_nvidia_devices")
+RULES = ("allow_setuid_programs", "allow_chroot_and_sethostname", "unmask_proc_and_sys", "add_tun_device", "add_nvidia_devices",
+         "allow_systemd")
 
 
 @dataclass
@@ -33,14 +34,20 @@ class Bundle:
     shared: str = ""        # a folder for all krabice: "read" or "write"
     env: dict = field(default_factory=dict)
     path: list[str] = field(default_factory=list)      # folders with programs
-    sites: list[str] = field(default_factory=list)     # open even without the tick for the internet
+    sites: list[str] = field(default_factory=list)     # what it needs. With the internet off, they open only if the owner allows them
     home: dict = field(default_factory=dict)  # files in the krabice's home: "skills", "about" or a file of the bundle
+    about: str = ""         # what agents should know, added to krabice's instructions for them
     agree: str = ""         # what the owner has to accept
     warning: str = ""       # what no longer works without it
     folder: dict = field(default_factory=dict)  # a folder the owner already has: places and help
     container: dict = field(default_factory=dict)  # which of the RULES it needs
     mount_nvidia_driver: bool = False  # the files of this computer's driver appear in its folder, read-only
     login: dict = field(default_factory=dict)   # command, the variable for the token, and its pattern
+
+    @property
+    def short_name(self) -> str:
+        """Without what is in brackets."""
+        return self.name.partition(" (")[0]
 
     @property
     def shared_folder(self) -> Path:
@@ -88,7 +95,7 @@ class Bundle:
 
 
 KINDS = {"packages": list, "path": list, "sites": list, "env": dict, "home": dict, "folder": dict,
-         "source": dict, "container": dict, "contents": str, "after": str, "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str,
+         "source": dict, "container": dict, "contents": str, "after": str, "login": dict, "name": str, "script": str, "shared": str, "about": str, "agree": str, "warning": str,
          "mount_nvidia_driver": bool}
 
 

@@ -1,6 +1,7 @@
 """Fast tests of the logic. They start nothing."""
 
 import contextlib
+import dataclasses
 import json
 import os
 import re
@@ -10,12 +11,12 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, containers, folders, help, network, nvidia, podman, settings, bundles, tools, update
+from krabice import cli, common, completion, containers, folders, help, network, nvidia, podman, settings, bundles, tools, update
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
 real_sync_all = containers.sync_all
-HOME, PRIVATE = folders.HOME, list(folders.PRIVATE)  # the real ones, because every test gets a home of its own
+HOME, PRIVATE, STARTS_PROGRAMS = folders.HOME, list(folders.PRIVATE), list(folders.STARTS_PROGRAMS)  # the real ones, because every test gets a home of its own
 
 
 @pytest.fixture(autouse=True)
@@ -103,18 +104,46 @@ def test_firewall_is_valid():
 
 def test_firewall_order():
     text = rules("internet", "local", blocked=["1.2.3.4"])
-    assert text.index("@blocked") < text.index("established")  # blocking cuts open connections too
-    order = ["@blocked reject", "ipv6 reject", "dport 53 reject", "@allowed accept", "@names accept", "@computer reject", "@local accept", "@never reject", "    accept\n  }"]
+    out = text[text.index("chain out"):text.index("chain in")]
+    assert out.count("established") == 1 and "ct direction reply ct state established" in out  # what is closed also ends open connections
+    order = ["@blocked goto refuse", "ipv6 goto refuse", "dport 53 goto refuse", "@allowed accept", "@computer goto refuse", "@local accept", "@never goto refuse", "    accept\n  }"]
     assert sorted(order, key=text.index) == order
     assert "8.8.4.4" in text
     text = rules(allowed=["10.1.2.3", "github.com"], blocked=["10.0.0.0/8"])
-    assert "10.1.2.3" not in text and "    reject\n  }" in text  # what is blocked wins
+    assert "10.1.2.3" not in text and "    goto refuse\n  }" in text  # what is blocked wins
+    assert text.index("@allowed accept") < text.index("@site_") < text.index("@computer")
+
+
+def test_addresses_of_allowed_sites_stay():
+    """Else a change of something else would end the connections to them."""
+    def chosen(*allowed, blocked=()):
+        return {**network.PUBLIC_ONLY, "internet": False, "allowed": list(allowed), "blocked": list(blocked)}
+
+    github = network.site_set(chosen(), "github.com")
+    listing = {"nftables": [{"metainfo": {}}, {"set": {"table": "krabice", "name": github, "elem": ["140.82.1.1", "140.82.1.2"]}},
+                            {"set": {"table": "krabice", "name": "site_empty"}}, {"set": {"table": "krabice", "name": "blocked", "elem": ["1.2.3.4"]}},
+                            {"set": {"table": "another", "name": "site_x", "elem": ["1.2.3.4"]}}]}
+    known = network.known_addresses(json.dumps(listing))
+    assert known == {github: ["140.82.1.1", "140.82.1.2"], "site_empty": []} and network.known_addresses("") == {}
+    for stays in (chosen("github.com"), chosen("github.com", "example.com"), chosen("github.com", blocked=["example.com", "1.1.1.1"])):
+        text = network.firewall(stays, [], known=known)
+        assert "140.82.1.1, 140.82.1.2" in text and f"@{github} accept" in text
+        result = subprocess.run(["unshare", "-rn", "/usr/sbin/nft", "-f", "-"], input=text, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+    assert "140.82.1.1" in network.firewall(chosen(), [], ["github.com"], known)  # a bundle needs it
+    for gone in (chosen("example.com"), chosen("github.com", blocked=["github.com"]), chosen("github.com", blocked=["api.github.com"])):
+        assert "140.82.1.1" not in network.firewall(gone, [], known=known)
 
 
 def test_resolver():
     chosen = {**network.PUBLIC_ONLY, "internet": False, "allowed": ["github.com", "bad.org", "1.2.3.4"], "blocked": ["bad.org", "x.github.com"]}
     text = network.resolver(chosen)
-    assert "server=/github.com/169.254.1.1" in text and "nftset=/github.com/4#inet#krabice#names" in text
+    assert "server=/github.com/169.254.1.1" in text and f"nftset=/github.com/4#inet#krabice#{network.site_set(chosen, 'github.com')}\n" in text
+    assert network.site_set(chosen, "github.com") in network.firewall(chosen, [])
+    # an address found for the narrower site also counts for the wider one
+    both = {**network.PUBLIC_ONLY, "allowed": ["github.com", "api.github.com"]}
+    wide, narrow = (network.site_set(both, site) for site in both["allowed"])
+    assert f"nftset=/api.github.com/4#inet#krabice#{wide},4#inet#krabice#{narrow}\n" in network.resolver(both)
     assert "address=/x.github.com/" in text and "server=/bad.org" not in text and "1.2.3.4" not in text
     assert "\nserver=169" not in text
     assert "server=169.254.1.1" in network.resolver({**chosen, "internet": True}) and "filter-AAAA" in text
@@ -215,17 +244,41 @@ def test_folders(own_home):
     (own_home / "link").symlink_to(own_home / "code/touchpad")
     assert folders.check_folder(own_home / "link") == own_home / "code/touchpad"
     assert folders.starts_programs(own_home / ".config/niri") and not folders.starts_programs(own_home / "code")
+    assert {HOME / ".bashrc.d", HOME / ".nvm"} <= set(STARTS_PROGRAMS)
+    for allowed in ("code/touchpad/.github", "code/project.git"):
+        (own_home / allowed).mkdir()
+        assert folders.check_folder(own_home / allowed) == own_home / allowed
 
 
 @pytest.mark.parametrize("path", [
     "/", "/etc", "/etc/ssl", "/proc", "..", ".", ".ssh", ".config", ".config/krabice", ".local", ".local/share/krabice",
-    "sneaky", "code/../.ssh", "missing", "file",
+    "sneaky", "code/../.ssh", "missing", "file", "code/touchpad/.git", "code/touchpad/.git/hooks", "innocent",
 ])
 def test_refused_folders(own_home, path):
+    (own_home / "code/touchpad/.git/hooks").mkdir(parents=True)
     (own_home / "sneaky").symlink_to(own_home / ".ssh")
+    (own_home / "innocent").symlink_to(own_home / "code/touchpad/.git")
     (own_home / "file").write_text("x")
     with pytest.raises(KrabiceError):
         folders.check_folder(own_home / path)
+
+
+@pytest.mark.parametrize("path, message", [
+    (".local/share", "~/.local/share contains private data (~/.local/share/krabice). Pick a more specific folder."),
+    (".ssh/keys", "~/.ssh/keys is inside ~/.ssh, which holds private data. Pick a different folder."),
+    (".ssh", "~/.ssh holds private data. Pick a different folder."),
+    ("sneaky", "~/sneaky, which leads to ~/.ssh/keys, is inside ~/.ssh, which holds private data. Pick a different folder."),
+    (".local/share/krabice", "~/.local/share/krabice holds private data. Pick a different folder."),
+    (".local/share/krabice/web/t3", "~/.local/share/krabice/web/t3 is inside krabice's own data (~/.local/share/krabice). Pick a different folder."),
+    (".config/krabice/skills", "~/.config/krabice/skills is inside krabice's own data (~/.config/krabice). Pick a different folder."),
+])
+def test_why_a_private_folder_is_refused(own_home, path, message):
+    for folder in (".ssh/keys", ".local/share/krabice/web/t3", ".config/krabice/skills"):
+        (own_home / folder).mkdir(parents=True)
+    (own_home / "sneaky").symlink_to(own_home / ".ssh/keys")
+    with pytest.raises(KrabiceError) as error:
+        folders.check_folder(own_home / path)
+    assert str(error.value) == message
 
 
 def test_logins_of_other_programs():
@@ -324,6 +377,41 @@ def test_half_a_backup_does_not_count(saved, monkeypatch):
     assert [one["file"] for one in tools.t3_backups("touchpad")] == [backup]
 
 
+def test_delete_takes_the_saved_conversations_along(saved, own_home, monkeypatch):
+    """After a problem it can be done again, and a new krabice with this name finds only the Git backups."""
+    _, backup, _ = saved
+    place, file = backup.parent, own_home / ".config/krabice/touchpad.toml"
+    other = place.parent / "exams/t3-20261230-013320.tar.gz"
+    other.parent.mkdir()
+    for path in (place / "t3.part", place / "site-aaaaaa-20261230-063320.bundle", other, file):
+        path.touch()
+    monkeypatch.setattr(containers, "DATA", own_home / ".local/share/krabice")
+    monkeypatch.setattr(containers, "settings_file", lambda name: file)
+    monkeypatch.setattr(containers, "must_exist", lambda name: None)
+    monkeypatch.setattr(containers, "_stop", lambda name: None)
+    monkeypatch.setattr(containers, "leftover", lambda *_: None)
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: None)
+    monkeypatch.setattr(containers.podman, "in_podman", lambda *_: [])
+    real = Path.unlink
+
+    def refused(path, *rest, **options):
+        if path == backup:
+            raise PermissionError(13, "Permission denied")
+        real(path, *rest, **options)
+
+    monkeypatch.setattr(Path, "unlink", refused)
+    with pytest.raises(KrabiceError, match="Permission denied. Delete the krabice again"):
+        containers.delete("touchpad")
+    assert file.exists() and backup.exists()
+    monkeypatch.setattr(Path, "unlink", real)
+    containers.delete("touchpad")
+    assert not file.exists() and tools.t3_backups("touchpad") == [] and other.exists()
+    assert [path.name for path in place.iterdir()] == ["site-aaaaaa-20261230-063320.bundle"]
+    tools.delete_t3_backups("exams")
+    assert not other.parent.exists()  # nothing else was in it
+    tools.delete_t3_backups("exams")
+
+
 def test_backups_after_a_flight_to_the_west(tmp_path, monkeypatch):
     """The newest one has the earliest local time in its name, and must stay."""
     monkeypatch.setattr(tools, "BACKUPS", tmp_path / "backups")
@@ -372,7 +460,7 @@ def test_several_packages(monkeypatch, file, capsys):
     monkeypatch.setattr(cli.Input, "confirm", lambda given, question: asked.append(question) or agree)
     asked, installed, agree = [], [], True
 
-    def install(name, packages, scripts, confirm, save):
+    def install(name, packages, scripts, confirm, allow, save):
         if not confirm("5 MB"):
             return False
         installed.append(packages)
@@ -406,8 +494,8 @@ def test_several_packages(monkeypatch, file, capsys):
         apt("remove", "nope")
     assert now() == before
     shown = apt("remove", "jq", "sl", "jq", "hello", "cowsay", "tree")
-    assert "jq, sl, hello, cowsay and tree are removed" in shown and "They are really gone" in shown and now() == ["gnuplot", "figlet"]
-    assert "It is really gone" in apt("remove", "figlet") and now() == ["gnuplot"]
+    assert "jq, sl, hello, cowsay and tree are removed" in shown and now() == ["gnuplot", "figlet"]
+    assert "figlet is removed from" in apt("remove", "figlet") and now() == ["gnuplot"]
 
 
 def test_nouns_show_their_state(monkeypatch, file, capsys, tmp_path):
@@ -422,7 +510,7 @@ def test_nouns_show_their_state(monkeypatch, file, capsys, tmp_path):
     (tmp_path / "touchpad" / f"{tools._label('/srv/site')}-20261227-101500.bundle").write_text("x")
     monkeypatch.setattr(cli.containers, "state", lambda name: {"backups": {"/srv/site": "x"}})
     for noun, told in (("net", ["[x] internet", "100.64.0.0/10", "github.com"]), ("bundle", ["temurin-21-jdk", "Others that you can install", "libreoffice"]),
-                       ("apt", ["gnuplot"]), ("host-port", ["localhost:5432"]), ("port", ["none"]), ("folder", ["none"]),
+                       ("apt", ["gnuplot"]), ("host-port", ["localhost:5432"]), ("port", ["none"]), ("folder", ["none", "Internal folders of “touchpad”", "shared/cache"]),
                        ("agent", ["Claude Code"]), ("idle", ["without use", "stopped"]), ("memory", [f"is {settings.memory_text(settings.DEFAULTS['memory'])}", "stopped"]), ("backup", ["are off", "/srv/site", "-20261227-101500.bundle", "git clone"])):
         cli.dispatch(["touchpad", noun])
         shown = capsys.readouterr().out
@@ -546,13 +634,183 @@ def test_completion(monkeypatch, file, capsys):
 
 def test_agents_and_tools_are_separate():
     usual = settings.defaults()
-    assert usual["agents"] == ["claude"] and usual["software"]["bundles"] == ["python", "web"]
+    assert usual["agents"] == ["claude"] and usual["software"]["bundles"] == ["python"]
     assert [agent.key for agent in bundles.agents()] == ["claude"]
     names = [tool.key for tool in bundles.software()]
-    assert names[:2] == ["python", "web"] and {"java21", "java25", "android"} < set(names) and "claude" not in names
+    assert names[0] == "python" and {"java21", "java25", "android", "web"} < set(names) and "claude" not in names
     assert names[names.index("documents") + 1] == "podman"
+    assert {"build-tools", "ocr"} < set(names)
+    usual["software"]["bundles"].append("web")
     needed = tools.needed_sites(settings.Settings("x", usual))
-    assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == "Web development" and needed["pypi.org"] == "Python"
+    assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == needed["yarnpkg.com"] == "Webdev" and needed["pypi.org"] == "Python"
+
+
+@pytest.fixture
+def net(file, monkeypatch, capsys, tmp_path):
+    """Runs `krabice touchpad …` with the internet off and a real settings file, but without a container. Returns what it says."""
+    path = file(FILE.replace("internet = true", "internet = false") + "[software]\nbundles = ['python', 'java21', 'java25', 'latex']\n")
+    for name, value in {"sync_all": lambda: [], "sync": lambda name: [], "is_open": lambda name, info: True, "tools_hub": lambda name: tmp_path,
+                        "lock": lambda name, wait=True: contextlib.nullcontext(True), "data_folder": lambda name: tmp_path}.items():
+        monkeypatch.setattr(containers, name, value)
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: {})
+    monkeypatch.setattr(tools, "fill", lambda bundle: None)
+
+    def run(*words):
+        cli.dispatch(["touchpad", *words])
+        return capsys.readouterr().out
+
+    run.path, run.allowed = path, lambda: settings.load("touchpad")["network"]["allowed"]
+    return run
+
+
+CLAUDE = ["api.anthropic.com", "claude.ai", "platform.claude.com", "mcp-proxy.anthropic.com"]
+
+
+def test_internet_off_is_really_off(net):
+    """Nothing of what agents and bundles need stays open by itself, and `net` says what is closed."""
+    values = settings.load("touchpad")
+    assert "@site_" not in network.firewall(values["network"], []) and "server=" not in network.resolver(values["network"])
+    shown = net("net", "internet", "off")
+    assert "can now reach: nothing." in shown and "net allowed add claude python java21 java25" in shown and "Still allowed" not in shown
+    shown = net("net")
+    assert "Always allowed: none" in shown and re.search(r"claude +Claude Code +api\.anthropic\.com\n +claude\.ai", shown) and "github.com" in shown
+    assert "latex" not in shown  # it needs no sites
+    assert net("net", "allowed", "add", "claude") == "Claude Code's sites are now always allowed in “touchpad”.\n" and net.allowed() == CLAUDE
+    values = settings.load("touchpad")
+    assert network.firewall(values["network"], []).count("@site_") == 4 and tools.closed_sites(values).keys() == {"python", "java21", "java25"}
+    shown = net("net", "internet", "off")
+    assert "only 4 allowed sites." in shown and "Still allowed: api.anthropic.com, " in shown
+    assert "for Claude Code" in net("net")
+    shown = net("net", "internet", "on")
+    assert "can now reach: Internet." in shown and "Needed by" not in net("net") and net.allowed() == CLAUDE
+
+
+def test_allowed_sites_by_name_of_a_bundle(net):
+    assert "Python's sites and example.com are now" in net("net", "allowed", "add", "python", "example.com")
+    assert net.allowed() == ["pypi.org", "files.pythonhosted.org", "example.com"]
+    for words, told in ((["add", "python"], "Python's sites are already"), (["add", "latex"], "needs no sites"), (["add", "new.example", "example.com"], "already always allowed"),
+                        (["remove", "claude"], "Claude Code's sites aren't in the list"), (["remove", "example.com", "x.example"], "x.example isn't in the list"),
+                        (["remove", "www.example.com"], "example.com covers it, so remove that instead"), (["add", "nothing"], "too broad or incomplete")):
+        with pytest.raises(KrabiceError, match=told):
+            net("net", "allowed", *words)
+        assert net.allowed() == ["pypi.org", "files.pythonhosted.org", "example.com"]  # all or nothing
+    assert "pypi.org is no longer always allowed" in net("net", "allowed", "remove", "pypi.org")
+    net("net", "allowed", "remove", "python", "example.com")
+    assert net.allowed() == []
+    # A wider entry keeps them open.
+    net("net", "allowed", "add", "anthropic.com", "claude.ai")
+    assert "api.anthropic.com stays allowed, because anthropic.com covers it." in net("net", "allowed", "remove", "claude") and net.allowed() == ["anthropic.com"]
+    with pytest.raises(KrabiceError, match="anthropic.com covers them, so remove that instead"):
+        net("net", "allowed", "remove", "claude")
+    net("net", "blocked", "add", "claude.ai")
+    assert "claude.ai is also in the list of what is always blocked" in net("net", "allowed", "add", "claude")
+    with pytest.raises(KrabiceError, match="too broad"):
+        net("net", "blocked", "add", "claude")
+
+
+def test_blocked_name_and_open_connections(net):
+    """The firewall doesn't know the addresses of a site that is only blocked by its name."""
+    assert "restart" not in net("net", "blocked", "add", "a.example")  # off, so an open connection to it ends anyway
+    net("net", "internet", "on")
+    assert "already connected to b.example stay connected" in net("net", "blocked", "add", "b.example", "1.2.3.4")
+    assert "restart" not in net("net", "blocked", "add", "1.2.3.5")
+
+
+def test_new_software_asks_for_its_sites(net, monkeypatch):
+    """--yes installs, but opens nothing."""
+    asked, answer = [], [False]
+    shown = net("agent", "remove", "claude")
+    assert "Still" not in shown
+    shown = net("agent", "add", "claude", "--yes")
+    assert "can't reach api.anthropic.com" in shown and "net allowed add claude" in shown and net.allowed() == []
+    monkeypatch.setattr(cli.Input, "interactive", True)
+    monkeypatch.setattr(cli, "offer_sign_in", lambda *_: None)
+    monkeypatch.setattr(cli.Input, "confirm", lambda given, question, *_: asked.append(question) or answer[0])
+    net("agent", "remove", "claude")
+    net("agent", "add", "claude")
+    assert len(asked) == 1 and asked[0].startswith("Allow Claude Code's sites?\n") and net.allowed() == []
+    net("agent", "remove", "claude")
+    answer[0] = True
+    net("agent", "add", "claude")
+    assert net.allowed() == CLAUDE
+    net("agent", "remove", "claude")
+    assert asked[-1].startswith("Remove Claude Code's sites too?\nSites allowed in “touchpad” that are no longer needed: api.") and net.allowed() == []
+    # Java 25 still needs those of Java 21, so nobody asks.
+    net("net", "allowed", "add", "java21")
+    before = len(asked)
+    net("bundle", "remove", "java21")
+    assert len(asked) == before and "github.com" in net.allowed()
+    monkeypatch.setattr(cli.Input, "tick", lambda given, question, options: [options.index("Python")])
+    assert "Needed by agents" in net("net", "internet", "off") and "pypi.org" in net.allowed()
+
+
+def test_closed_sites_are_told_once(net, monkeypatch):
+    """After a new version of krabice, of a bundle, or an edit by hand."""
+    def told():
+        return containers.newly_closed("touchpad")
+
+    first = told()
+    assert len(first) == 1 and "Claude Code, Python, Java 21 and Java 25 can't reach api.anthropic.com" in first[0] and told() == []
+    load = bundles.load
+
+    def newer(key):
+        bundle = load(key)
+        return dataclasses.replace(bundle, sites=[*bundle.sites, "new.example"]) if key == "python" else bundle
+
+    monkeypatch.setattr(bundles, "load", newer)
+    assert told() == ["The internet is off for “touchpad”, so Python can't reach new.example. Allow that with: krabice touchpad net allowed add python"] and told() == []
+    net("net", "internet", "on")
+    net.path.write_text(net.path.read_text().replace("internet = true", "internet = false"))
+    assert len(told()) == 1
+
+
+@pytest.mark.parametrize("agree", [True, False])
+def test_servers_for_an_installation_open_only_after_a_question(net, monkeypatch, agree):
+    done, asked = [], []
+    monkeypatch.setattr(containers, "_remember_running", lambda *_, **__: None)
+    monkeypatch.setattr(tools, "set_network", lambda name, rules, extra=(), why="": done.append(list(extra)))
+    monkeypatch.setattr(tools, "package_size", lambda *_: done.append("size") or "5 MB")
+    monkeypatch.setattr(tools, "install", lambda *_: done.append("install"))
+    monkeypatch.setattr(containers, "_installed", lambda *_: None)
+
+    def confirm(given, question, *_):
+        asked.append((question, list(done)))
+        return agree
+
+    monkeypatch.setattr(cli.Input, "confirm", confirm)
+    if agree:
+        net("apt", "install", "figlet")
+        assert done == [tools.DEBIAN, "size", "install", []] and len(asked) == 2
+    else:
+        with pytest.raises(cli.Declined):
+            net("apt", "install", "figlet")
+        assert done == [] and len(asked) == 1
+    assert asked[0][0].startswith("Allow deb.debian.org and security.debian.org during the installation?") and asked[0][1] == []
+
+
+def test_newer_rules_apply_to_what_runs_already(net, monkeypatch):
+    values = settings.load("touchpad")
+    before = containers._applied(values, 1), containers._rules(values, 1)
+    assert before == (containers._applied(values, 1), containers._rules(values, 1)) and before != (containers._applied(values, 2), containers._rules(values, 2))
+    monkeypatch.setattr(network, "firewall", lambda *_: "the rules of another version")
+    assert containers._applied(values, 1) != before[0] and containers._rules(values, 1) != before[1]
+
+
+def test_summary_of_the_network():
+    def said(**changes):
+        return network.summary({**network.PUBLIC_ONLY, "internet": False, **changes})
+
+    assert said() == "nothing" and said(internet=True, local=True) == "Internet, Local network"
+    assert said(allowed=["a.example", "b.example"], blocked=["a.example"], host_ports=[5432]) == "only 1 allowed site and port 5432 of this computer"
+    assert said(computer=True, allowed=["a.example", "b.example"]) == "This computer, 2 allowed sites"
+
+
+def test_completion_of_sites(net):
+    assert completion.words(["touchpad", "net", "allowed", "add", "cl"]) == ["claude", "claude.ai"]
+    net("net", "allowed", "add", "claude", "x.example")
+    assert completion.words(["touchpad", "net", "allowed", "add", "claude."]) == []
+    assert completion.words(["touchpad", "net", "allowed", "remove", "x.example", ""]) == ["claude", "python", "java21", "java25", *CLAUDE]
 
 
 def test_the_folder_decides_what_is_an_agent(tmp_path, monkeypatch):
@@ -663,6 +921,7 @@ def test_version_is_the_same_everywhere():
 # ---------------------------------------------------------------- looser restrictions
 
 STRICT = ["--cap-drop=ALL", "--security-opt=no-new-privileges"]
+SESSION = ["--env", f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}", "--env", f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{os.getuid()}/bus"]
 
 
 def options(*names):
@@ -680,7 +939,7 @@ def test_only_a_bundle_with_rules_loosens_the_container():
     looser = options("podman")
     assert [option for option in usual if option not in looser] == STRICT
     dropped, *others = [option for option in looser if option not in usual]
-    assert others == [f"--security-opt=seccomp={containers.SYSTEM_CALLS}", "--security-opt=unmask=ALL", "--device=/dev/net/tun", "/run/user:rw,mode=1777,size=64m"]
+    assert others == [f"--security-opt=seccomp={containers.SYSTEM_CALLS}", "--security-opt=unmask=ALL", *SESSION[1::2], "--device=/dev/net/tun", "/run/user:rw,mode=1777,size=64m"]
     names = dropped.partition("=")[2].split(",")
     assert len(set(names)) == 39 and not {"SETUID", "SETGID"} & set(names) and {"SYS_ADMIN", "NET_ADMIN"} < set(names)
     assert not any("cap-add" in option or "privileged" in option for option in looser)
@@ -693,6 +952,8 @@ def test_rules_of_own_bundles(tmp_path, monkeypatch):
     file.write_text("[container]\nadd_tun_device = true\nunmask_proc_and_sys = false\n")
     assert bundles.load("vpn").rules == {"add_tun_device"}
     assert [option for option in options("vpn") if option not in options()] == ["--device=/dev/net/tun", "/run/user:rw,mode=1777,size=64m"] and set(STRICT) < set(options("vpn"))
+    file.write_text("[container]\nallow_systemd = true\n")  # without the other rules, it opens only the control groups
+    assert [option for option in options("vpn") if option not in options()] == ["--security-opt=unmask=/sys/fs/cgroup", *SESSION[1::2], "/run/user:rw,mode=1777,size=64m"]
     for text, told in (("privileged = true", "“privileged” is unknown"), ("add_tun_device = 'yes'", "true or false")):
         file.write_text(f"[container]\n{text}\n")
         with pytest.raises(KrabiceError, match=told):
@@ -1010,20 +1271,10 @@ def test_id_ranges_of_the_podman_bundle(own, there, given, tmp_path):
     assert done.stdout.splitlines() == given, done.stderr
 
 
-@pytest.mark.parametrize("notes, saved, added", [
-    ({}, None, {"newWorktreesStartFromOrigin": False}),
-    ({}, {}, {}),
-    ({}, {"defaultAutoPull": True}, {"defaultAutoPull": True}),
-    ({}, {"newWorktreesStartFromOrigin": True}, {"newWorktreesStartFromOrigin": True}),
-    ({"t3_name": "touchpad"}, None, {}),
-    ({"t3_name": "touchpad"}, {"defaultAutoPull": True}, {}),
-])
-def test_first_t3_settings(notes, saved, added, tmp_path, monkeypatch):
-    """New worktrees start from the local branch only in a new krabice without saved settings."""
-    defaults, inputs, notes = tmp_path / "t3-settings.json", [], dict(notes)
-    if saved is not None:
-        defaults.write_text(json.dumps(saved))
-    monkeypatch.setattr(containers, "T3_DEFAULTS", defaults)
+@pytest.mark.parametrize("notes, added", [({}, {"newWorktreesStartFromOrigin": False}), ({"t3_name": "touchpad"}, {})])
+def test_first_t3_settings(notes, added, monkeypatch):
+    """New worktrees start from the local branch only in a new krabice."""
+    inputs, notes = [], dict(notes)
     monkeypatch.setattr(containers, "state", lambda name: notes)
     monkeypatch.setattr(containers, "note", lambda name, **new: notes.update(new))
     monkeypatch.setattr(containers, "execute", lambda name, *command, stdin, **_: inputs.append(json.loads(stdin)))
@@ -1287,6 +1538,90 @@ def test_folder_outside_the_home_changes_with_a_restart(one, file, tmp_path, run
     assert str(place) not in " ".join(containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}}))
 
 
+def test_internal_folders_are_shown(own_home, file, monkeypatch, capsys):
+    """Those of a running krabice are compared with the kernel's list, so a Git project that is new since the start isn't called protected."""
+    file(FILE + "[software]\nbundles = ['python', 'latex-host', 'nvidia', 'gone']\nfolders = { latex-host = '~/texlive' }\n"
+         "[[folders]]\npath = '~/code'\n[[folders]]\npath = '~/docs'\naccess = 'read'\n")
+    for name in ("HOME", "DATA"):
+        monkeypatch.setattr(containers, name, getattr(common, name))
+    monkeypatch.setattr(containers, "data_folder", settings.data_folder)
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    for project in ("code/touchpad", "code/linked", "docs"):
+        (own_home / project / ".git").mkdir(parents=True)
+    (own_home / "code/linked/.git/hooks").symlink_to("/tmp")
+    containers.set_option("touchpad", "agents", [])
+    values = settings.load("touchpad")
+
+    def found(process=None):
+        return {common.short(folder["path"]): folder["readonly"] for folder in containers.internal_folders("touchpad", values, process)}
+
+    data, git = "~/.local/share/krabice/krabice/touchpad", "~/code/touchpad/.git"
+    stopped = found()
+    assert stopped == {
+        f"{data}/home": False, f"{data}/t3": False, f"{data}/tools": True, "~/.local/share/krabice/shared/cache": False, "~/.config/krabice/skills": True,
+        common.short(bundles.SHARED / "python"): True, "~/texlive": True, "/opt/krabice/nvidia": True, git: False, f"{git}/hooks": True}
+    assert not (own_home / "code/touchpad/.git/hooks").exists() and not (own_home / ".config/krabice/skills").exists()  # looking changes nothing
+
+    seen = [{"path": f"{own_home}/code", "readonly": False}, {"path": f"{own_home}/code/old/.git", "readonly": False}]
+    monkeypatch.setattr(containers.mounts, "mounted", lambda below, process: seen if process == 7 and below == f"{own_home}/code" else pytest.fail(below))
+    assert "~/code/old/.git" in found(7) and git not in found(7) and "~/code" not in found(7)
+    monkeypatch.setattr(containers.mounts, "mounted", lambda *_: (_ for _ in ()).throw(FileNotFoundError()))
+    assert found(7) == stopped  # it stopped in between
+
+    monkeypatch.setattr(cli.podman, "inspect", lambda name: None)
+    monkeypatch.setattr(containers, "overview", lambda disk=True: [{"name": "touchpad", "status": "stopped", "disk": 0, "address": ""}])
+    for words in (["folder"], []):
+        cli.dispatch(["touchpad", *words])
+        shown = capsys.readouterr().out
+        assert all(path in shown for path in (*stopped, "~/docs")), shown
+
+
+def test_git_of_a_read_only_project_stays_read_only(own_home, file, monkeypatch):
+    """Also if a folder around it is writable. A writable folder inside it is protected as usual."""
+    file(FILE + "[[folders]]\npath = '~/code'\n[[folders]]\npath = '~/code/closed'\naccess = 'read'\n[[folders]]\npath = '~/code/closed/open'\n")
+    monkeypatch.setattr(containers, "HOME", own_home)
+    for project in ("code/touchpad", "code/closed", "code/closed/sub", "code/closed/open", "code/closed2"):
+        (own_home / project / ".git").mkdir(parents=True)
+    asked = []
+    monkeypatch.setattr(containers, "mount", lambda name, wanted, keep=(): asked.extend(wanted) or [])
+    values = settings.load("touchpad")
+    assert containers.connect_folders("touchpad", values, []) == []
+    git = {common.short(folder["path"]): folder["readonly"] for folder in asked if "/.git" in folder["path"]}
+    assert git == {f"~/code/{project}/.git{end}": bool(end) for project in ("touchpad", "closed/open", "closed2") for end in ("", "/hooks")}
+    assert not (own_home / "code/closed/.git/hooks").exists()
+    assert git == {common.short(path): readonly for path, readonly in containers._git_mounts(values, None).items()}  # what the owner sees
+
+
+def test_mounts_of_another_process():
+    assert containers.mounts.mounted("/", os.getpid()) == containers.mounts.mounted("/")
+    with pytest.raises(OSError):
+        containers.mounts.mounted("/", 2**22 + 1)
+
+
+def test_warning_after_a_blocked_name(monkeypatch, file, capsys):
+    file(FILE)
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    monkeypatch.setattr(containers, "sync", lambda name: [])
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: None)
+    for words, warned in ((["blocked", "add", "example.com"], True), (["blocked", "add", "1.1.1.0/24"], False),
+                          (["blocked", "remove", "example.com"], False), (["allowed", "add", "example.org"], False)):
+        cli.dispatch(["touchpad", "net", *words])
+        assert ("This block may be bypassed" in capsys.readouterr().out) == warned, words
+
+
+def test_warning_after_signing_out(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(bundles, "LOGINS", tmp_path / "logins")
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    token = tmp_path / "logins/claude/token"
+    token.parent.mkdir(parents=True)
+    token.write_text("x")
+    cli.dispatch(["agents", "sign-out", "claude", "--yes"])
+    shown = capsys.readouterr().out
+    assert "has forgotten the sign-in" in shown and "The token isn't revoked" in shown and not token.exists()
+
+
 VISIT = cli.Input.visit  # the real one, because `one` replaces it
 
 
@@ -1323,7 +1658,7 @@ def one(monkeypatch, file, tmp_path):
 @pytest.mark.parametrize("text", ["", "[container]\nadd_tun_device = true\n", "[container]\nunknown = true\n", None])
 def test_a_running_krabice_always_opens(one, text, monkeypatch, capsys):
     """Whatever its bundles need, are, or if they are gone: what runs doesn't change."""
-    monkeypatch.setattr(containers, "_sync", lambda name, values, info: tools.sites(values))
+    monkeypatch.setattr(containers, "_sync", lambda name, values, info: tools.chosen(values) and [])
     if text is not None:
         one.bundle(text)
     cli.dispatch(["touchpad", "open"])
@@ -1425,18 +1760,29 @@ def test_podman_bundle_twice_in_the_same_container(tmp_path):
         (tmp_path / path[1:]).mkdir(parents=True, exist_ok=True)
     text = text.replace("chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap", f"chmod u-s {tmp_path}/usr/bin/newuidmap {tmp_path}/usr/bin/newgidmap")
     text = text.replace("/proc/1", "/proc/self")
-    for folder in ("etc/krabice", "etc/containers", "usr/bin"):
+    text = text.replace("/usr/lib/dbus-1.0", f"{tmp_path}/usr/bin")
+    for folder in ("etc/containers", "usr/bin"):
         (tmp_path / folder).mkdir(parents=True)
-    (tmp_path / "etc/krabice/about.md").write_text("# About\n")
-    for program, mode in (("theirs", 0o4755), ("newuidmap", 0o4755), ("newgidmap", 0o4755)):
+    for program, mode in (("theirs", 0o4755), ("newuidmap", 0o4755), ("newgidmap", 0o4755), ("dbus-daemon-launch-helper", 0o4754)):
         (tmp_path / "usr/bin" / program).touch()
         (tmp_path / "usr/bin" / program).chmod(mode)
     for _ in range(2):
         done = subprocess.run(["sh", "-c", f"setcap() {{ echo \"$@\"; }}\n{text}"], capture_output=True, text=True)
         assert done.returncode == 0 and "cap_setuid=ep /usr/bin/newuidmap" in done.stdout, done.stderr
-    assert (tmp_path / "etc/krabice/about.md").read_text().count("You can run containers here") == 1
-    # and what another bundle brings keeps its rights
-    assert {path.name: oct(path.stat().st_mode & 0o7777) for path in (tmp_path / "usr/bin").iterdir()} == {"theirs": "0o4755", "newuidmap": "0o755", "newgidmap": "0o755"}
+    # what another bundle brings keeps its rights
+    assert {path.name: oct(path.stat().st_mode & 0o7777) for path in (tmp_path / "usr/bin").iterdir()} == {"theirs": "0o4755", "newuidmap": "0o755", "newgidmap": "0o755",
+                                                                                                             "dbus-daemon-launch-helper": "0o754"}
+
+
+def test_bundles_add_to_the_instructions_for_agents(one):
+    base = (containers.podman.IMAGE_FOLDER / "about.md").read_text()
+    one.bundle("")
+    assert tools.about(settings.load("touchpad")) == base
+    one.bundle('about = """\n- Use `vpn`.\n  - Twice.\n"""\n')
+    assert tools.about(settings.load("touchpad")) == base + "- Use `vpn`.\n  - Twice.\n"
+    one.bundle("about = ['no list']\n")
+    with pytest.raises(KrabiceError, match="about"):
+        tools.about(settings.load("touchpad"))
 
 
 def test_disk_space_also_of_private_files(monkeypatch, tmp_path):
@@ -1471,10 +1817,61 @@ def test_question_about_looser_rules_names_what_needs_them(one, tmp_path):
             cli.allow_rules(chosen, given, "Use it?")
 
 
+def test_question_after_an_update_that_loosens_more(one, monkeypatch):
+    one.running = False
+    one.bundle("[container]\nadd_tun_device = true\n")
+    monkeypatch.setattr(containers, "start", lambda name, values: None)
+    cli.dispatch(["touchpad", "open", "--yes"])
+    one.bundle("[container]\nadd_tun_device = true\nallow_systemd = true\n")
+    with pytest.raises(KrabiceError, match="^The bundle vpn also needs allow_systemd. Allow it\\?"):
+        cli.dispatch(["touchpad", "restart"])
+    one.bundle("[container]\nadd_tun_device = true\nadd_nvidia_devices = true\n")  # another danger
+    with pytest.raises(KrabiceError, match="vulnerabilities in NVIDIA's driver"):
+        cli.dispatch(["touchpad", "restart"])
+
+
+@pytest.mark.parametrize("printed, told", [
+    ("STEP 12\nT3 Code 2.0.0 didn't start properly. It ended by itself.\nport 1 is in use\nT3 Code 2.0.0 couldn't be installed.\nError: building at STEP\n",
+     "The base couldn't be built:\n  T3 Code 2.0.0 didn't start properly. It ended by itself.\n  port 1 is in use\n  Details: "),
+    ("STEP 1\nError: no route\n", "The base couldn't be built:\n  Error: no route\n  Often it is the internet connection. Details: "),
+])
+def test_why_the_base_could_not_be_built(printed, told, tmp_path, monkeypatch):
+    for name, value in {"DATA": tmp_path, "_bases": lambda label: [], "_known_t3": lambda bases: [], "watch": lambda *_, **__: (1, printed)}.items():
+        monkeypatch.setattr(containers.podman, name, value)
+    monkeypatch.setattr(containers.podman.shutil, "disk_usage", lambda place: type("Disk", (), {"free": 9**12}))
+    with pytest.raises(KrabiceError) as error:
+        containers.podman._build_base()
+    assert str(error.value).startswith(told)
+
+
+def test_why_t3_did_not_start(tmp_path, monkeypatch):
+    log, found = tmp_path / "t3-errors.log", 0
+    monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path)
+    monkeypatch.setattr(containers, "run", lambda *_, **__: subprocess.CompletedProcess([], found))
+    assert containers._last_errors("touchpad") == ""  # nothing there
+    log.write_bytes(b"first\n\n/pair#token=secret\n\x1b[31mport\x07 is taken\xff\n")
+    text = containers._last_errors("touchpad")
+    assert text.startswith(" Its last messages:\n    first\n    port is taken�\n  All of them: ") and "secret" not in text
+    log.write_bytes(b"old\n" * 10**6 + b"new\n")
+    assert containers._last_errors("touchpad").startswith(" Its last messages:\n    old\n    old\n    old\n    new\n")
+    found = 1
+    assert containers._last_errors("touchpad") == ""
+
+
+@pytest.mark.parametrize("make", [os.mkfifo, os.mkdir, lambda path: os.symlink("/etc/passwd", path)], ids=["pipe", "folder", "link"])
+def test_an_agent_cannot_stop_krabice_with_the_log_of_t3(tmp_path, monkeypatch, make):
+    """Reading a named pipe would never end."""
+    monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path)
+    monkeypatch.setattr(containers, "run", lambda *_, **__: subprocess.CompletedProcess([], 0))
+    make(tmp_path / "t3-errors.log")
+    assert containers._last_errors("touchpad") == ""
+
+
 def test_a_new_krabice_asks_only_about_rules_without_agreement(monkeypatch):
     made = []
     monkeypatch.setattr(containers, "create", lambda *words: made.append(words[7]))
     monkeypatch.setattr(containers, "agree_to_rules", lambda name, rules: made.append(rules))
+    monkeypatch.setattr(containers, "newly_closed", lambda name: [])
     answers = {**cli.proposal("fresh", "none"), "agents": [], "bundles": ["podman"]}
     with pytest.raises(KrabiceError, match="The bundle Podman loosens"):  # it was ticked from the start
         cli.create(answers, cli.Input([]))

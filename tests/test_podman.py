@@ -1,6 +1,7 @@
 """The bundle Podman: containers inside a krabice, and what stays closed. Needs Docker Hub."""
 
 import json
+from pathlib import Path
 
 import pytest
 from conftest import run, wait_until
@@ -39,6 +40,7 @@ def test_the_agent_itself_gets_no_rights(world, name):
     assert len(mapped) == 9 and "0" not in mapped[1::3] and sum(map(int, mapped[2::3])) >= 65536  # all, but not the krabice's root
     found = world.agent(name, "cd /usr/bin; stat -c %a su mount umount passwd newuidmap newgidmap").stdout.split()
     assert found == ["755"] * 6  # none of them runs as root
+    assert world.agent(name, "find / -xdev -type f -perm /6000 2>/dev/null").stdout == ""
     result = world.agent(name, "/usr/sbin/nft flush ruleset; mount -t tmpfs x /mnt; umount /opt/krabice; echo x > /etc/x; echo x > /proc/sys/kernel/hostname")
     assert len(result.stderr.splitlines()) >= 5, result.stderr
 
@@ -48,6 +50,70 @@ def test_containers(world, name):
                                "wget -qO- http://example.com | grep -c Example'", 180)
     root, host, nobody, processes, page = result.stdout.split() or [""] * 5
     assert (root, nobody) == ("0", "65534") and host != name and int(processes) < 8 and int(page), result.stdout + result.stderr
+
+
+def test_systemd(world, name):
+    """Only for the agent's own services, which have no more rights than the agent."""
+    state = world.agent(name, "systemctl --user is-system-running --wait").stdout
+    assert state == "running\n", world.agent(name, "systemctl --user --failed").stdout
+    result = world.agent(name, "systemd-run --user --pipe --wait --quiet grep -E '^Cap(Prm|Eff|Bnd|Amb)' /proc/self/status")
+    assert [int(line.split()[1], 16) for line in result.stdout.splitlines()] == [0, 0, 0xc0, 0], result.stdout + result.stderr
+
+
+def test_services_wait_for_the_protections(world, name):
+    """A service that the agent has set up starts with the krabice, but only when T3 may start too."""
+    done = world.agent(name, """mkdir -p ~/.config/systemd/user; cd ~/.config/systemd/user
+        printf '[Service]\\nType=oneshot\\nExecStart=sh -c "date +%%s.%%N > %%h/started; curl -s -m 9 -o %%h/page http://example.com; ls %%h/page > %%h/result"\\n[Install]\\nWantedBy=default.target\\n' > early.service
+        systemctl --user enable early.service""")
+    assert done.returncode == 0, done.stderr
+    world.krabice(name, "net", "blocked", "add", "example.com")
+    world.krabice(name, "restart", "--yes")
+    assert wait_until(lambda: world.agent(name, "test -e ~/result").returncode == 0, 30)
+    assert world.agent(name, "cat ~/result; rm ~/result ~/started; systemctl --user disable early.service").stdout == ""
+    world.krabice(name, "net", "blocked", "remove", "example.com")
+
+
+def outer_limits(name):
+    """What the kernel enforces for the whole krabice, one level above everything that the krabice can see."""
+    path = run("podman", "container", "inspect", "-f", "{{.State.CgroupPath}}", f"krabice-{name}").stdout.partition(".scope")[0]
+    return [Path(f"/sys/fs/cgroup{path}.scope/{file}").read_text().strip() for file in ("memory.max", "pids.max")]
+
+
+def test_limits(world, name):
+    """The agent can give its containers less, but the krabice never gets more."""
+    result = world.agent(name, f"podman run --rm --memory 100m --pids-limit 50 {IMAGE} cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max")
+    assert result.stdout.split() == [str(100 * 2**20), "50"], result.stderr
+    result = world.agent(name, f"podman pod create --name together --memory 200m; podman run --rm --pod together {IMAGE} true && echo fine; podman pod rm -f -t 0 together")
+    assert "fine" in result.stdout, result.stderr
+    world.krabice(name, "memory", "1g")
+    before = outer_limits(name)
+    assert before == [str(2**30), "2048"]
+    tries = "for file in memory.max pids.max user.slice/memory.max; do echo max > /sys/fs/cgroup/$file; done"
+    result = world.agent(name, f"{tries}; unshare -UrC sh -c '{tries}'; cat /sys/fs/cgroup/memory.max")  # in a new namespace, other rules hold
+    assert result.stdout.split() == [str(2**30)] and outer_limits(name) == before, result.stderr
+    use = "python3 -c 'x = bytearray(1500 * 2**20)'"
+    assert world.agent(name, f"systemd-run --user --pipe --wait --quiet {use}").returncode != 0 and world.running(name)
+    world.krabice(name, "memory", "4g")
+    assert outer_limits(name)[0] == str(4 * 2**30)
+
+
+def test_the_name_server_is_out_of_reach(world, name):
+    """Also after new network rules, which start it again."""
+    for site in ("one.example", "two.example"):
+        world.krabice(name, "net", "blocked", "add", site)
+        group = world.agent(name, "cat /proc/$(cat /run/krabice/dns.pid)/cgroup").stdout
+        assert group == "0::/root\n"
+        result = world.agent(name, "cat /run/krabice/dns.pid > /sys/fs/cgroup/user.slice/krabice/cgroup.procs; echo 1 > /sys/fs/cgroup/root/cgroup.freeze; "
+                                   "echo 1 > /sys/fs/cgroup/root/cgroup.kill; cat /proc/$(cat /run/krabice/dns.pid)/cgroup; getent hosts deb.debian.org | wc -l")
+        assert result.stdout == "0::/root\n1\n" and len(result.stderr.splitlines()) == 3, result.stdout + result.stderr
+        world.krabice(name, "net", "blocked", "remove", site)
+
+
+def test_health_check(world, name):
+    health = "podman container inspect -f '{{.State.Health.Status}}' healthy"
+    world.agent(name, f"podman run -d --name healthy --health-cmd true --health-interval 2s {IMAGE} sleep 300")
+    assert wait_until(lambda: world.agent(name, health).stdout == "healthy\n", 20)
+    world.agent(name, "podman rm -f -t 0 healthy")
 
 
 def test_build(world, name):

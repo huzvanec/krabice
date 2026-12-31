@@ -68,7 +68,7 @@ ONE = {
     "edit": Command(["<name> edit"], "Opens its settings file in $EDITOR, then checks and applies your changes."),
     "clean": Command(
         ["<name> clean"], "Deletes T3's copies of your project whose work is merged. Copies with uncommitted changes always stay."),
-    "delete": Command(["<name> delete"], "Deletes the krabice and its conversations. Your project folders and backups stay."),
+    "delete": Command(["<name> delete"], "Deletes the krabice and its conversations. Your project folders and Git backups stay."),
     "idle": Command(
         ["<name> idle", "<name> idle <time>"],
         "How long it may be unused before it stops by itself. A working agent or an open T3 page counts as use.",
@@ -91,9 +91,10 @@ ONE = {
         ["<name> apt", "<name> apt install <package>...", "<name> apt remove <package>..."], "Single packages from Debian.",
         [("<name> apt install gnuplot figlet", "")]),
     "net": Command(
-        ["<name> net", "<name> net internet|computer|local on|off", "<name> net allowed|blocked add|remove <site>"],
-        "What it can reach. “allowed” and “blocked” are exceptions for sites, IPv4 addresses and ranges, and “blocked” always wins.",
-        [("<name> net local on", "router, printer and other devices"),
+        ["<name> net", "<name> net internet|computer|local on|off", "<name> net allowed|blocked add|remove <site>..."],
+        "What it can reach. “blocked” always wins. Both lists take sites and IPv4 ranges. "
+        "With the internet off, agents and bundles work only if you allow them.",
+        [("<name> net allowed add claude", "all sites that Claude Code needs"),
          ("<name> net allowed add 192.168.1.20", "only this device")]),
     "port": Command(
         ["<name> port", "<name> port add <port> [--as <port>] [--network]", "<name> port remove <port>"],

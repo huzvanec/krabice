@@ -6,7 +6,7 @@ RUN set -e; \
     apt-get update -q; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
       ca-certificates curl wget git ripgrep tree gawk patch jq less file zip unzip xz-utils \
-      procps python3 dnsmasq-base nftables libatomic1 python3-venv; \
+      procps python3 dnsmasq-base nftables libatomic1 python3-venv shellcheck yq fd-find; \
     rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/*.log /var/log/apt /usr/share/doc/* /usr/share/man/*; \
     mkdir -p /usr/share/man/man1 /usr/share/man/man7; \
     find /usr -xdev -type f -perm /6000 -exec chmod ug-s {} +

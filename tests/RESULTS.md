@@ -522,3 +522,28 @@ The bundle `nvidia`, tested on the owner's computer with a GeForce GTX 1650 and 
 - `nvidia-modprobe -c 0` creates the device of a card, but with `-u` the same number means the device of CUDA. So it takes two calls.
 - The libraries must have the version of the running driver, and their folder differs. `ldconfig -p` knows it.
 - Deleting an empty file on which another namespace has mounted something also removes that mount. The mounted file itself stays.
+
+## systemd in a krabice (31 December 2026)
+
+The rule `allow_systemd`, which the bundle `podman` uses. Tested in a virtual machine with Debian 13 and an emulated processor, with longer time limits because of that, and not on the owner's computer yet. `test_podman.py` passes, all 14 tests. In `test_network.py`, 9 tests pass and 2 are skipped, because they need the stand-in devices. `test_life.py`, `test_logic.py`, `test_replace.py`, `test_update.py` and the tests of the time zone and the limits in `test_comfort.py` pass too. The tests of the network and `test_life.py` ran before the last changes, to the time zone, the port and the messages. The other test files weren't run.
+
+| Check | Result |
+| --- | --- |
+| Rights of the agent, and of the services that systemd starts for it | As before: none |
+| Limits and health checks of single nested containers | Work |
+| Memory limit of the krabice, after the agent tried to lift it, also in a control group namespace of its own | Unchanged, and it still ends a program that needs too much |
+| A service that the agent has set up | Starts with the krabice, but only with the network rules in place |
+| The name server | The agent can't stop it, or move it to a control group of its own |
+| `krabice` in a krabice | It builds its own base while T3 runs outside. Its T3 page, ports in both directions, a blocked site, the memory limit and deleting work. It was a copy of the source, without agents or bundles |
+| Time zone in a shell from `podman exec`, in a service and in a krabice inside | That of the computer |
+| A krabice from before, with the bundle `podman` | Asks again at the restart. Without a yes it runs on unchanged, with one it gets a new container and keeps its files |
+| Installing `redis-server` with `apt install` | Works, with messages that the system's own systemd can't be reached |
+
+### Learned
+
+- `systemd --user` starts only if `/run/systemd/system` exists, and if it may create control groups.
+- Podman expects the control groups of its pods below `user.slice/user-<ID>.slice/user@<ID>.service`. With other names, no pod starts, and so nothing from `podman-compose` does.
+- The kernel protects the limits of a control group only from programs in the same namespace. In a new one, the agent could change the krabice's own limits, if their files belonged to it. They belong to root now, and Podman with `crun` also sets them one level higher.
+- In a krabice, the steps of `podman build` share its network. The base starts T3 once to check it, and it used T3's usual port, which the T3 outside already has. The first test missed that, because it copied a finished base into the krabice. The owner's test found it.
+- `podman exec` doesn't get the variables that T3 has. So the time zone is also in `/etc/localtime`.
+- When the last nested container of a network ends, Podman can say “kill network process: permission denied”. It did that before this change too.

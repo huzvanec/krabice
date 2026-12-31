@@ -78,7 +78,7 @@ T3 also has a button **Stop krabice**, among the project's scripts. It stops the
 
 ## Files
 
-A krabice sees only the folders you add. They have the same path as on your computer. Add one with `krabice website folder add ~/code/docs --read-only`. Folders that usually hold logins, such as `~/.ssh` or `~/.claude`, are refused. Deleting a krabice never touches your project folders.
+A krabice sees only the folders you add, and some that `krabice` mounts by itself, such as the shared downloads. `krabice website folder` lists them all. Yours have the same path as on your computer. Add one with `krabice website folder add ~/code/docs --read-only`. Folders that usually hold logins, such as `~/.ssh` or `~/.claude`, are refused. Deleting a krabice never touches your project folders.
 
 If you remove a folder or make it read-only while the krabice runs, programs and containers that already use it keep their old access until they end. `krabice website restart` ends them all. Folders outside your home always change with a restart only.
 
@@ -94,15 +94,17 @@ Three ticks say what a krabice can reach:
 
 ```
 krabice website net local on                      # turn a tick on or off
+krabice website net allowed add claude            # all sites that an agent or a bundle needs
 krabice website net allowed add 192.168.1.20      # always reachable, whatever the ticks say
 krabice website net blocked add example.com       # never reachable. This wins over everything
 ```
 
 - `github.com` in a list covers the site and all its subdomains.
-- Blocking a name isn't watertight, because a program that already knows the address can still use it. Blocking an address or a range is.
-- With all three ticks off, only the allowed list stays open, and what the chosen agents and bundles need. The screen shows those sites with the reason.
+- Names aren't watertight. A program that knows the IP address of a blocked site can still use it. Allowing a site opens its IP addresses on almost all ports, and other sites at the same IP address, which is common with large providers such as Cloudflare. Blocking an IP address or a range is watertight.
+- With `internet` off, only the allowed list can be reached. Claude Code doesn't answer until you allow its sites, and bundles need theirs to download something.
 - `169.254.1.2` is Podman's fixed address for this computer, the same in every krabice. The computer's usual address doesn't work there, because the krabice has the same one itself.
 - IPv6 is always closed.
+- Changes also apply to connections that are already open, except to a site that you block by its name while `internet` is on. Those end with a restart. Connections to sites that stay allowed continue. Only if you block or unblock a part of an allowed site, such as `api.github.com` of `github.com`, programs may have to connect to that site again.
 - If this computer gets another address while a krabice runs, for example in another Wi-Fi, `computer` covers it only after a restart or a change of the network settings. Until then, `local` decides.
 
 ## Ports
@@ -140,15 +142,17 @@ krabice website apt install gnuplot figlet
 | Bundle | Contents |
 | --- | --- |
 | `python`, ticked at first | uv. Plain Python is always there |
-| `web`, ticked at first | Node.js with npm, npx and pnpm |
+| `web` | Webdev: Node.js with npm, npx and pnpm, and Yarn, Bun and Deno. Yarn comes with Corepack, which downloads the version that a project asks for |
+| `build-tools` | the compilers `gcc` and `g++`, `make`, `cmake` and `pkg-config`, for libraries and programs that have to be compiled |
 | `java21`, `java25` | `temurin-21-jdk` or `temurin-25-jdk`, from Adoptium's own Debian packages |
 | `android` | `temurin-21-jdk`, and a folder for the Android SDK that all krabice share. Gradle downloads the SDK at the first build |
 | `latex` | `texlive-latex-extra`, which includes the usual LaTeX packages, `texlive-pictures`, fonts and `latexmk` |
 | `latex-host` | your own TeX Live, mounted read-only |
-| `documents` | LibreOffice for the command line, `poppler-utils` and `qpdf` |
+| `documents` | LibreOffice for the command line, `poppler-utils`, `qpdf`, and fonts as wide as those of Microsoft Office, so pages break at the same places |
+| `ocr` | Tesseract, which reads text in pictures, in English and Czech, and Pandoc, ImageMagick, Ghostscript, FFmpeg, `rsvg-convert` and Graphviz. For other languages, install packages such as `tesseract-ocr-deu` |
 | `podman` | `podman` and `podman-compose`, so agents can start containers of their own. It loosens the restrictions, see below |
 | `nvidia` | your NVIDIA graphics card, for programs that use CUDA. It loosens the restrictions, see below |
-| `playwright` | the libraries and fonts that Chromium needs, and a folder for the browsers that all krabice share |
+| `playwright` | Playwright CLI with its own Chromium, so agents can use a browser, and the libraries and fonts that Chromium needs. A project's own Playwright downloads its browsers once for all krabice |
 
 **Debian packages** come with `apt install`, one or several at once. They stay in the list, so a new container gets them again.
 
@@ -159,11 +163,13 @@ krabice website apt install gnuplot figlet
 | Bundles | `~/.config/krabice/bundles/<name>/bundle.toml` | `krabice/bundles/` |
 | Agents | `~/.config/krabice/agents/<name>/agent.toml` | `krabice/agents/` |
 
-The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. A bundle can also bring its own source of Debian packages, as `java21` does. An installer that writes its version to `$SHARED/.version` gets it back as `$INSTALLED` at the next update, and can end with `exit 10` if there is nothing newer.
+The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. List the sites it needs under `sites`. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. A bundle can also bring its own source of Debian packages, as `java21` does. An installer that writes its version to `$SHARED/.version` gets it back as `$INSTALLED` at the next update, and can end with `exit 10` if there is nothing newer.
+
+With `about`, a bundle tells agents how to use it. `krabice` adds this text to its own instructions for agents at every start, as `podman` shows. Write a short Markdown list.
 
 With `mount_nvidia_driver = true`, a bundle's folder has the libraries of this computer's NVIDIA driver for computing, and `nvidia-smi`, all read-only. `krabice` looks for them at every start, so they always belong to the running driver. Programs find them with `LD_LIBRARY_PATH = "{shared}"` under `[env]`. Such a bundle can't have a `shared` folder too.
 
-A bundle that doesn't work with the usual restrictions can loosen some of them. `krabice` then asks you, and the krabice gets a new container at its next start. All other krabice stay as strict as before. These five rules exist, and all are off unless the bundle turns them on:
+A bundle that doesn't work with the usual restrictions can loosen some of them. `krabice` then asks you, and the krabice gets a new container at its next start. All other krabice stay as strict as before. These six rules exist, and all are off unless the bundle turns them on:
 
 ```toml
 [container]
@@ -172,6 +178,7 @@ allow_chroot_and_sethostname = true
 unmask_proc_and_sys = true
 add_tun_device = true
 add_nvidia_devices = true
+allow_systemd = true
 ```
 
 | Rule | What it changes in the krabice's container |
@@ -181,6 +188,7 @@ add_nvidia_devices = true
 | `unmask_proc_and_sys` | `/proc` and `/sys` are shown without Podman's masks |
 | `add_tun_device` | `/dev/net/tun` is there, for programs that make a network of their own |
 | `add_nvidia_devices` | `/dev/nvidiactl`, `/dev/nvidia-uvm` and `/dev/nvidia0` for each NVIDIA graphics card are there, for programs that compute on it |
+| `allow_systemd` | systemd runs for the agent's own services, with `systemctl --user` and D-Bus, and without more rights than the agent has. For that, the agent may divide the krabice's memory, processor time and processes among its programs, but can't raise the krabice's limits. The bundle needs the packages `systemd` and `dbus-user-session` |
 
 **Skills** for all krabice go to `~/.config/krabice/skills/<name>/SKILL.md`. Claude Code finds them in every krabice, and agents can't change them.
 
@@ -189,10 +197,12 @@ add_nvidia_devices = true
 After `krabice website bundle install podman` and a restart, agents can use `podman`, `podman build` and `podman-compose`. The krabice remains safe, but it's less protected against kernel vulnerabilities. The network rules apply to its containers too.
 
 - Images and volumes are in the krabice's home, on your disk. They stay when you remove the bundle. To delete them, run `podman system prune --all --volumes` in T3's terminal before that.
-- All containers share the memory limit of the krabice. Limits for single containers don't work, and neither do automatic health checks.
-- Images come from Docker Hub, which stays reachable when `internet` is off. Allow other registries with `net allowed add`.
+- All containers share the memory limit of the krabice. Single ones can get a smaller limit, for example with `--memory`.
+- systemd runs for the agent's own services, so automatic health checks and `systemctl --user` work. A service that an agent has set up starts with the krabice.
+- Images come from Docker Hub. With `internet` off, allow it with `krabice website net allowed add podman`, and other registries by their names.
 - A container alone doesn't count as use, so the krabice can stop while one runs. Containers don't start again by themselves.
 - A container can leave files in your project that belong to another user. Delete them with `podman unshare rm -r <file>`, in T3's terminal or on your computer.
+- `krabice` itself also works there, for example to develop and test it. Install what it needs with `krabice website apt install python3-rich python3-textual python3-tomlkit`. The krabice inside needs a base of its own, which takes about 800 MB.
 
 ### NVIDIA graphics cards
 
@@ -209,7 +219,7 @@ After `krabice website bundle install nvidia` and a restart, programs in the kra
 
 **Downloads are shared** by all krabice, in `~/.local/share/krabice/shared/cache`:
 
-- pnpm and uv store a library once and link it into each project. npm and pip share only the download.
+- pnpm and uv store a library once and link it into each project. npm, Bun and pip share only the download. Playwright's browsers are there once too. Yarn and Deno keep theirs in each krabice.
 - Each krabice has its own Gradle folder. Gradle itself and the downloaded libraries are links to shared folders. All krabice can read these Gradle folders, so don't put passwords into a `gradle.properties` there.
 - `krabice` never clears this folder by itself. If you delete it, run your projects' normal install command again.
 - A pnpm project used in a krabice and on your computer switches between two stores. If pnpm complains, run `pnpm install`.
@@ -222,9 +232,11 @@ Git backups are off at first. After `krabice website backup on`, `krabice` saves
 
 Before `krabice update`, and when a krabice gets another base for another reason, it also saves T3's conversations and settings there, as `t3-<time>.tar.gz`. It keeps the last two.
 
+`krabice website delete` deletes these saved conversations too. The Git backups stay.
+
 ## Updating
 
-`krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, Node.js (with long-term support), npm, pnpm and uv, and recreates every krabice with them. Those that run stop for a moment. What is already the newest version isn't downloaded again. T3 is updated too. `krabice` reads a few tables of T3's database, for example to see whether an agent is working, so it starts every new T3 once and checks that this still works. If not, your krabice keep the T3 they have, and the update says so.
+`krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, Node.js (with long-term support), npm, pnpm, Corepack, Bun, Deno and uv, and recreates every krabice with them. Those that run stop for a moment. What is already the newest version isn't downloaded again. T3 is updated too. `krabice` reads a few tables of T3's database, for example to see whether an agent is working, so it starts every new T3 once and checks that this still works. If not, your krabice keep the T3 they have, and the update says so.
 
 Whenever a krabice gets a new container, `krabice` keeps the old one until T3 has started in the new one. If that fails, the krabice goes back to its old container, and T3's conversations and settings go back too if the base was a new one. After a crash in between, the next start finishes this. This applies to `krabice update`, to a changed setting, and to a newer version of `krabice`. In the last case the new version can't use the old container, so it tries again at every start. The krabice works again after you install the previous version of `krabice`.
 
@@ -251,7 +263,7 @@ T3 can only merge pull requests on a host such as GitHub. To merge a branch loca
 Conversations in the same project folder share its files and its current branch, so agents that work at the same time can overwrite or commit each other's changes. Give each its own copy of the project, a Git worktree: in a new conversation, change **Current checkout** to **New worktree** before the first message, and pick a base branch. To make this the default, change **Default workspace** in T3's settings.
 
 - New worktrees start from the local branch, so commits that aren't pushed are included. If you merge on GitHub, pull first. Changes that aren't committed are never included.
-- **Start from remote** only works if the krabice can access the remote, such as GitHub. It can still be on in krabice made before it was off by default, and in those that start with your saved T3 settings. Turn it off in T3's settings if new worktrees fail.
+- **Start from remote** only works if the krabice can access the remote, such as GitHub. It can still be on in krabice made before it was off by default. Turn it off in T3's settings if new worktrees fail.
 - Files that Git ignores, such as `.env` and `node_modules`, are missing in a new worktree.
 - All agents of a krabice share its memory limit and its ports, so two web servers need different ports.
 - Don't add the same Git project to several krabice. None sees the worktrees of the others, so Git can take them for deleted and disconnect them. Give each krabice its own clone.
@@ -265,6 +277,7 @@ Conversations in the same project folder share its files and its current branch,
   - submodules, and a `.git/hooks` that is a link
   - `core.hooksPath` and similar settings in `.git/config`, and a `.git/commondir` file
 - T3's telemetry is off and locked, and its settings switch off Claude Code's usage reports. T3 still fetches a public file from `raw.githubusercontent.com`.
+- Claude Code's artifacts are off in every krabice. These are pages that Claude can publish on claude.ai without being asked. Turning `internet` off doesn't prevent that if Claude Code's sites are allowed, because `claude.ai` is one of them. Claude can still write HTML files. This is no barrier against an agent that wants to send your data somewhere.
 - New krabice also turn off T3's request for a star on GitHub, because it would appear in each one. If you like T3 Code, [give it a star](https://github.com/pingdotgg/t3code).
 
 ## Tests

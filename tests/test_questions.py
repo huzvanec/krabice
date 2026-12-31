@@ -22,7 +22,7 @@ def created(app, tmp_path, monkeypatch):
 
 
 def usual(tmp_path):
-    return {"folder": short(tmp_path / "code/My Project"), "name": "my-project", "agents": ["claude"], "bundles": ["python", "web"], "agreed": set(),
+    return {"folder": short(tmp_path / "code/My Project"), "name": "my-project", "agents": ["claude"], "bundles": ["python"], "agreed": set(),
             "network": network.PUBLIC_ONLY, "idle": "1h", "git_name": "my-project agent", "git_email": "agent@my-project.invalid"}
 
 
@@ -84,6 +84,22 @@ def test_folders_like_a_tree(app, created, tmp_path):
     drive(app, steps)
 
 
+def test_hidden_folders_come_last(app, created, tmp_path):
+    (tmp_path / "code/My Project/.github/workflows").mkdir(parents=True)
+    (tmp_path / "code/My Project/.env").write_text("")
+
+    async def steps(press, pilot):
+        def rows():
+            menu = app.screen.query_one(OptionList)
+            return [str(menu.get_option_at_index(number).prompt) for number in range(menu.option_count)]
+
+        await press("n")
+        assert rows() == [short(tmp_path / "code/My Project"), "├── src", "└── .github", "No project folder"]
+        await press("down", "down", "right")
+        assert rows()[:2] == [short(tmp_path / "code/My Project/.github"), "└── workflows"]
+    drive(app, steps)
+
+
 def test_other_answers(app, created):
     async def steps(press, pilot):
         await press("n", "enter", "enter", "enter")
@@ -92,12 +108,19 @@ def test_other_answers(app, created):
         await press("space")  # Python: first says what no longer works
         assert "Leave out Python?" in text(app)
         await press("enter")
-        assert sorted(app.screen.query_one("SelectionList").selected) == ["python", "web"]
+        assert app.screen.query_one("SelectionList").selected == ["python"]
         await press("space")
         await press("down", "enter")
+        await press(*["down"] * [bundle.key for bundle in bundles.software()].index("web"), "space")
         await press("enter")
         assert isinstance(app.screen, Reach)
-        await press("space", "down", "space", "down", "down", "enter")  # internet off, computer on
+        await press("space", "down", "space", "down")  # internet off, computer on
+        assert "Webdev" in text(app) and "Claude Code" not in text(app) and "[ ] registry.npmjs.org" in text(app)
+        await press("down", "space")  # all sites of a bundle
+        assert "[✓] Webdev" in text(app) and "[✓] nodejs.org" in text(app)
+        await press("down", "space")
+        assert "[–] Webdev" in text(app) and "[ ] registry.npmjs.org" in text(app) and "[✓] nodejs.org" in text(app)
+        await press(*["down"] * len(bundles.load("web").sites), "enter")
         await press(*"github.com", "enter")
         await press("down", "down", "space")
         await press(*"bad.example", "enter")
@@ -110,7 +133,7 @@ def test_other_answers(app, created):
         await press("enter", "enter")
         answers = created[0]
         assert answers["agents"] == [] and answers["bundles"] == ["web"] and answers["idle"] == "30m"
-        assert answers["network"] == {**network.PUBLIC_ONLY, "internet": False, "computer": True, "allowed": ["github.com"], "blocked": ["bad.example"]}
+        assert answers["network"] == {**network.PUBLIC_ONLY, "internet": False, "computer": True, "allowed": [*bundles.load("web").sites[1:], "github.com"], "blocked": ["bad.example"]}
     drive(app, steps)
 
 
@@ -136,7 +159,7 @@ def test_looser_rules_warn_as_soon_as_they_are_ticked(app, created, monkeypatch,
         await press("space")  # no warning when it loses its tick
         assert isinstance(app.screen, Several) and not ticked()
         await press("space", "down", "enter", *["enter"] * 5)
-        assert created[0]["bundles"] == ["python", "web", key] and created[0]["agreed"] == {key}
+        assert created[0]["bundles"] == ["python", key] and created[0]["agreed"] == {key}
     drive(app, steps)
 
 
@@ -150,7 +173,7 @@ def test_no_tick_without_a_graphics_card(app, created, monkeypatch, tmp_path):
         await press(*["down"] * [bundle.key for bundle in bundles.software()].index("nvidia"), "space")
         assert isinstance(app.screen, screen.Message) and "NVIDIA's own driver doesn't run on this computer" in text(app)
         await press("enter")
-        assert isinstance(app.screen, Several) and app.screen.query_one("SelectionList").selected == ["python", "web"]
+        assert isinstance(app.screen, Several) and app.screen.query_one("SelectionList").selected == ["python"]
         await press(*["enter"] * 6)
         assert created == [usual(tmp_path)]
     drive(app, steps)

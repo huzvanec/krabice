@@ -1,7 +1,5 @@
 """Git protection and backups, and downloads shared by several krabice."""
 
-import re
-
 import pytest
 from conftest import MARKER, repository, run, snapshot, tamper
 
@@ -108,9 +106,9 @@ def test_shared_tools_and_skills_cannot_be_changed(world, name):
         (place / "probe").write_text("x")
         (place / "probe").unlink()
     before = {key: snapshot(place) for key, place in places.items()}
-    versions = ". /run/krabice/env; node --version; npm --version; pnpm --version; uv --version; cat /opt/krabice/skills/greet/SKILL.md"
+    versions = ". /run/krabice/env; node --version; npm --version; pnpm --version; corepack --version; bun --version; uv --version; cat /opt/krabice/skills/greet/SKILL.md"
     works = world.agent(name, versions).stdout
-    assert len(works.splitlines()) == 5, works
+    assert len(works.splitlines()) == 7, works
     script = "".join(tamper(f"/opt/krabice/{key}") for key in places)
     assert world.agent(name, script).stdout == "tried\n" * 3
     assert world.agent(name, ". /run/krabice/env; npm install -g cowsay").returncode != 0
@@ -160,7 +158,7 @@ def test_shared_downloads(world, name):
     for tool in ("web", "python"):
         assert "Downloading" not in world.krabice(other, "bundle", "install", tool).text  # Node.js and uv are stored once
     shared = world.root / "data/krabice/shared"
-    assert len((shared / "web/.version").read_text().split()) == 3 and (shared / "python/.version").read_text().strip()
+    assert len((shared / "web/.version").read_text().split()) == 6 and (shared / "python/.version").read_text().strip()
     before = [(shared / tool / ".version").stat().st_ino for tool in ("web", "python")]
     done = run("python3", "-B", "-c", f"import sys; sys.path.insert(0, '{world.source}')\nfrom krabice import bundles, tools\n"
                "for key in ('web', 'python'): tools.renew(bundles.load(key))", env=world.env)
@@ -171,13 +169,17 @@ def test_shared_downloads(world, name):
     cache = world.root / "data/krabice/shared/cache"
     for krabice, folder in ((name, "alpha"), (other, "beta")):
         result = world.agent(krabice, f"""
-            set -e; . /run/krabice/env; cd {world.work}/{folder}; mkdir js py; cd js
+            set -e; . /run/krabice/env; cd {world.work}/{folder}; mkdir js bun yarn deno py; cd js
             echo '{{"name":"x","dependencies":{{"is-odd":"3.0.1"}}}}' > package.json; pnpm install --silent
             node -e 'console.log(require("is-odd")(3))'
+            cp package.json ../bun; cd ../bun; bun install --silent; bun -e 'console.log("bun", require("is-odd")(3))'
+            cd ../yarn; echo '{{"name":"x","packageManager":"yarn@4.9.2","dependencies":{{"is-odd":"3.0.1"}}}}' > package.json
+            yarn install >/dev/null; yarn node -e 'console.log("yarn", require("is-odd")(3))'
+            cd ../deno; echo 'import odd from "npm:is-odd@3.0.1"; console.log("deno", odd(3))' > x.ts; deno run -A x.ts
             cd ../py; uv venv -q; uv pip install -q six; .venv/bin/python -c 'import six; print(six.__file__)'
             python3 -m venv pipenv; pipenv/bin/pip install -q --disable-pip-version-check six; echo pip
             npm config get cache; readlink $GRADLE_USER_HOME/wrapper/dists $GRADLE_USER_HOME/caches/modules-2/files-2.1""", 90)
-        assert result.returncode == 0 and result.stdout.startswith("true\n") and "pip\n" in result.stdout, result.stderr
+        assert result.returncode == 0 and result.stdout.startswith("true\n") and all(line in result.stdout for line in ("bun true\n", "yarn true\n", "deno true\n", "pip\n")), result.stdout + result.stderr
         assert str(cache / "npm") in result.stdout and "../../../dists" in result.stdout
     link = (world.work / "beta/py/.venv").glob("lib/*/site-packages/six.py")
     assert next(link).resolve().is_relative_to(cache)  # stored once, only linked
@@ -191,9 +193,13 @@ def test_shared_downloads(world, name):
     world.agent(name, f"cd {cache}/gradle && rm krabice && mv old krabice")
 
 
-def test_delete_removes_the_gradle_folder_and_keeps_backups(world, name):
+def test_delete_removes_the_gradle_folder_and_keeps_git_backups(world, name):
+    backups = world.root / "data/krabice/backups" / name
+    for file in ("t3-20261230-013320.tar.gz", "t3.part"):
+        (backups / file).write_text(MARKER)
     gradle = world.root / "data/krabice/shared/cache/gradle"
     assert (gradle / "krabice" / name).is_dir() and (gradle / "files-2.1").is_dir()
     world.krabice(name, "delete", "--yes")
     assert not (gradle / "krabice" / name).exists() and (gradle / "files-2.1").is_dir()
-    assert re.search("alpha-", " ".join(p.name for p in (world.root / "data/krabice/backups" / name).iterdir()))
+    left = [file.name for file in backups.iterdir()]
+    assert any(file.startswith("alpha-") for file in left) and all(file.endswith(".bundle") for file in left)
