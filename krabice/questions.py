@@ -69,6 +69,33 @@ def with_contents(found: list[bundles.Bundle]) -> list[tuple[str, Text]]:
     return [(bundle.key, Text(bundle.name.ljust(width)).append(bundle.contents, "dim").append("  added by you" if bundle.own else "", "dim")) for bundle in found]
 
 
+MAY_REACH = "Sites needed by agents and bundles"
+
+
+def site_rows(rules: dict, needing: list[bundles.Bundle]) -> list[tuple[Text, str, bool]]:
+    """What to tick while the internet is off: each agent and bundle, and below it its sites. Returns the text, what it
+    is for `net allowed`, and whether it is ticked. A line stands for a part of the sites."""
+    rows = []
+    for bundle in needing:
+        allowed = [site for site in bundle.sites if network.entry_for(rules, "allowed", site)]
+        whole = len(allowed) == len(bundle.sites)
+        rows.append((Text.assemble("[", ("✓" if whole else "–" if allowed else " ", "green"), "] ", bundle.short_name), bundle.key, whole))
+        for site in bundle.sites:
+            text = Text.assemble("    [", ("✓" if site in allowed else " ", "green"), "] ", site)
+            if network.entry_for(rules, "blocked", site):
+                text.append("  but blocked, which wins", "yellow")
+            elif site in allowed and site not in rules["allowed"]:
+                text.append(f"  through {network.entry_for(rules, 'allowed', site)}", "dim")
+            rows.append((text, site, site in allowed))
+    return rows
+
+
+def other_sites(rules: dict, needing: list[bundles.Bundle]) -> list[str]:
+    """The allowed ones without a row above."""
+    shown = {site for bundle in needing for site in bundle.sites}
+    return [site for site in rules["allowed"] if site not in shown]
+
+
 def add_your_own(kind: str) -> str:
     return f"You can add your own {kind} in {short(bundles.PLACES[0] / kind)}."
 
@@ -285,8 +312,10 @@ class Reach(Dialog):
 
     BINDINGS = [Binding("space", "change", "Change", priority=True)]
 
-    def __init__(self, title: str, rules: dict):
+    def __init__(self, title: str, rules: dict, needing: list[bundles.Bundle] = ()):
+        """`needing` are the agents and bundles with sites, which are offered when the internet is off."""
         super().__init__(title, "", "↑↓ move   Space change   Enter continue   Esc back")
+        self.needing = [bundle for bundle in needing if bundle.sites]
         self.rules = {**rules, "allowed": list(rules["allowed"]), "blocked": list(rules["blocked"])}
 
     def content(self) -> ComposeResult:
@@ -300,18 +329,26 @@ class Reach(Dialog):
 
     def fill(self) -> None:
         self.rows = [("tick", tick) for tick in network.TICKS]
+        offered = [] if self.rules["internet"] else self.needing
+        self.offers = {f"{number}": row for number, row in enumerate(site_rows(self.rules, offered))}
+        if offered:
+            self.rows += [("title", MAY_REACH), *(("offer", number) for number in self.offers), ("title", "Exceptions")]
         for kind in ("allowed", "blocked"):
-            self.rows += [(kind, site) for site in self.rules[kind]] + [("add", kind)]
+            self.rows += [(kind, site) for site in (other_sites(self.rules, offered) if kind == "allowed" else self.rules[kind])] + [("add", kind)]
         menu = self.query_one(OptionList)
         at = menu.highlighted or 0
         menu.clear_options()
-        menu.add_options([Option(self.line(kind, value)) for kind, value in self.rows])
+        menu.add_options([Option(self.line(kind, value), disabled=kind == "title") for kind, value in self.rows])
         menu.highlighted = min(at, len(self.rows) - 1)
 
     def line(self, kind: str, value: str) -> Text:
         if kind == "tick":
             label = Text.assemble("[", ("✓" if self.rules[value] else " ", "green"), "] ", network.TICKS[value])
             return wrapped(label, network.addresses(value), 17, min(self.app.size.width, 80) - 4, indent=0)
+        if kind == "title":
+            return Text(value, "bold")
+        if kind == "offer":
+            return self.offers[value][0]
         if kind == "add":
             return Text("+ Always allow a site or address" if value == "allowed" else "+ Always block a site or address", "cyan")
         return Text(f"{'Always allowed' if kind == 'allowed' else 'Always blocked'}: {value}")
@@ -320,6 +357,18 @@ class Reach(Dialog):
         kind, value = self.rows[self.query_one(OptionList).highlighted or 0]
         if kind == "tick":
             self.rules[value] = not self.rules[value]
+        elif kind == "offer":
+            self.wrong("")
+            _, what, ticked = self.offers[value]
+            sites = next((bundle.sites for bundle in self.needing if bundle.key == what), [what])
+            allowed = self.rules["allowed"]
+            if ticked and not set(sites) & set(allowed):
+                self.wrong(f"{network.entry_for(self.rules, 'allowed', sites[0])} covers it, so remove that instead.")
+                return
+            self.rules["allowed"] = [site for site in allowed if site not in sites] if ticked else [
+                *allowed, *(site for site in sites if not network.entry_for(self.rules, "allowed", site))]
+        elif kind == "title":
+            return
         elif kind == "add":
             self.add(value)
             return
@@ -462,7 +511,8 @@ async def new_krabice(app, answers: dict) -> dict | None:
                                     careful={bundle.key: bundle.warning for bundle in bundles.software() if bundle.warning},
                                     risky={bundle.key: cli.rules_warning([bundle]) for bundle in bundles.software() if bundle.rules},
                                     agreed=answers["agreed"])),
-        ("network", lambda: Reach("What may it reach in the network?", answers["network"])),
+        ("network", lambda: Reach("What may it reach in the network?", answers["network"],
+                                  [bundles.load(key) for key in (*answers["agents"], *answers["bundles"])])),
         ("idle", lambda: Limit("idle", answers["idle"])),
         ("git_name", lambda: Write("The agent's name in Git", answers["git_name"] or f"{answers['name']} agent",
                                    help="Its commits carry this name, so you can tell them from yours.")),

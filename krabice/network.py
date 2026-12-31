@@ -4,6 +4,7 @@ import hashlib
 import json
 import socket
 
+from krabice.common import listed
 from krabice.sites import covers, is_address
 
 RESOLVER = "169.254.1.1"  # where Podman answers DNS questions
@@ -20,8 +21,13 @@ PUBLIC_ONLY = {"internet": True, "computer": False, "local": False, "allowed": [
 
 
 def summary(network: dict) -> str:
-    """What is ticked, in words."""
-    return ", ".join(label for tick, label in TICKS.items() if network[tick]) or "only allowed sites"
+    """What it can reach, in a few words."""
+    ticked, more = [label for tick, label in TICKS.items() if network[tick]], []
+    if (allowed := len(allowed_sites(network))) and not network["internet"]:
+        more.append(f"{allowed} allowed site{'s' * (allowed > 1)}")
+    if ports := network["host_ports"]:
+        more.append(f"port{'s' * (len(ports) > 1)} {listed([str(port) for port in ports])} of this computer")
+    return ", ".join([*ticked, *more]) if ticked else f"only {listed(more)}" if more else "nothing"
 
 
 def addresses(tick: str) -> str:
@@ -29,10 +35,21 @@ def addresses(tick: str) -> str:
     return {"internet": "all other IPv4 addresses", "computer": COMPUTER, "local": ", ".join(LOCAL_RANGES)}[tick]
 
 
-def allowed_sites(network: dict, extra: list[str]) -> list[str]:
-    """What is always allowed, without entries that are blocked. Blocking always wins."""
+def allowed_sites(network: dict, extra: list[str] = ()) -> list[str]:
+    """What is always allowed, without entries that are blocked. Blocking always wins. `extra` is only for the time of an installation."""
     wanted = dict.fromkeys([*network["allowed"], *extra])
-    return [site for site in wanted if not any(covers(bad, site) for bad in network["blocked"])]
+    return [site for site in wanted if not entry_for(network, "blocked", site)]
+
+
+def entry_for(network: dict, kind: str, site: str) -> str:
+    """The entry of the “allowed” or “blocked” list that covers a site: itself or a wider one. Empty if there is none."""
+    entries = network[kind]
+    return site if site in entries else next((entry for entry in entries if covers(entry, site)), "")
+
+
+def is_allowed(network: dict, site: str) -> bool:
+    """Whether a site stays open with the internet off."""
+    return bool(entry_for(network, "allowed", site)) and not entry_for(network, "blocked", site)
 
 
 def site_set(network: dict, site: str) -> str:

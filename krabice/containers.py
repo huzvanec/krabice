@@ -58,6 +58,7 @@ NOTES = {"installed": "which software its container has", "backups": "which comm
          "t3_settings": "that T3 got its first settings", "t3_name": "T3's name", "t3_theme": "T3's theme",
          "outside_git": "which Git projects outside your home it protects",
          "container_rules": "which looser restrictions you agreed to",
+         "closed_sites": "which blocked sites you know about",
          "replaced": "whether it may have to go back to its old container"}
 
 
@@ -601,7 +602,7 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
             except KrabiceError as error:  # the krabice is still useful without it
                 values.warnings.append(str(error))
         if not any(missing.values()) or not values["network"]["internet"]:
-            tools.set_network(name, values["network"], tools.sites(values))
+            tools.set_network(name, values["network"])
         if problems := connect_folders(name, values):
             raise _folder_problem(name, problems)
     return podman.inspect(name)["State"]["Pid"]
@@ -610,9 +611,9 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
 def _open_debian(name: str, values: settings.Settings, what: dict) -> None:
     """Network rules for an installation. With the whole internet allowed, they are the usual ones."""
     if values["network"]["internet"]:
-        tools.set_network(name, values["network"], tools.sites(values))
+        tools.set_network(name, values["network"])
     else:
-        tools.set_network(name, values["network"], [*tools.install_sites(**what), *tools.sites(values)],
+        tools.set_network(name, values["network"], tools.install_sites(**what),
                           f"The internet is off for “{name}”. Allow the servers of these packages while they are installed")
 
 
@@ -793,6 +794,7 @@ def open_krabice(name: str, sign_in: bool = False, link: bool = True) -> tuple[s
             elif reason := why_stopped(name):
                 warnings.append(reason)
             start(name, values)
+            warnings += _newly_closed(name, values)
         else:
             try:
                 warnings += _sync(name, values, info)
@@ -921,11 +923,31 @@ def _remember_running(name: str, **changes) -> None:
 
 
 def _applied(values: settings.Settings, process: int) -> str:
-    return hashlib.sha256(json.dumps([process, values.values]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([_rules(values, process), values.values]).encode()).hexdigest()
 
 
 def _rules(values: settings.Settings, process: int) -> str:
-    return hashlib.sha256(json.dumps([process, values["network"], tools.sites(values)]).encode()).hexdigest()
+    """Also different if a new version of krabice makes other rules, so they apply to what runs already."""
+    rules = values["network"]
+    return hashlib.sha256(json.dumps([process, network.firewall(rules, []), network.resolver(rules)]).encode()).hexdigest()
+
+
+def _newly_closed(name: str, values: settings.Settings) -> list[str]:
+    """Say once that something the krabice uses can't reach its sites, because the internet is off. The owner may not know:
+    a new version of a bundle can need another site, and older versions of krabice left them all open."""
+    closed, known = tools.closed_sites(values), set(state(name).get("closed_sites", []))
+    note(name, closed_sites=sorted({site for sites in closed.values() for site in sites}) or None)
+    if not (new := {key: sites for key, sites in closed.items() if set(sites) - known}):
+        return []
+    sites = dict.fromkeys(site for found in new.values() for site in found if site not in known)
+    return [f"The internet is off for “{name}”, so {listed([bundles.load(key).short_name for key in new])} can't reach {listed(list(sites))}. "
+            f"Allow that with: krabice {name} net allowed add {' '.join(new)}"]
+
+
+def newly_closed(name: str) -> list[str]:
+    """What the owner hasn't heard about yet, see above. From now on it is known."""
+    with lock(name):
+        return _newly_closed(name, settings.load_working(name))
 
 
 class AfterRestart(str):
@@ -958,7 +980,7 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
     _remember_running(name, applied="again")  # until all below worked, also if the settings change back meanwhile
     # Network first: a stricter rule shouldn't wait for anything else.
     if running_note(name).get("rules") != _rules(values, process):
-        tools.set_network(name, values["network"], tools.sites(values))
+        tools.set_network(name, values["network"])
         _remember_running(name, rules=_rules(values, process))
     problems = connect_folders(name, values)
     _set_idle(name, values)
@@ -985,6 +1007,7 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
     if less := [path for path in less if in_home(path)]:
         problems.append(AfterRestart(f"Programs and containers that already use {listed([short(path) for path in less])} keep their old access until they end. "
                                      f"To be sure, run: krabice {name} restart"))
+    problems += _newly_closed(name, values)
     _remember_running(name, applied=applied, folders=now)  # last: if a step fails, the next command still tells all this
     return problems
 
@@ -1215,14 +1238,18 @@ def set_option(name: str, option: str, value) -> None:
 
 # ---------------------------------------------------------------- software
 
-def install_software(name: str, packages: list[str], scripts: list[str], confirm, save) -> bool:
-    """Install into the container, running or not. `confirm` gets the size, `save` changes the settings."""
+def install_software(name: str, packages: list[str], scripts: list[str], confirm, allow, save) -> bool:
+    """Install into the container, running or not. `confirm` gets the size, `save` changes the settings.
+    With the internet off, `allow` gets the servers that have to be open meanwhile."""
     with lock(name):
         values = settings.load(name)
         started = not is_open(name, podman.inspect(name))
         # With the whole internet open, Debian's servers are open too.
         what = {"packages": packages, "scripts": scripts}
         closed, before = not values["network"]["internet"], {key: running_note(name).get(key, "") for key in ("applied", "rules")}
+        servers = [site for site in dict.fromkeys(tools.install_sites(**what)) if not network.is_allowed(values["network"], site)]
+        if closed and servers and not allow(servers):
+            return False
         try:
             if started:
                 _stop(name)
@@ -1240,7 +1267,7 @@ def install_software(name: str, packages: list[str], scripts: list[str], confirm
             if started:
                 _stop(name)
             elif closed:
-                tools.set_network(name, values["network"], tools.sites(values), f"Everything is installed. Close these servers for “{name}” again")
+                tools.set_network(name, values["network"], why=f"The installation is over, so block its servers for “{name}” again")
                 _remember_running(name, **before)
     return True
 
@@ -1251,13 +1278,13 @@ def check_packages(packages: list[str]) -> None:
             raise KrabiceError(f"“{package}” isn't a Debian package name. For example: gnuplot")
 
 
-def add_packages(name: str, packages: list[str], confirm) -> bool:
+def add_packages(name: str, packages: list[str], confirm, allow) -> bool:
     """Install all of them, or none."""
     check_packages(packages)
     before = settings.load(name)["software"]["apt"]
     if there := [package for package in packages if package in before]:
         raise KrabiceError(f"{listed(there)} {'is' if len(there) == 1 else 'are'} already installed in “{name}”.")
-    return install_software(name, packages, [], confirm, lambda: _change_list(name, "software.apt", add=packages))
+    return install_software(name, packages, [], confirm, allow, lambda: _change_list(name, "software.apt", add=packages))
 
 
 def new_rules(name: str, values: settings.Settings | None = None) -> set[str]:
@@ -1290,7 +1317,7 @@ def needs_other_container(name: str, bundle: bundles.Bundle, place: str = "") ->
     return not info or info["Config"]["Labels"].get("krabice.options") != fingerprint(container_options(name, values))
 
 
-def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
+def add_bundle(name: str, key: str, confirm, allow, place: str = "") -> bool:
     bundle = bundles.load(key)
     if bundle.agent:
         raise KrabiceError(f"{bundle.name} is an agent. Add it with: krabice {name} agent add {key}")
@@ -1307,7 +1334,7 @@ def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
     if not bundle.packages and not scripts or needs_other_container(name, bundle, place):
         save()
         return True
-    return install_software(name, bundle.packages, scripts, confirm, save)
+    return install_software(name, bundle.packages, scripts, confirm, allow, save)
 
 
 def remove_software(name: str, kind: str, items: list[str]) -> None:

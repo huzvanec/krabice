@@ -19,7 +19,8 @@ from textual.widgets.option_list import Option
 from krabice import bundles, cli, common, containers, network, podman, progress, settings, tools
 from krabice.common import HOME, Declined, KrabiceError, short
 from krabice.questions import (
-    ACCESS, ALWAYS, BACK, GRAY, KEY, Choose, Dialog, Folder, Limit, Message, Several, Write, add_your_own, Keys, new_krabice, shown_name, with_contents, wrapped, yes_or_no,
+    ACCESS, ALWAYS, BACK, GRAY, KEY, MAY_REACH, Choose, Dialog, Folder, Limit, Message, Several, Write, add_your_own, Keys, new_krabice, other_sites,
+    shown_name, site_rows, with_contents, wrapped, yes_or_no,
 )
 
 DOTS = {"busy": ("●", "green"), "running": ("●", "cyan"), "idle": ("○", "yellow"), "stopped": (" ", "dim"), "problem": ("!", "red")}
@@ -89,6 +90,9 @@ class Questions(cli.Input):
             self.read("Read this first", rest.strip("\n"))
             question = title
         return self.app.wait_for(yes_or_no(question, no, yes)) is True
+
+    def after_internet_off(self, name: str) -> None:
+        """The tab “Network” has rows for that now."""
 
     def sign_in(self, bundle) -> None:
         self.app.call_from_thread(self.app.leave_for, lambda: super(Questions, self).sign_in(bundle))
@@ -349,7 +353,7 @@ TABS = ["Overview", "Folders", "Agents", "Software", "Network", "Ports", "Backup
 class One(Page):
     BINDINGS = [Binding("left", "tab(-1)", "Left", priority=True), Binding("right", "tab(1)", "Right", priority=True),
                 Binding("escape,q", "back", "Back"), Binding("o", "run('open')", "Open"), Binding("s", "run('stop')", "Stop"),
-                Binding("r", "run('restart')", "Restart")]
+                Binding("r", "run('restart')", "Restart"), Binding("space", "choose", "Change")]  # Space ticks in the dialogs too
     KEYS = "←→ tabs   ↑↓ settings   Enter change   O open   S stop   R restart   Esc back"
     CHANGES = ("Enter", "O", "S", "R")
 
@@ -386,6 +390,9 @@ class One(Page):
 
     def action_back(self) -> None:
         self.app.pop_screen() if len(self.app.screen_stack) > 2 else self.app.leave()
+
+    def action_choose(self) -> None:
+        self.query_one(OptionList).action_select()
 
     def action_run(self, action: str) -> None:
         self.run_command(action)
@@ -571,13 +578,15 @@ class One(Page):
         rows = [self.heading("What it can reach")]
         rows += [(wrapped(f"[{'✓' if rules[tick] else ' '}] {label}", network.addresses(tick), 18, self.size.width - 6),
                   lambda tick=tick: self.run_command("net", tick, "off" if rules[tick] else "on")) for tick, label in network.TICKS.items()]
+        needing = [] if rules["internet"] else tools.with_sites(self.values)
+        if needing:
+            rows.append(self.heading(MAY_REACH))
+            rows += [(Text("  ", no_wrap=True, overflow="ellipsis").append_text(text), lambda what=what, ticked=ticked: self.run_command(
+                "net", "allowed", "remove" if ticked else "add", what)) for text, what, ticked in site_rows(rules, needing)]
         for kind, title, add in (("allowed", "Always allowed", "+ Allow a site or address"), ("blocked", "Always blocked, which wins over everything", "+ Block a site or address")):
             rows.append(self.heading(title))
             rows += [self.pair(site, "", lambda kind=kind, site=site: self.ask(yes_or_no(f"Remove {site} from this list?"), lambda yes: (
-                self.run_command("net", kind, "remove", site) if yes else None))) for site in rules[kind]]
-            if kind == "allowed" and not rules["internet"]:
-                needed = tools.needed_sites(self.values)
-                rows += [self.pair(site, Text(f"needed by {why}", "dim"), style="dim", width=widest(needed)) for site, why in needed.items()]
+                self.run_command("net", kind, "remove", site) if yes else None))) for site in (other_sites(rules, needing) if kind == "allowed" else rules[kind])]
             rows.append(self.pair(add, "", lambda kind=kind, add=add: self.ask(
                 Write(add[2:], example="github.com", help="A site covers its subdomains. IPv4 addresses and ranges work too."),
                 lambda site: self.run_command("net", kind, "add", site)), "cyan"))

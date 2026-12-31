@@ -130,7 +130,7 @@ def test_ticks_as_commands(world, name, server):
     assert world.agent(name, fetch("169.254.1.2", server)).stdout == ""
     world.krabice(name, "net", "blocked", "remove", "169.254.1.2")
     world.krabice(name, "net", "computer", "off")
-    assert "only allowed sites" in world.krabice(name).text
+    assert "can now reach: nothing." in world.krabice(name, "net", "internet", "off").text
     world.krabice(name, "net", "internet", "on")
     assert reaches(world, name, "github.com")
 
@@ -196,15 +196,19 @@ def test_only_allowed_sites(world, name):
     assert world.agent(name, f"curl -s -m 5 http://{address}/").returncode != 0
     world.krabice(name, "net", "blocked", "add", "api.github.com")  # inside an allowed site
     assert reaches(world, name, "github.com") and not reaches(world, name, "api.github.com")
-    # what the chosen tools need stays open
+    # what the chosen tools need is closed too, until the owner allows it
     assert not reaches(world, name, "registry.npmjs.org")
     path = world.settings(name)
     path.write_text(path.read_text().replace("bundles = []", 'bundles = ["latex", "agent"]'))
     folder = world.root / "config/krabice/bundles/agent"
     folder.mkdir(parents=True)
     (folder / "bundle.toml").write_text('sites = ["registry.npmjs.org"]\n')
-    world.krabice("list")
+    assert "can't reach registry.npmjs.org" in world.krabice("list").text and "can't reach" not in world.krabice("list").text
+    assert not reaches(world, name, "registry.npmjs.org") and "registry.npmjs.org" in world.krabice(name, "net").stdout
+    world.krabice(name, "net", "allowed", "add", "agent")
     assert reaches(world, name, "registry.npmjs.org")
+    world.krabice(name, "net", "allowed", "remove", "agent")
+    assert not reaches(world, name, "registry.npmjs.org")
     path.write_text(path.read_text().replace('bundles = ["latex", "agent"]', "bundles = []"))
     for what, site in (("allowed", "github.com"), ("blocked", "api.github.com")):
         world.krabice(name, "net", what, "remove", site)

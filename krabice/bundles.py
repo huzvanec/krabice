@@ -33,13 +33,18 @@ class Bundle:
     shared: str = ""        # a folder for all krabice: "read" or "write"
     env: dict = field(default_factory=dict)
     path: list[str] = field(default_factory=list)      # folders with programs
-    sites: list[str] = field(default_factory=list)     # open even without the tick for the internet
+    sites: list[str] = field(default_factory=list)     # what it needs. With the internet off, they open only if the owner allows them
     home: dict = field(default_factory=dict)  # files in the krabice's home: "skills", "about" or a file of the bundle
     agree: str = ""         # what the owner has to accept
     warning: str = ""       # what no longer works without it
     folder: dict = field(default_factory=dict)  # a folder the owner already has: places and help
     container: dict = field(default_factory=dict)  # which of the RULES it needs
     login: dict = field(default_factory=dict)   # command, the variable for the token, and its pattern
+
+    @property
+    def short_name(self) -> str:
+        """Without what is in brackets."""
+        return self.name.partition(" (")[0]
 
     @property
     def shared_folder(self) -> Path:

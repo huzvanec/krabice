@@ -50,17 +50,35 @@ def container_rules(values) -> set[str]:
     return set().union(*(bundle.rules for bundle in chosen(values)))
 
 
+def with_sites(values) -> list[Bundle]:
+    """The chosen agents and bundles that need sites. A missing description is left out here, because other places report it."""
+    found = []
+    for key in dict.fromkeys([*values["agents"], *values["software"]["bundles"]]):
+        try:
+            found.append(bundles.load(key))
+        except KrabiceError:
+            continue
+    return [bundle for bundle in found if bundle.sites]
+
+
 def needed_sites(values) -> dict[str, str]:
     """The sites that the chosen agents and bundles can't work without, and which of them needs it."""
     found: dict[str, list[str]] = {}
-    for bundle in chosen(values):
+    for bundle in with_sites(values):
         for site in bundle.sites:
-            found.setdefault(site, []).append(bundle.name.partition(" (")[0])
+            found.setdefault(site, []).append(bundle.short_name)
     return {site: ", ".join(names) for site, names in found.items()}
 
 
-def sites(values) -> list[str]:
-    return list(needed_sites(values))
+def closed_sites(values) -> dict[str, list[str]]:
+    """What the chosen agents and bundles need, by their key, but can't reach because the internet is off.
+    Sites that the owner blocked aren't part of this."""
+    rules = values["network"]
+    if rules["internet"]:
+        return {}
+    closed = {bundle.key: [site for site in bundle.sites if not any(network.entry_for(rules, kind, site) for kind in ("allowed", "blocked"))]
+              for bundle in with_sites(values)}
+    return {key: sites for key, sites in closed.items() if sites}
 
 
 def owner_folder(bundle: Bundle, values) -> Path:

@@ -94,16 +94,17 @@ Three ticks say what a krabice can reach:
 
 ```
 krabice website net local on                      # turn a tick on or off
+krabice website net allowed add claude            # all sites that an agent or a bundle needs
 krabice website net allowed add 192.168.1.20      # always reachable, whatever the ticks say
 krabice website net blocked add example.com       # never reachable. This wins over everything
 ```
 
 - `github.com` in a list covers the site and all its subdomains.
-- Blocking a name isn't watertight, because a program that already knows the address can still use it. Blocking an address or a range is.
-- With all three ticks off, only the allowed list stays open, and what the chosen agents and bundles need. The screen shows those sites with the reason.
+- Blocking a name isn't watertight, because a program that already knows the address can still use it. Blocking an address or a range is. Allowing a name also opens other sites at the same address.
+- With `internet` off, only the allowed list can be reached. Claude Code doesn't answer until you allow its sites, and bundles need theirs to download something.
 - `169.254.1.2` is Podman's fixed address for this computer, the same in every krabice. The computer's usual address doesn't work there, because the krabice has the same one itself.
 - IPv6 is always closed.
-- Changes also apply to connections that are already open. Those to sites that stay allowed continue. Only if you block or unblock a part of an allowed site, such as `api.github.com` of `github.com`, programs may have to connect to that site again.
+- Changes also apply to connections that are already open, except to a site that you block by its name while `internet` is on. Those end with a restart. Connections to sites that stay allowed continue. Only if you block or unblock a part of an allowed site, such as `api.github.com` of `github.com`, programs may have to connect to that site again.
 - If this computer gets another address while a krabice runs, for example in another Wi-Fi, `computer` covers it only after a restart or a change of the network settings. Until then, `local` decides.
 
 ## Ports
@@ -159,7 +160,7 @@ krabice website apt install gnuplot figlet
 | Bundles | `~/.config/krabice/bundles/<name>/bundle.toml` | `krabice/bundles/` |
 | Agents | `~/.config/krabice/agents/<name>/agent.toml` | `krabice/agents/` |
 
-The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. A bundle can also bring its own source of Debian packages, as `java21` does. An installer that writes its version to `$SHARED/.version` gets it back as `$INSTALLED` at the next update, and can end with `exit 10` if there is nothing newer.
+The questions and lists mark them with "added by you". One with the same name as a ready-made one replaces it. List the sites it needs under `sites`. `{shared}` in such a file is a folder for all krabice, which a krabice sees as `/opt/krabice/<name>`. A bundle can also bring its own source of Debian packages, as `java21` does. An installer that writes its version to `$SHARED/.version` gets it back as `$INSTALLED` at the next update, and can end with `exit 10` if there is nothing newer.
 
 A bundle that doesn't work with the usual restrictions can loosen some of them. `krabice` then asks you, and the krabice gets a new container at its next start. All other krabice stay as strict as before. These four rules exist, and all are off unless the bundle turns them on:
 
@@ -186,7 +187,7 @@ After `krabice website bundle install podman` and a restart, agents can use `pod
 
 - Images and volumes are in the krabice's home, on your disk. They stay when you remove the bundle. To delete them, run `podman system prune --all --volumes` in T3's terminal before that.
 - All containers share the memory limit of the krabice. Limits for single containers don't work, and neither do automatic health checks.
-- Images come from Docker Hub, which stays reachable when `internet` is off. Allow other registries with `net allowed add`.
+- Images come from Docker Hub. With `internet` off, allow it with `krabice website net allowed add podman`, and other registries by their names.
 - A container alone doesn't count as use, so the krabice can stop while one runs. Containers don't start again by themselves.
 - A container can leave files in your project that belong to another user. Delete them with `podman unshare rm -r <file>`, in T3's terminal or on your computer.
 

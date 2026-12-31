@@ -1,6 +1,7 @@
 """Fast tests of the logic. They start nothing."""
 
 import contextlib
+import dataclasses
 import json
 import os
 import re
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, containers, folders, help, network, podman, settings, bundles, tools, update
+from krabice import cli, common, completion, containers, folders, help, network, podman, settings, bundles, tools, update
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -400,7 +401,7 @@ def test_several_packages(monkeypatch, file, capsys):
     monkeypatch.setattr(cli.Input, "confirm", lambda given, question: asked.append(question) or agree)
     asked, installed, agree = [], [], True
 
-    def install(name, packages, scripts, confirm, save):
+    def install(name, packages, scripts, confirm, allow, save):
         if not confirm("5 MB"):
             return False
         installed.append(packages)
@@ -434,8 +435,8 @@ def test_several_packages(monkeypatch, file, capsys):
         apt("remove", "nope")
     assert now() == before
     shown = apt("remove", "jq", "sl", "jq", "hello", "cowsay", "tree")
-    assert "jq, sl, hello, cowsay and tree are removed" in shown and "They are really gone" in shown and now() == ["gnuplot", "figlet"]
-    assert "It is really gone" in apt("remove", "figlet") and now() == ["gnuplot"]
+    assert "jq, sl, hello, cowsay and tree are removed" in shown and now() == ["gnuplot", "figlet"]
+    assert "figlet is removed from" in apt("remove", "figlet") and now() == ["gnuplot"]
 
 
 def test_nouns_show_their_state(monkeypatch, file, capsys, tmp_path):
@@ -581,6 +582,174 @@ def test_agents_and_tools_are_separate():
     assert names[names.index("documents") + 1] == "podman"
     needed = tools.needed_sites(settings.Settings("x", usual))
     assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == "Web development" and needed["pypi.org"] == "Python"
+
+
+@pytest.fixture
+def net(file, monkeypatch, capsys, tmp_path):
+    """Runs `krabice touchpad …` with the internet off and a real settings file, but without a container. Returns what it says."""
+    path = file(FILE.replace("internet = true", "internet = false") + "[software]\nbundles = ['python', 'java21', 'java25', 'latex']\n")
+    for name, value in {"sync_all": lambda: [], "sync": lambda name: [], "is_open": lambda name, info: True, "tools_hub": lambda name: tmp_path,
+                        "lock": lambda name, wait=True: contextlib.nullcontext(True), "data_folder": lambda name: tmp_path}.items():
+        monkeypatch.setattr(containers, name, value)
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: {})
+    monkeypatch.setattr(tools, "fill", lambda bundle: None)
+
+    def run(*words):
+        cli.dispatch(["touchpad", *words])
+        return capsys.readouterr().out
+
+    run.path, run.allowed = path, lambda: settings.load("touchpad")["network"]["allowed"]
+    return run
+
+
+CLAUDE = ["api.anthropic.com", "claude.ai", "platform.claude.com", "mcp-proxy.anthropic.com"]
+
+
+def test_internet_off_is_really_off(net):
+    """Nothing of what agents and bundles need stays open by itself, and `net` says what is closed."""
+    values = settings.load("touchpad")
+    assert "@site_" not in network.firewall(values["network"], []) and "server=" not in network.resolver(values["network"])
+    shown = net("net", "internet", "off")
+    assert "can now reach: nothing." in shown and "net allowed add claude python java21 java25" in shown and "Still allowed" not in shown
+    shown = net("net")
+    assert "Always allowed: none" in shown and re.search(r"claude +Claude Code +api\.anthropic\.com\n +claude\.ai", shown) and "github.com" in shown
+    assert "latex" not in shown  # it needs no sites
+    assert net("net", "allowed", "add", "claude") == "Claude Code's sites are now always allowed in “touchpad”.\n" and net.allowed() == CLAUDE
+    values = settings.load("touchpad")
+    assert network.firewall(values["network"], []).count("@site_") == 4 and tools.closed_sites(values).keys() == {"python", "java21", "java25"}
+    shown = net("net", "internet", "off")
+    assert "only 4 allowed sites." in shown and "Still allowed: api.anthropic.com, " in shown
+    assert "for Claude Code" in net("net")
+    shown = net("net", "internet", "on")
+    assert "can now reach: Internet." in shown and "Needed by" not in net("net") and net.allowed() == CLAUDE
+
+
+def test_allowed_sites_by_name_of_a_bundle(net):
+    assert "Python's sites and example.com are now" in net("net", "allowed", "add", "python", "example.com")
+    assert net.allowed() == ["pypi.org", "files.pythonhosted.org", "example.com"]
+    for words, told in ((["add", "python"], "Python's sites are already"), (["add", "latex"], "needs no sites"), (["add", "new.example", "example.com"], "already always allowed"),
+                        (["remove", "claude"], "Claude Code's sites aren't in the list"), (["remove", "example.com", "x.example"], "x.example isn't in the list"),
+                        (["remove", "www.example.com"], "example.com covers it, so remove that instead"), (["add", "nothing"], "too broad or incomplete")):
+        with pytest.raises(KrabiceError, match=told):
+            net("net", "allowed", *words)
+        assert net.allowed() == ["pypi.org", "files.pythonhosted.org", "example.com"]  # all or nothing
+    assert "pypi.org is no longer always allowed" in net("net", "allowed", "remove", "pypi.org")
+    net("net", "allowed", "remove", "python", "example.com")
+    assert net.allowed() == []
+    # A wider entry keeps them open.
+    net("net", "allowed", "add", "anthropic.com", "claude.ai")
+    assert "api.anthropic.com stays allowed, because anthropic.com covers it." in net("net", "allowed", "remove", "claude") and net.allowed() == ["anthropic.com"]
+    with pytest.raises(KrabiceError, match="anthropic.com covers them, so remove that instead"):
+        net("net", "allowed", "remove", "claude")
+    net("net", "blocked", "add", "claude.ai")
+    assert "claude.ai is also in the list of what is always blocked" in net("net", "allowed", "add", "claude")
+    with pytest.raises(KrabiceError, match="too broad"):
+        net("net", "blocked", "add", "claude")
+
+
+def test_blocked_name_and_open_connections(net):
+    """The firewall doesn't know the addresses of a site that is only blocked by its name."""
+    assert "restart" not in net("net", "blocked", "add", "a.example")  # off, so an open connection to it ends anyway
+    net("net", "internet", "on")
+    assert "already connected to b.example stay connected" in net("net", "blocked", "add", "b.example", "1.2.3.4")
+    assert "restart" not in net("net", "blocked", "add", "1.2.3.5")
+
+
+def test_new_software_asks_for_its_sites(net, monkeypatch):
+    """--yes installs, but opens nothing."""
+    asked, answer = [], [False]
+    shown = net("agent", "remove", "claude")
+    assert "Still" not in shown
+    shown = net("agent", "add", "claude", "--yes")
+    assert "can't reach api.anthropic.com" in shown and "net allowed add claude" in shown and net.allowed() == []
+    monkeypatch.setattr(cli.Input, "interactive", True)
+    monkeypatch.setattr(cli, "offer_sign_in", lambda *_: None)
+    monkeypatch.setattr(cli.Input, "confirm", lambda given, question, *_: asked.append(question) or answer[0])
+    net("agent", "remove", "claude")
+    net("agent", "add", "claude")
+    assert len(asked) == 1 and asked[0].startswith("Allow Claude Code's sites?\n") and net.allowed() == []
+    net("agent", "remove", "claude")
+    answer[0] = True
+    net("agent", "add", "claude")
+    assert net.allowed() == CLAUDE
+    net("agent", "remove", "claude")
+    assert asked[-1].startswith("Remove Claude Code's sites too?\nSites allowed in “touchpad” that are no longer needed: api.") and net.allowed() == []
+    # Java 25 still needs those of Java 21, so nobody asks.
+    net("net", "allowed", "add", "java21")
+    before = len(asked)
+    net("bundle", "remove", "java21")
+    assert len(asked) == before and "github.com" in net.allowed()
+    monkeypatch.setattr(cli.Input, "tick", lambda given, question, options: [options.index("Python")])
+    assert "Needed by agents" in net("net", "internet", "off") and "pypi.org" in net.allowed()
+
+
+def test_closed_sites_are_told_once(net, monkeypatch):
+    """After a new version of krabice, of a bundle, or an edit by hand."""
+    def told():
+        return containers.newly_closed("touchpad")
+
+    first = told()
+    assert len(first) == 1 and "Claude Code, Python, Java 21 and Java 25 can't reach api.anthropic.com" in first[0] and told() == []
+    load = bundles.load
+
+    def newer(key):
+        bundle = load(key)
+        return dataclasses.replace(bundle, sites=[*bundle.sites, "new.example"]) if key == "python" else bundle
+
+    monkeypatch.setattr(bundles, "load", newer)
+    assert told() == ["The internet is off for “touchpad”, so Python can't reach new.example. Allow that with: krabice touchpad net allowed add python"] and told() == []
+    net("net", "internet", "on")
+    net.path.write_text(net.path.read_text().replace("internet = true", "internet = false"))
+    assert len(told()) == 1
+
+
+@pytest.mark.parametrize("agree", [True, False])
+def test_servers_for_an_installation_open_only_after_a_question(net, monkeypatch, agree):
+    done, asked = [], []
+    monkeypatch.setattr(containers, "_remember_running", lambda *_, **__: None)
+    monkeypatch.setattr(tools, "set_network", lambda name, rules, extra=(), why="": done.append(list(extra)))
+    monkeypatch.setattr(tools, "package_size", lambda *_: done.append("size") or "5 MB")
+    monkeypatch.setattr(tools, "install", lambda *_: done.append("install"))
+    monkeypatch.setattr(containers, "_installed", lambda *_: None)
+
+    def confirm(given, question, *_):
+        asked.append((question, list(done)))
+        return agree
+
+    monkeypatch.setattr(cli.Input, "confirm", confirm)
+    if agree:
+        net("apt", "install", "figlet")
+        assert done == [tools.DEBIAN, "size", "install", []] and len(asked) == 2
+    else:
+        with pytest.raises(cli.Declined):
+            net("apt", "install", "figlet")
+        assert done == [] and len(asked) == 1
+    assert asked[0][0].startswith("Allow deb.debian.org and security.debian.org during the installation?") and asked[0][1] == []
+
+
+def test_newer_rules_apply_to_what_runs_already(net, monkeypatch):
+    values = settings.load("touchpad")
+    before = containers._applied(values, 1), containers._rules(values, 1)
+    assert before == (containers._applied(values, 1), containers._rules(values, 1)) and before != (containers._applied(values, 2), containers._rules(values, 2))
+    monkeypatch.setattr(network, "firewall", lambda *_: "the rules of another version")
+    assert containers._applied(values, 1) != before[0] and containers._rules(values, 1) != before[1]
+
+
+def test_summary_of_the_network():
+    def said(**changes):
+        return network.summary({**network.PUBLIC_ONLY, "internet": False, **changes})
+
+    assert said() == "nothing" and said(internet=True, local=True) == "Internet, Local network"
+    assert said(allowed=["a.example", "b.example"], blocked=["a.example"], host_ports=[5432]) == "only 1 allowed site and port 5432 of this computer"
+    assert said(computer=True, allowed=["a.example", "b.example"]) == "This computer, 2 allowed sites"
+
+
+def test_completion_of_sites(net):
+    assert completion.words(["touchpad", "net", "allowed", "add", "cl"]) == ["claude", "claude.ai"]
+    net("net", "allowed", "add", "claude", "x.example")
+    assert completion.words(["touchpad", "net", "allowed", "add", "claude."]) == []
+    assert completion.words(["touchpad", "net", "allowed", "remove", "x.example", ""]) == ["claude", "python", "java21", "java25", *CLAUDE]
 
 
 def test_the_folder_decides_what_is_an_agent(tmp_path, monkeypatch):
@@ -1092,7 +1261,7 @@ def one(monkeypatch, file, tmp_path):
 @pytest.mark.parametrize("text", ["", "[container]\nadd_tun_device = true\n", "[container]\nunknown = true\n", None])
 def test_a_running_krabice_always_opens(one, text, monkeypatch, capsys):
     """Whatever its bundles need, are, or if they are gone: what runs doesn't change."""
-    monkeypatch.setattr(containers, "_sync", lambda name, values, info: tools.sites(values))
+    monkeypatch.setattr(containers, "_sync", lambda name, values, info: tools.chosen(values) and [])
     if text is not None:
         one.bundle(text)
     cli.dispatch(["touchpad", "open"])
@@ -1230,6 +1399,7 @@ def test_a_new_krabice_asks_only_about_rules_without_agreement(monkeypatch):
     made = []
     monkeypatch.setattr(containers, "create", lambda *words: made.append(words[7]))
     monkeypatch.setattr(containers, "agree_to_rules", lambda name, rules: made.append(rules))
+    monkeypatch.setattr(containers, "newly_closed", lambda name: [])
     answers = {**cli.proposal("fresh", "none"), "agents": [], "bundles": ["podman"]}
     with pytest.raises(KrabiceError, match="The bundle Podman loosens"):  # it was ticked from the start
         cli.create(answers, cli.Input([]))
