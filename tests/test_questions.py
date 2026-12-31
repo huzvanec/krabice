@@ -84,6 +84,22 @@ def test_folders_like_a_tree(app, created, tmp_path):
     drive(app, steps)
 
 
+def test_hidden_folders_come_last(app, created, tmp_path):
+    (tmp_path / "code/My Project/.github/workflows").mkdir(parents=True)
+    (tmp_path / "code/My Project/.env").write_text("")
+
+    async def steps(press, pilot):
+        def rows():
+            menu = app.screen.query_one(OptionList)
+            return [str(menu.get_option_at_index(number).prompt) for number in range(menu.option_count)]
+
+        await press("n")
+        assert rows() == [short(tmp_path / "code/My Project"), "├── src", "└── .github", "No project folder"]
+        await press("down", "down", "right")
+        assert rows()[:2] == [short(tmp_path / "code/My Project/.github"), "└── workflows"]
+    drive(app, steps)
+
+
 def test_other_answers(app, created):
     async def steps(press, pilot):
         await press("n", "enter", "enter", "enter")
