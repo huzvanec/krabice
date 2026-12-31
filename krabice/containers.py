@@ -977,7 +977,12 @@ def _last_errors(name: str) -> str:
     if run("podman", "cp", f"{container(name)}:/tmp/t3-errors.log", log, why="Keep T3's own messages, to find the problem").returncode:
         return ""
     try:
-        lines = [progress.clean(line)[:300] for line in log.read_text(errors="replace").splitlines()]
+        # Never wait: the agent can put a named pipe there, and reading that wouldn't end.
+        with open(os.open(log, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                return ""
+            file.seek(max(0, os.fstat(file.fileno()).st_size - 20_000))  # only the end, because it can be very large
+            lines = [progress.clean(line)[:300] for line in file.read(20_000).decode(errors="replace").splitlines()]
     except OSError:
         return ""
     if not (told := [line for line in lines if line.strip() and "token" not in line.lower()][-4:]):

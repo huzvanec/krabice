@@ -1842,7 +1842,18 @@ def test_why_t3_did_not_start(tmp_path, monkeypatch):
     log.write_bytes(b"first\n\n/pair#token=secret\n\x1b[31mport\x07 is taken\xff\n")
     text = containers._last_errors("touchpad")
     assert text.startswith(" Its last messages:\n    first\n    port is taken�\n  All of them: ") and "secret" not in text
+    log.write_bytes(b"old\n" * 10**6 + b"new\n")
+    assert containers._last_errors("touchpad").startswith(" Its last messages:\n    old\n    old\n    old\n    new\n")
     found = 1
+    assert containers._last_errors("touchpad") == ""
+
+
+@pytest.mark.parametrize("make", [os.mkfifo, os.mkdir, lambda path: os.symlink("/etc/passwd", path)], ids=["pipe", "folder", "link"])
+def test_an_agent_cannot_stop_krabice_with_the_log_of_t3(tmp_path, monkeypatch, make):
+    """Reading a named pipe would never end."""
+    monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path)
+    monkeypatch.setattr(containers, "run", lambda *_, **__: subprocess.CompletedProcess([], 0))
+    make(tmp_path / "t3-errors.log")
     assert containers._last_errors("touchpad") == ""
 
 
