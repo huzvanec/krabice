@@ -1,9 +1,11 @@
-name = "Web development"
-contents = "node, npm, npx, pnpm"
+name = "Webdev"
+contents = "node, npm, npx, pnpm, yarn, bun, deno"
 script = "install.sh"
 shared = "read"
 path = ["{shared}/bin"]
-sites = ["registry.npmjs.org", "nodejs.org"]
+sites = ["registry.npmjs.org", "nodejs.org", "yarnpkg.com", "jsr.io", "deno.land"]
 
 [env]
 NPM_CONFIG_UPDATE_NOTIFIER = "false"
+DENO_NO_UPDATE_CHECK = "1"
+COREPACK_ENABLE_DOWNLOAD_PROMPT = "0"  # it would wait for an answer before it downloads Yarn

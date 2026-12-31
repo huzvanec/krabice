@@ -22,6 +22,8 @@ def update(tell, keep_old: bool = False) -> bool:
         try:
             changed = update_one(name, base)
             tell(f"“{name}” is updated." if changed else f"“{name}” was never opened. It starts with the new version.")
+            for problem in containers.newly_closed(name) if changed else []:
+                tell(f"Note: {problem}")
         except KrabiceError as error:
             good = False
             tell(f"“{name}” couldn't be updated and keeps its old version:\n  {error}")

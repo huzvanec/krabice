@@ -1,5 +1,24 @@
 krabice (0.3.0) UNRELEASED; urgency=medium
 
+  * Every krabice gets a new container at its next start. Files and
+    conversations stay, but changes made by hand in the root shell are lost.
+  * "internet off" blocks everything. Until now, the sites that agents and
+    bundles need stayed open. This also applies to your krabice that have it
+    off already: Claude Code doesn't answer there until you allow its sites,
+    with "krabice <name> net allowed add claude" or on the screen.
+  * With the internet off, the tab "Network" and the questions for a new
+    krabice have a tick for each agent, each bundle and each of their sites.
+  * "net" shows which needed sites are blocked. "net allowed" takes several
+    sites, and names of agents and bundles.
+  * New agents, bundles and their updates never open a site without asking,
+    and neither does an installation from Debian.
+  * Close connections that are already open too, when "internet", "computer" or
+    "local" is turned off or a site is no longer allowed. Until now, they
+    went on.
+  * Say that connections to a site that gets blocked by its name go on until a
+    restart.
+  * Tell programs at once when their connection is closed, instead of letting
+    them hang.
   * New bundle "nvidia": programs in a krabice can compute on an NVIDIA
     graphics card with CUDA. It loosens a restriction, so krabice asks before
     that.
@@ -11,12 +30,32 @@ krabice (0.3.0) UNRELEASED; urgency=medium
     you again, and krabice with this bundle get a new container.
   * Own bundles can do the same, with "allow_systemd" under [container].
   * krabice works inside a krabice that has the bundle "podman".
-  * Every krabice gets a new container at its next start.
   * If a bundle loosens more than you have agreed to, the question says so.
   * Use the computer's time zone also in shells opened with "podman exec".
   * Say why T3 doesn't start, instead of blaming the internet connection.
+  * The bundle "web" is now called Webdev, and also has Yarn, Bun and Deno. If
+    you have it already, get them with "krabice update".
+  * Webdev is no longer ticked at first in new krabice. Existing ones keep it.
   * Work with Textual 6 and newer, which Debian forky has: own limits are saved
     again, and two quick Enters no longer close the page below a question.
+  * Remove "Save as default for new krabice" from the T3 tab. It could copy
+    logins and commands from one krabice into others.
+  * Show hidden folders too when you choose a folder on the screen.
+  * Refuse the folder ".git" of a project, because Git runs scripts from there
+    on your computer. Ask before "~/.bashrc.d" and "~/.nvm" are added.
+  * Turn off Claude Code's artifacts, the pages that Claude can publish on
+    claude.ai without being asked. A krabice that runs needs a restart.
+  * "delete" also deletes T3's conversations that were saved before updates.
+    Those of krabice that you deleted earlier are still there, as
+    ~/.local/share/krabice/backups/<krabice>/t3-*.tar.gz. Delete them by hand
+    if you don't need them.
+  * Say more clearly why a folder with private data can't be added.
+  * Keep the ".git" of a project read-only too, if you added the project as
+    read-only and a folder around it as writable. Agents could change it.
+  * Show all folders that a krabice sees, also those that krabice mounts by
+    itself, such as the shared downloads.
+  * Say that a blocked site can still be reached by its IP address.
+  * Warn after signing out of an agent that the token is still valid.
 
  -- Jeme Studios <studios@jeme.cz>  Wed, 30 Dec 2026 23:24:48 +0000
 

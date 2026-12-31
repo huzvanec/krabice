@@ -36,7 +36,7 @@ DEFAULTS = {
     "t3": {"name": "", "theme": "", "port": 0},
     "git": {"name": "", "email": ""},
     "network": {"internet": True, "computer": False, "local": False, "allowed": [], "blocked": [], "host_ports": []},
-    "software": {"bundles": ["python", "web"], "apt": [], "folders": {}},
+    "software": {"bundles": ["python"], "apt": [], "folders": {}},
     "folders": [],
     "ports": [],
 }

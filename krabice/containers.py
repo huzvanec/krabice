@@ -22,7 +22,7 @@ from pathlib import Path
 
 from krabice import folders, mounts, network, nvidia, podman, progress, settings, bundles, tools
 from krabice.common import (
-    CONFIG, DATA, HOME, PACKAGE, RUNTIME, KrabiceError, data_folder, check_new_name, expand, listed, lock, settings_file, short, show, write_file,
+    DATA, HOME, PACKAGE, RUNTIME, KrabiceError, data_folder, check_new_name, expand, listed, lock, settings_file, short, show, write_file,
 )
 from krabice.image import krabice_idle
 from krabice.podman import container, execute, leftover, run
@@ -58,6 +58,7 @@ NOTES = {"installed": "which software its container has", "backups": "which comm
          "t3_settings": "that T3 got its first settings", "t3_name": "T3's name", "t3_theme": "T3's theme",
          "outside_git": "which Git projects outside your home it protects",
          "container_rules": "which looser restrictions you agreed to",
+         "closed_sites": "which blocked sites you know about",
          "driver_places": "where files of the NVIDIA driver appear in it",
          "replaced": "whether it may have to go back to its old container"}
 
@@ -157,7 +158,7 @@ def overview(disk: bool = True) -> list[dict]:
             continue
         if info and info["State"]["Running"]:
             row["kind"], row["status"] = _status(name)
-            row["memory"] = _memory(info)
+            row["memory"], row["process"] = _memory(info), info["State"]["Pid"]
             row["address"] = address(name, port)
     return rows
 
@@ -304,6 +305,38 @@ def outside(values: settings.Settings) -> list[dict]:
             if not any(Path(folder["target"]).is_relative_to(place) for place in (HOME, bundles.INSIDE))]
 
 
+def internal_folders(name: str, values: settings.Settings, process: int | None = None) -> list[dict]:
+    """What krabice mounts besides the owner's folders, for reading: each with its path on the computer and its access.
+    With `process`, that of the running krabice, the Git folders are those that are really mounted now."""
+    found = {str(home(name)): False, str(t3_data(name)): False, str(tools_hub(name)): True, **tools.shown_connections(values),
+             **_git_mounts(values, process)}
+    own = {folder["path"] for folder in values.folders}
+    return [{"path": path, "readonly": readonly} for path, readonly in found.items() if path not in own]
+
+
+def _git_mounts(values: settings.Settings, process: int | None) -> dict[str, bool]:
+    """The folders .git and .git/hooks that are mounted on themselves, and whether agents can only read them."""
+    writable = [folder["path"] for folder in values.folders if not folder["readonly"]]
+    if process:
+        try:
+            return {mount["path"]: mount["readonly"] for folder in writable for mount in mounts.mounted(folder, process)
+                    if mount["path"].endswith(("/.git", "/.git/hooks"))}
+        except OSError:
+            pass  # it has just stopped
+    return {str(path): path.name == "hooks" for folder in writable for project in _writable_projects(folder, values)
+            if not (project / ".git/hooks").is_symlink() and (in_home(project) or not UNPROTECTED.search(str(project)))
+            for path in (project / ".git", project / ".git/hooks")}
+
+
+def _writable_projects(folder: str, values: settings.Settings) -> list[Path]:
+    """The Git projects in a writable folder. Those in a read-only folder inside it need no mounts, which would be writable."""
+    closed = [other["path"] for other in values.folders if other["readonly"] and Path(other["path"]).is_relative_to(folder)]
+    return [project for project in folders.repositories(Path(folder)) if not any(project.is_relative_to(path) for path in closed)]
+
+
+UNPROTECTED = re.compile(r'[,:"\n]')  # Podman can't mount a path outside the home that has one of these
+
+
 def _find_outside_git(name: str, values: settings.Settings) -> None:
     """Look once per start for writable Git projects outside the home. Their mounts are part of the container too, and
     everything else only reads this note."""
@@ -313,7 +346,7 @@ def _find_outside_git(name: str, values: settings.Settings) -> None:
         nearest = max((place for place in there if project.is_relative_to(place)), key=lambda place: len(place.parts))
         if there[nearest]:
             continue  # the owner made this part read-only
-        if re.search(r'[,:"\n]', str(project)):
+        if UNPROTECTED.search(str(project)):
             values.warnings.append(f"Agents can leave Git hooks in {short(project)}, because Podman can't protect a path with a comma, "
                                    "a colon or a quotation mark. Rename the folder to change that.")
             continue
@@ -576,7 +609,8 @@ def connect_folders(name: str, values: settings.Settings, driver: list[dict] | N
         if folder["path"] not in bad:
             wanted.append(folder)
             if folder["path"] in chosen and not folder["readonly"]:
-                wanted += [{**place, "target": place["path"]} for place in folders.git_folders(Path(folder["path"]))]
+                wanted += [{**place, "target": place["path"]} for project in _writable_projects(folder["path"], values)
+                           for place in folders.protect_hooks(project)]
     unique = {folder["target"]: folder for folder in reversed(wanted)}  # what the owner chose comes first
     return [*bad.values(), *mount(name, list(unique.values()), keep)]
 
@@ -624,7 +658,7 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
             except KrabiceError as error:  # the krabice is still useful without it
                 values.warnings.append(str(error))
         if not any(missing.values()) or not values["network"]["internet"]:
-            tools.set_network(name, values["network"], tools.sites(values))
+            tools.set_network(name, values["network"])
         if problems := connect_folders(name, values, driver):
             raise _folder_problem(name, problems)
     return podman.inspect(name)["State"]["Pid"]
@@ -688,9 +722,9 @@ def _delete_empty_file(hub: Path, place: str) -> None:
 def _open_debian(name: str, values: settings.Settings, what: dict) -> None:
     """Network rules for an installation. With the whole internet allowed, they are the usual ones."""
     if values["network"]["internet"]:
-        tools.set_network(name, values["network"], tools.sites(values))
+        tools.set_network(name, values["network"])
     else:
-        tools.set_network(name, values["network"], [*tools.install_sites(**what), *tools.sites(values)],
+        tools.set_network(name, values["network"], tools.install_sites(**what),
                           f"The internet is off for “{name}”. Allow the servers of these packages while they are installed")
 
 
@@ -772,60 +806,23 @@ def _zone_changed(name: str) -> list[str]:
 
 LOCAL_TIME, ZONE_NAME = Path("/etc/localtime"), Path("/etc/timezone")
 STOP_BUTTON = {"id": "krabice-stop", "name": "Stop krabice", "command": "krabice-stop", "icon": "configure", "runOnWorktreeCreate": False}
-T3_DEFAULTS = CONFIG / "t3-settings.json"
-# What belongs to one krabice, or could hold a login or a path.
-NOT_SAVED = re.compile(r"environmentName|defaultTheme.*|.*(project(?!Scripts$)|secret|token|password|credential|api_?key|header|"
-                       r"env$|environment$|host|migrated|folded|dismissed|director).*", re.I)
 
 
 def _first_t3_settings(name: str) -> None:
     """Once per krabice, while T3 is off: the button that stops the krabice, no request for a GitHub star,
-    and in a new krabice the owner's saved T3 settings, or else new worktrees from the local branch."""
+    and in a new krabice new worktrees from the local branch."""
     if state(name).get("t3_settings"):
         return
-    wanted = {}
     new = not state(name).get("t3_name")
-    saved = new and T3_DEFAULTS.exists()
-    if saved:
-        try:
-            wanted = json.loads(T3_DEFAULTS.read_text())
-        except ValueError:
-            raise KrabiceError(f"{short(T3_DEFAULTS)} isn't valid. Delete it, and save the T3 settings of a krabice again.") from None
-    elif new:
-        # Fetching from the remote often fails in a krabice, and it misses commits that aren't pushed. Not added to saved
-        # settings: T3 leaves out its own defaults, so without this key the owner may have turned it on again.
-        wanted = {"newWorktreesStartFromOrigin": False}
-    scripts = [script for script in wanted.get("defaultProjectScripts", []) if script.get("id") != STOP_BUTTON["id"]]
+    # Fetching from the remote often fails in a krabice, and it misses commits that aren't pushed.
+    wanted = {"newWorktreesStartFromOrigin": False} if new else {}
     # T3 remembers this per krabice, so it would ask again in each one. The README passes the request on.
-    prepared = {**wanted, "githubStarPromptDismissed": True, "defaultProjectScripts": [*scripts, STOP_BUTTON]}
+    prepared = {**wanted, "githubStarPromptDismissed": True, "defaultProjectScripts": [STOP_BUTTON]}
     execute(name, "krabice-t3-settings", stdin=json.dumps(prepared),
             why="Prepare T3's settings. The input is the button “Stop krabice”, no request for a GitHub star"
-                + (", and your saved T3 settings" if saved else ", and new worktrees from the local branch" if new else ""),
+                + (", and new worktrees from the local branch" if new else ""),
             check="T3's settings couldn't be prepared.")
     note(name, t3_settings=True)
-
-
-def without_private(value):
-    """T3 settings without anything that belongs to one krabice, or that could be a login or a path."""
-    if isinstance(value, dict):
-        kept = {key: without_private(item) for key, item in value.items() if not NOT_SAVED.fullmatch(key)}
-        return {key: item for key, item in kept.items() if item is not None and (item != {} or value[key] == {})}
-    if isinstance(value, list):
-        return [item for item in map(without_private, value) if item is not None]
-    if isinstance(value, str) and (value.startswith(("/", "~")) or str(HOME) in value):
-        return None
-    return value
-
-
-def save_t3_settings(name: str) -> None:
-    """Use this krabice's T3 settings for new krabice."""
-    try:
-        file = os.open(t3_data(name) / "userdata/settings.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with open(file) as opened:
-            found = json.load(opened)
-    except (OSError, ValueError):
-        raise KrabiceError(f"“{name}” has no T3 settings yet. Open it once with: krabice {name} open") from None
-    write_file(T3_DEFAULTS, json.dumps(without_private(found), indent=2) + "\n", "New krabice start with these T3 settings")
 
 
 def prepare_t3(name: str, values: settings.Settings) -> list[str]:
@@ -871,6 +868,7 @@ def open_krabice(name: str, sign_in: bool = False, link: bool = True) -> tuple[s
             elif reason := why_stopped(name):
                 warnings.append(reason)
             start(name, values)
+            warnings += _newly_closed(name, values)
         else:
             try:
                 warnings += _sync(name, values, info)
@@ -1026,11 +1024,31 @@ def _remember_running(name: str, **changes) -> None:
 
 
 def _applied(values: settings.Settings, process: int) -> str:
-    return hashlib.sha256(json.dumps([process, values.values]).encode()).hexdigest()
+    return hashlib.sha256(json.dumps([_rules(values, process), values.values]).encode()).hexdigest()
 
 
 def _rules(values: settings.Settings, process: int) -> str:
-    return hashlib.sha256(json.dumps([process, values["network"], tools.sites(values)]).encode()).hexdigest()
+    """Also different if a new version of krabice makes other rules, so they apply to what runs already."""
+    rules = values["network"]
+    return hashlib.sha256(json.dumps([process, network.firewall(rules, []), network.resolver(rules)]).encode()).hexdigest()
+
+
+def _newly_closed(name: str, values: settings.Settings) -> list[str]:
+    """Say once that something the krabice uses can't reach its sites, because the internet is off. The owner may not know:
+    a new version of a bundle can need another site, and older versions of krabice left them all open."""
+    closed, known = tools.closed_sites(values), set(state(name).get("closed_sites", []))
+    note(name, closed_sites=sorted({site for sites in closed.values() for site in sites}) or None)
+    if not (new := {key: sites for key, sites in closed.items() if set(sites) - known}):
+        return []
+    sites = dict.fromkeys(site for found in new.values() for site in found if site not in known)
+    return [f"The internet is off for “{name}”, so {listed([bundles.load(key).short_name for key in new])} can't reach {listed(list(sites))}. "
+            f"Allow that with: krabice {name} net allowed add {' '.join(new)}"]
+
+
+def newly_closed(name: str) -> list[str]:
+    """What the owner hasn't heard about yet, see above. From now on it is known."""
+    with lock(name):
+        return _newly_closed(name, settings.load_working(name))
 
 
 class AfterRestart(str):
@@ -1063,7 +1081,7 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
     _remember_running(name, applied="again")  # until all below worked, also if the settings change back meanwhile
     # Network first: a stricter rule shouldn't wait for anything else.
     if running_note(name).get("rules") != _rules(values, process):
-        tools.set_network(name, values["network"], tools.sites(values))
+        tools.set_network(name, values["network"])
         _remember_running(name, rules=_rules(values, process))
     problems = connect_folders(name, values)
     _set_idle(name, values)
@@ -1090,6 +1108,7 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
     if less := [path for path in less if in_home(path)]:
         problems.append(AfterRestart(f"Programs and containers that already use {listed([short(path) for path in less])} keep their old access until they end. "
                                      f"To be sure, run: krabice {name} restart"))
+    problems += _newly_closed(name, values)
     _remember_running(name, applied=applied, folders=now)  # last: if a step fails, the next command still tells all this
     return problems
 
@@ -1320,14 +1339,18 @@ def set_option(name: str, option: str, value) -> None:
 
 # ---------------------------------------------------------------- software
 
-def install_software(name: str, packages: list[str], scripts: list[str], confirm, save) -> bool:
-    """Install into the container, running or not. `confirm` gets the size, `save` changes the settings."""
+def install_software(name: str, packages: list[str], scripts: list[str], confirm, allow, save) -> bool:
+    """Install into the container, running or not. `confirm` gets the size, `save` changes the settings.
+    With the internet off, `allow` gets the servers that have to be open meanwhile."""
     with lock(name):
         values = settings.load(name)
         started = not is_open(name, podman.inspect(name))
         # With the whole internet open, Debian's servers are open too.
         what = {"packages": packages, "scripts": scripts}
         closed, before = not values["network"]["internet"], {key: running_note(name).get(key, "") for key in ("applied", "rules")}
+        servers = [site for site in dict.fromkeys(tools.install_sites(**what)) if not network.is_allowed(values["network"], site)]
+        if closed and servers and not allow(servers):
+            return False
         try:
             if started:
                 _stop(name)
@@ -1345,7 +1368,7 @@ def install_software(name: str, packages: list[str], scripts: list[str], confirm
             if started:
                 _stop(name)
             elif closed:
-                tools.set_network(name, values["network"], tools.sites(values), f"Everything is installed. Close these servers for “{name}” again")
+                tools.set_network(name, values["network"], why=f"The installation is over, so block its servers for “{name}” again")
                 _remember_running(name, **before)
     return True
 
@@ -1356,13 +1379,13 @@ def check_packages(packages: list[str]) -> None:
             raise KrabiceError(f"“{package}” isn't a Debian package name. For example: gnuplot")
 
 
-def add_packages(name: str, packages: list[str], confirm) -> bool:
+def add_packages(name: str, packages: list[str], confirm, allow) -> bool:
     """Install all of them, or none."""
     check_packages(packages)
     before = settings.load(name)["software"]["apt"]
     if there := [package for package in packages if package in before]:
         raise KrabiceError(f"{listed(there)} {'is' if len(there) == 1 else 'are'} already installed in “{name}”.")
-    return install_software(name, packages, [], confirm, lambda: _change_list(name, "software.apt", add=packages))
+    return install_software(name, packages, [], confirm, allow, lambda: _change_list(name, "software.apt", add=packages))
 
 
 def new_rules(name: str, values: settings.Settings | None = None) -> set[str]:
@@ -1395,7 +1418,7 @@ def needs_other_container(name: str, bundle: bundles.Bundle, place: str = "") ->
     return not info or info["Config"]["Labels"].get("krabice.options") != fingerprint(container_options(name, values))
 
 
-def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
+def add_bundle(name: str, key: str, confirm, allow, place: str = "") -> bool:
     bundle = bundles.load(key)
     if bundle.agent:
         raise KrabiceError(f"{bundle.name} is an agent. Add it with: krabice {name} agent add {key}")
@@ -1412,7 +1435,7 @@ def add_bundle(name: str, key: str, confirm, place: str = "") -> bool:
     if not bundle.packages and not scripts or needs_other_container(name, bundle, place):
         save()
         return True
-    return install_software(name, bundle.packages, scripts, confirm, save)
+    return install_software(name, bundle.packages, scripts, confirm, allow, save)
 
 
 def remove_software(name: str, kind: str, items: list[str]) -> None:
@@ -1573,5 +1596,7 @@ def delete(name: str) -> None:
                 why=f"Delete the own data of “{name}”. No project folder is connected here any more",
                 check="The krabice's data couldn't be removed completely. Delete the krabice again.")
         tools.remove_gradle_folder(name)
+        tools.delete_t3_backups(name)
+        # The last step, so that after any problem before it the krabice can be deleted again.
         settings_file(name).unlink()
         show(f"Delete the settings of “{name}”", f"> delete {short(settings_file(name))}")

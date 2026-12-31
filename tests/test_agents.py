@@ -1,5 +1,6 @@
 """The real Claude Code and Java. Signing in needs the owner, so it is not part of the automated tests."""
 
+import json
 import subprocess
 import sys
 import time
@@ -13,8 +14,10 @@ def test_real_agents(world):
     defaults = world.root / "config/krabice/config.toml"
     before = defaults.read_text()
     defaults.unlink()  # what a new user gets
-    name = world.new("agents", world.folder("alpha"))
+    name = world.new("agents", world.folder("alpha"), opened=False)
     defaults.write_text(before)
+    world.krabice(name, "bundle", "install", "web")  # before the start, because a running one finds the programs only after a restart
+    world.krabice(name, "open")
     assert "Claude Code isn't signed in" in world.krabice(name, "agent", "remove", "claude").text + world.krabice(name, "agent", "add", "claude").text
     assert world.agent(name, ". /run/krabice/env; node --version && npm --version && pnpm --version && uv --version && npx --version").returncode == 0
     assert world.agent(name, ". /run/krabice/env; npm install -g cowsay").returncode != 0
@@ -23,6 +26,15 @@ def test_real_agents(world):
         readlink ~/.claude/skills ~/.claude/CLAUDE.md; rm -rf "$(dirname "$(readlink -f "$(command -v claude)")")" 2>/dev/null; claude --version""")
     assert result.stdout.count("(Claude Code)") == 2 and "/opt/krabice/skills" in result.stdout, result.stdout + result.stderr
     assert "/etc/krabice/about.md" in result.stdout
+    # artifacts are off. "/cost" makes Claude Code list its tools without asking a model. It has them only if T3 starts it
+    def claude_tools(without=""):
+        result = world.agent(name, f". /run/krabice/env; env {without} CLAUDE_CODE_ENTRYPOINT=t3-code claude -p /cost --output-format stream-json --verbose")
+        events = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+        found = [event["tools"] for event in events if event.get("subtype") == "init"]
+        assert found, result.stdout + result.stderr
+        return found[0]
+    assert "Artifact" in claude_tools("-u CLAUDE_CODE_DISABLE_ARTIFACT")  # else the next line proves nothing
+    assert "Artifact" not in claude_tools()
     # nothing that an agent or the root shell tries changes the program that all krabice share
     shared = world.root / "data/krabice/shared/claude"
     before = snapshot(shared)
@@ -34,7 +46,7 @@ def test_real_agents(world):
 
 
 def test_without_node_and_uv(world):
-    """T3, Claude Code and krabice's own programs work without the two tools that are ticked at first."""
+    """T3, Claude Code and krabice's own programs work without the two bundles that most projects use."""
     name = world.new("bare", world.folder("bare"))
     world.krabice(name, "agent", "add", "claude")
     world.krabice(name, "stop")

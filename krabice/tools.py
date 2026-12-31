@@ -50,17 +50,35 @@ def container_rules(values) -> set[str]:
     return set().union(*(bundle.rules for bundle in chosen(values)))
 
 
+def with_sites(values) -> list[Bundle]:
+    """The chosen agents and bundles that need sites. A missing description is left out here, because other places report it."""
+    found = []
+    for key in dict.fromkeys([*values["agents"], *values["software"]["bundles"]]):
+        try:
+            found.append(bundles.load(key))
+        except KrabiceError:
+            continue
+    return [bundle for bundle in found if bundle.sites]
+
+
 def needed_sites(values) -> dict[str, str]:
     """The sites that the chosen agents and bundles can't work without, and which of them needs it."""
     found: dict[str, list[str]] = {}
-    for bundle in chosen(values):
+    for bundle in with_sites(values):
         for site in bundle.sites:
-            found.setdefault(site, []).append(bundle.name.partition(" (")[0])
+            found.setdefault(site, []).append(bundle.short_name)
     return {site: ", ".join(names) for site, names in found.items()}
 
 
-def sites(values) -> list[str]:
-    return list(needed_sites(values))
+def closed_sites(values) -> dict[str, list[str]]:
+    """What the chosen agents and bundles need, by their key, but can't reach because the internet is off.
+    Sites that the owner blocked aren't part of this."""
+    rules = values["network"]
+    if rules["internet"]:
+        return {}
+    closed = {bundle.key: [site for site in bundle.sites if not any(network.entry_for(rules, kind, site) for kind in ("allowed", "blocked"))]
+              for bundle in with_sites(values)}
+    return {key: sites for key, sites in closed.items() if sites}
 
 
 def owner_folder(bundle: Bundle, values) -> Path:
@@ -85,6 +103,24 @@ def connections(values) -> list[dict]:
     return [{"path": str(path), "target": str(target), "readonly": readonly} for path, target, readonly in found]
 
 
+def shown_connections(values) -> dict[str, bool]:
+    """Their paths on the computer, and whether agents can only read them, for the owner to see. It creates and checks
+    nothing, so it also works while something is missing."""
+    found = {CACHE: False, SKILLS: True}
+    for key in dict.fromkeys([*values["agents"], *values["software"]["bundles"]]):
+        try:
+            bundle = bundles.load(key)
+        except KrabiceError:
+            continue  # its description is missing, which the start tells
+        if bundle.shared:
+            found[bundle.shared_folder] = bundle.shared == "read"
+        if bundle.folder and (path := values["software"]["folders"].get(key)):
+            found[expand(path)] = True
+        if bundle.mount_nvidia_driver:  # single files from several folders of the system
+            found[bundle.inside] = True
+    return {str(path): readonly for path, readonly in found.items()}
+
+
 def nvidia_driver(values) -> list[dict]:
     """The files of this computer's NVIDIA driver, for the bundles that need them. They are looked up at every start, so
     the krabice always has those of the running driver."""
@@ -101,6 +137,7 @@ def variables(name: str, values) -> tuple[dict, list[str]]:
         "npm_config_cache": CACHE / "npm",
         "PNPM_CONFIG_STORE_DIR": CACHE / "pnpm",
         "PNPM_CONFIG_ENABLE_GLOBAL_VIRTUAL_STORE": "true",
+        "BUN_INSTALL_CACHE_DIR": CACHE / "bun",
         "UV_CACHE_DIR": CACHE / "uv",
         "UV_LINK_MODE": "symlink",
         "PIP_CACHE_DIR": CACHE / "pip",
@@ -137,8 +174,10 @@ def home_files(values) -> dict:
 def set_network(name: str, rules: dict, extra: list[str] = (), why: str = "") -> None:
     """Load the firewall and restart the krabice's DNS server. The agent can change neither."""
     process = podman.inspect_any(name)["State"]["Pid"]
-    text = network.firewall(rules, network.computer_addresses(), list(extra))
-    run("podman", "unshare", "nsenter", "-t", process, "-n", "nft", "-f", "-", stdin=text,
+    nft = ["podman", "unshare", "nsenter", "-t", process, "-n", "nft"]
+    listing = run(*nft, "-j", "list", "sets", why=f"Which addresses of allowed sites does “{name}” know? Their connections stay open").stdout
+    text = network.firewall(rules, network.computer_addresses(), list(extra), network.known_addresses(listing))
+    run(*nft, "-f", "-", stdin=text,
         why=f"{why or f'Limit what “{name}” can reach'}. The input is the network rules", check="The network rules couldn't be set.")
     # With “allow_systemd”, the agent can stop everything in its own control groups, so the name server isn't in one.
     execute(name, "sh", "-c", "{ echo $$ > /sys/fs/cgroup/root/cgroup.procs; } 2>/dev/null; exec krabice-dns", stdin=network.resolver(rules, list(extra)), network=True,
@@ -440,6 +479,20 @@ def back_up_t3(name: str, folder: Path) -> Path:
         show(f"Keep only the last {KEEP_T3_BACKUPS} of these backups", f"> delete {short(old)}")
         old.unlink()
     return file
+
+
+def delete_t3_backups(name: str) -> None:
+    """A deleted krabice's conversations go everywhere. The Git backups stay, because they are the owner's commits."""
+    folder = BACKUPS / name
+    try:
+        for file in (*_oldest_first(folder.glob("t3-*.tar.gz")), *folder.glob("t3.part")):  # the last one is left by an interrupted backup
+            file.unlink()
+            show(f"Delete the saved conversations of “{name}” too", f"> delete {short(file)}")
+        if folder.is_dir() and not any(folder.iterdir()):
+            folder.rmdir()
+            show("No Git backups are in this folder", f"> delete {short(folder)}")
+    except OSError as error:
+        raise KrabiceError(f"The saved conversations in {short(folder)} couldn't be deleted: {error.strerror}. Delete the krabice again.") from None
 
 
 def restore_t3(file: Path, folder: Path) -> None:

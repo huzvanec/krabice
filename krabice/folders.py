@@ -24,7 +24,7 @@ SYSTEM = [Path(part) for part in (
     "/run", "/sbin", "/sys", "/tmp", "/usr", "/var",
 )]
 # Files in here can start programs on the computer.
-STARTS_PROGRAMS = [HOME / part for part in (".config", ".local/bin", "bin", ".local/share/applications", ".vscode")]
+STARTS_PROGRAMS = [HOME / part for part in (".config", ".local/bin", "bin", ".local/share/applications", ".vscode", ".bashrc.d", ".nvm")]
 
 
 def overlaps(one: Path, other: Path) -> bool:
@@ -45,12 +45,17 @@ def check_folder(path: Path, system_too: bool = False) -> Path:
             f"{'Your home folder' if real == HOME else shown} would show the krabice all your files. "
             "Add only the project folder."
         )
+    if ".git" in real.parts:
+        raise KrabiceError(f"{shown} can't be added, because Git runs scripts from there on your computer.")
     for private in PRIVATE:
-        if overlaps(real, private.resolve()):
-            raise KrabiceError(
-                f"{shown} can't be added, because {short(private)} holds logins or private data. "
-                "Add a more specific folder."
-            )
+        place = private.resolve()
+        if real == place:
+            raise KrabiceError(f"{shown} holds private data. Pick a different folder.")
+        if place.is_relative_to(real):
+            raise KrabiceError(f"{shown} contains private data ({short(private)}). Pick a more specific folder.")
+        if real.is_relative_to(place):
+            where = f"krabice's own data ({short(private)})." if private in (CONFIG, DATA) else f"{short(private)}, which holds private data."
+            raise KrabiceError(f"{shown} is inside {where} Pick a different folder.")
     for system in [] if system_too else SYSTEM:
         if overlaps(real, system):
             raise KrabiceError(f"{shown} can't be added, because {system} belongs to the system.")
@@ -73,11 +78,6 @@ def repositories(folder: Path) -> list[Path]:
                           if not entry.name.startswith(".") and entry.name != "node_modules"]
         level = following
     return sorted(found)
-
-
-def git_folders(folder: Path) -> list[dict]:
-    """The mounts for all Git projects in a folder."""
-    return [place for project in repositories(folder) for place in protect_hooks(project)]
 
 
 def protect_hooks(project: Path) -> list[dict]:

@@ -71,7 +71,7 @@ def test_tabs_and_changes(app):
         await press("right", "enter")
         assert app.typed.pop() == ["touchpad", "backup", "on"]
         await press("right")
-        assert "Sign in with another browser" in text(app) and "Save as default for new krabice" in text(app)
+        assert "Sign in with another browser" in text(app)
         await press("right")
         assert "agent@touchpad.invalid" in text(app)
         await press("right")
@@ -79,6 +79,26 @@ def test_tabs_and_changes(app):
         await press("escape")
         assert isinstance(app.screen, screen.Home)
     drive(app, steps)
+
+
+@pytest.mark.parametrize("size", [(80, 24), (140, 40), screen.SMALLEST])
+def test_internal_folders_are_gray(app, size):
+    """The cursor scrolls through them, and Enter does nothing."""
+    from krabice.questions import GRAY
+
+    async def steps(press, pilot):
+        await press("enter", "right")
+        rows, menu = app.screen.rows, app.screen.query_one("OptionList")
+        title = next(number for number, (label, _) in enumerate(rows) if "Internal folders" in str(label))
+        assert title > next(number for number, (label, _) in enumerate(rows) if "+ Add a folder" in str(label))
+        assert len(rows) - title > 5 and all(label.style == GRAY and action in (None, screen.only_shown) for label, action in rows[title:])
+        for number in range(title + 1, len(rows)):
+            menu.highlighted = number
+            await press("enter")
+            assert isinstance(app.screen, screen.One) and not app.typed
+        await press("home", "end")
+        assert "~/.local/share/krabice/shared/web " in text(app), text(app)
+    drive(app, steps, size=size)
 
 
 CHANGES = {
@@ -205,7 +225,7 @@ def test_q_closes_one_page_at_a_time(app):
         await press("q")
         assert isinstance(app.screen, screen.One)
         await press("right")  # folders
-        await press("end", "enter", "slash", "q")
+        await press("down", "enter", "slash", "q")
         assert app.screen.query_one("Input").value.endswith("q")  # a letter in a text field
         await press("escape", "q", "q")
         assert isinstance(app.screen, screen.Home)
@@ -303,6 +323,36 @@ def test_done(app):  # noqa: F811
         await pilot.pause(0.2)
         assert any("10.0.0.0/8" in line and "100.64.0.0/10" in line for line in text(app).splitlines()), text(app)
     drive(app, steps)
+
+
+def test_sites_to_tick(app):  # noqa: F811
+    """With the internet off, there is a row for each agent and bundle, and for each of their sites. Nothing is ticked at first."""
+    async def steps(press, pilot):
+        await press("enter")
+        app.screen.query_one(Tabs).active = "network"
+        await pilot.pause(0.2)
+        assert "Claude Code" not in text(app)
+        await press("enter")
+        assert app.typed.pop() == ["exams", "net", "internet", "off"]
+        containers.set_option("exams", "network.internet", False)
+        app.redraw()
+        await pilot.pause(0.2)
+        shown = text(app)
+        assert "[ ] Claude Code" in shown and "[ ] pypi.org" in shown and "Sites needed by agents and bundles" in shown and "✓" not in shown and "–" not in shown
+        await press("down", "down", "down", "enter")
+        assert app.typed.pop() == ["exams", "net", "allowed", "add", "claude"]
+        await press("down", "space")  # as in the questions for a new krabice
+        assert app.typed.pop() == ["exams", "net", "allowed", "add", "api.anthropic.com"]
+        containers.set_option("exams", "network.allowed", ["anthropic.com", "pypi.org", "files.pythonhosted.org", "other.example"])
+        containers.set_option("exams", "network.blocked", ["claude.ai"])
+        app.redraw()
+        await pilot.pause(0.2)
+        shown = text(app)
+        assert "[–] Claude Code" in shown and "[✓] api.anthropic.com  through anthropic.com" in shown and "claude.ai  but blocked" in shown and "[✓] Python" in shown
+        assert shown.count("pypi.org") == 1 and "  other.example" in shown  # each allowed site has one row
+        await press(*["down"] * 4, "enter")
+        assert app.typed.pop() == ["exams", "net", "allowed", "remove", "python"]
+    drive(app, steps, size=(80, 40))
 
 
 def test_backups_to_keep(app):  # noqa: F811
@@ -460,7 +510,7 @@ def test_script_of_an_own_bundle_is_shown_before_it_runs(app, tmp_path, monkeypa
 @pytest.mark.parametrize("width", [44, 50, 63, 80, 120])
 def test_question_stays_in_sight(app, width):
     """With a list of any length in any window: together, or the list first on a page of its own."""
-    question = "Delete the krabice “touchpad” with its conversations and settings? Your project folders stay.\n\n"
+    question = "Delete the krabice “touchpad” with its conversations and settings? Your project folders and Git backups stay.\n\n"
 
     async def steps(press, pilot):
         for height in (16, 20, 24, 30, 40):
@@ -516,6 +566,6 @@ def test_sign_in_link_for_another_browser(app, monkeypatch):
 def test_menu_offers_a_sign_in_link(app):
     async def steps(press, pilot):
         await press("down", "enter", *["right"] * screen.TABS.index("T3"))
-        await press("end", "up", "enter")
+        await press("end", "enter")
         assert app.typed.pop() == ["touchpad", "open", "--sign-in"]
     drive(app, steps)
