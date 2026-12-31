@@ -263,6 +263,24 @@ def test_refused_folders(own_home, path):
         folders.check_folder(own_home / path)
 
 
+@pytest.mark.parametrize("path, message", [
+    (".local/share", "~/.local/share contains private data (~/.local/share/krabice). Pick a more specific folder."),
+    (".ssh/keys", "~/.ssh/keys is inside ~/.ssh, which holds private data. Pick a different folder."),
+    (".ssh", "~/.ssh holds private data. Pick a different folder."),
+    ("sneaky", "~/sneaky, which leads to ~/.ssh/keys, is inside ~/.ssh, which holds private data. Pick a different folder."),
+    (".local/share/krabice", "~/.local/share/krabice holds private data. Pick a different folder."),
+    (".local/share/krabice/web/t3", "~/.local/share/krabice/web/t3 is inside krabice's own data (~/.local/share/krabice). Pick a different folder."),
+    (".config/krabice/skills", "~/.config/krabice/skills is inside krabice's own data (~/.config/krabice). Pick a different folder."),
+])
+def test_why_a_private_folder_is_refused(own_home, path, message):
+    for folder in (".ssh/keys", ".local/share/krabice/web/t3", ".config/krabice/skills"):
+        (own_home / folder).mkdir(parents=True)
+    (own_home / "sneaky").symlink_to(own_home / ".ssh/keys")
+    with pytest.raises(KrabiceError) as error:
+        folders.check_folder(own_home / path)
+    assert str(error.value) == message
+
+
 def test_logins_of_other_programs():
     for path in (".ssh", ".claude", ".codex", ".gemini", ".azure", ".config/gcloud", ".config/rclone", ".var/app", ".m2",
                  ".cargo", ".gradle"):
