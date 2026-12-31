@@ -9,7 +9,7 @@ The program `krabice` makes and runs them. In each one runs [T3 Code](https://gi
 You need Debian 13 on a 64-bit Intel or AMD processor, and about 4 GB of disk space.
 
 ```
-sudo apt install ./krabice_0.2.0_amd64.deb
+sudo apt install ./krabice_0.3.0_amd64.deb
 ```
 
 This also installs Podman and the few other programs that `krabice` needs. If Tab doesn't complete commands yet, open a new terminal. Never run `krabice` itself with `sudo`.
