@@ -938,6 +938,26 @@ def test_the_question_names_the_danger(rules, told):
     assert told in str(asked.value)
 
 
+def test_a_missing_graphics_card_is_told_before_any_question(computer):
+    with pytest.raises(KrabiceError, match="^NVIDIA's own driver doesn't run"):
+        cli.allow_bundle(bundles.load("nvidia"), cli.Input([]))
+
+
+def test_commands_during_the_questions_are_shown_afterwards(monkeypatch, capsys):
+    """On the terminal they would be in the middle of the questions."""
+    def ask(answers):
+        common.show("Why", "$ ldconfig -p")
+        assert not capsys.readouterr().err
+        return answers
+
+    monkeypatch.setattr(cli, "ready", lambda: None)
+    monkeypatch.setattr("krabice.screen.ask_for_krabice", ask)
+    monkeypatch.setattr(cli, "create", lambda *_: None)
+    monkeypatch.setattr(cli.Input, "interactive", True)
+    cli.command_new(cli.Input([]))
+    assert "$ ldconfig -p" in capsys.readouterr().err
+
+
 def test_two_more_system_calls():
     usual = {"defaultAction": "SCMP_ACT_ERRNO", "syscalls": [
         {"names": ["read", "setns"], "action": "SCMP_ACT_ALLOW"},
