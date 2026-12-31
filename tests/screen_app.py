@@ -1,6 +1,7 @@
 """The screen, driven by keys, with krabice that exist only in the tests."""
 
 import asyncio
+import time
 
 import pytest
 
@@ -50,6 +51,18 @@ def drive(app, steps, size=(80, 24)):
                 await pilot.pause(0.12)
             await steps(press, pilot)
     asyncio.run(go())
+
+
+async def settles(pilot, check, seconds=10):
+    """Whether the screen gets to a state and stays there. A busy computer needs longer, so this doesn't rely on a fixed pause."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            await pilot.pause()  # let it finish drawing
+            if check():
+                return True
+        await pilot.pause(0.02)
+    return False
 
 
 def text(app):
