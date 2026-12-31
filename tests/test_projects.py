@@ -164,7 +164,7 @@ def test_shared_downloads(world, name):
     before = [(shared / tool / ".version").stat().st_ino for tool in ("web", "python")]
     done = run("python3", "-B", "-c", f"import sys; sys.path.insert(0, '{world.source}')\nfrom krabice import bundles, tools\n"
                "for key in ('web', 'python'): tools.renew(bundles.load(key))", env=world.env)
-    assert done.returncode == 0 and (done.stdout + done.stderr).count("There is no newer version of") == 2, done.stdout + done.stderr
+    assert done.returncode == 0 and (done.stdout + done.stderr).count("there is no newer version of") == 2, done.stdout + done.stderr
     assert before == [(shared / tool / ".version").stat().st_ino for tool in ("web", "python")]  # nothing was replaced
     world.krabice(other, "open")
     assert len(list((world.root / "data").rglob("bin/node"))) == 1

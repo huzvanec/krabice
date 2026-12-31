@@ -40,7 +40,7 @@ def problems() -> list[str]:
     elif not (session / "bus").exists():  # it starts with the session, so not right after the installation
         found.append("Your login session doesn't have its D-Bus connection yet, which Podman needs. Start it with: systemctl --user start dbus.socket")
     if not missing:
-        version = podman.run("podman", "version", "--format", "{{.Client.Version}}", why="Does Podman work, and is it new enough?")
+        version = podman.run("podman", "version", "--format", "{{.Client.Version}}", why="Check the version of Podman")
         if version.returncode:
             found.append(f"Podman doesn't work yet:\n  {version.stderr.strip()}")
         elif int(version.stdout.split(".")[0]) < 5:

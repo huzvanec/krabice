@@ -131,7 +131,7 @@ class Activity(Static):
             lines.append(Text(f"{spin} {app.job}  {progress.clock(time.monotonic() - app.since)}", "bold"))
             if time.monotonic() < app.asked_to_wait + 4:
                 lines.append(Text("Wait until this is finished, or cancel it with Ctrl+C", "yellow"))
-            lines += [Text(line, "dim") for line in list(app.log_lines)[-4:]]
+            lines += [Text(line, f"color({common.shade(line)})") for line in list(app.log_lines)[-4:]]
         elif app.result:
             lines += [Text(line, app.result_style) for line in app.result.splitlines()[-5:]]
         else:
@@ -709,7 +709,7 @@ class Log(Screen):
     def on_mount(self) -> None:
         log = self.query_one(RichLog)
         for line in self.app.log_lines or ["Nothing yet."]:
-            log.write(Text(line))
+            log.write(Text(line, f"color({common.shade(line)})"))
         log.focus()
 
 

@@ -28,8 +28,8 @@ def show_command(command, why: str) -> None:
 def run(*command, why: str, stdin: str | None = None, check: str | None = None, timeout: int = 120) -> subprocess.CompletedProcess:
     """Show a command and run it. `check` is what to tell the owner when it fails.
 
-    `why` is for the owner. Secrets go through `stdin`, never into the command, and `why` says in
-    words what is sent.
+    `why` tells the owner in a few words what the command does. Secrets go through `stdin`, never into the
+    command, and `why` ends with what is sent: “(input: …)”.
     """
     show_command(command, why)
     environment = {**os.environ, "PATH": PATH}
@@ -60,7 +60,7 @@ def container(name: str) -> str:
 
 def inspect(name: str, why: str = "") -> dict | None:
     """What Podman knows about a krabice's container. Containers that aren't from krabice are refused."""
-    result = run("podman", "container", "inspect", container(name), why=why or f"Is “{name}” running?")
+    result = run("podman", "container", "inspect", container(name), why=why or f"Check if “{name}” is running")
     if result.returncode:
         if "no such container" in result.stderr.lower():
             return None
@@ -88,7 +88,7 @@ def leftover(name: str, half: str, why: str) -> bool:
 
 def published_ports() -> dict[int, str]:
     """The computer's ports that containers use, and which one. A stopped one still needs its port later."""
-    result = run("podman", "ps", "--all", "--format", "json", why="Which ports do your containers use? krabice doesn't take those")
+    result = run("podman", "ps", "--all", "--format", "json", why="List the ports that containers use")
     return {port["host_port"] + number: container["Names"][0] for container in json.loads(result.stdout or "[]")
             for port in container.get("Ports") or [] for number in range(port.get("range") or 1)}
 
@@ -106,7 +106,7 @@ def execute(name: str, *command, why: str, stdin: str | None = None, root: bool 
 def in_podman(program: Path, request: dict, why: str):
     """Run one of krabice's helper files where Podman keeps its mounts."""
     result = run("podman", "unshare", sys.executable, "-I", program, stdin=json.dumps(request),
-                 why=f"{why}. The input is the list of folders", check="The krabice's folders couldn't be changed.")
+                 why=f"{why} (input: list of folders)", check="The krabice's folders couldn't be changed.")
     answer = json.loads(result.stdout)
     for line in answer["done"]:
         show("", f"> {line}")
@@ -131,13 +131,13 @@ def base_image() -> str:
 def _bases(label: str) -> list[str]:
     """The bases with this label, oldest first."""
     result = run("podman", "images", "--filter", f"label={label}", "--format", "json",
-                 why="Which bases for krabice are there?", check="Podman can't list its images.")
+                 why="List the bases for krabice", check="Podman can't list its images.")
     return sorted((tag for image in json.loads(result.stdout or "[]") for tag in image.get("Names") or []
                    if tag.startswith("localhost/krabice:")), key=_age)
 
 
 def has_base(tag: str) -> bool:
-    return run("podman", "image", "exists", tag, why="Is the krabice's present base still there?").returncode == 0
+    return run("podman", "image", "exists", tag, why="Check if the present base still exists").returncode == 0
 
 
 def _find_base() -> str:
@@ -164,7 +164,7 @@ def _known_t3(bases: list[str]) -> list[str]:
     """The T3 of the newest base works with krabice. The next one never gets an older T3."""
     if not bases:
         return []  # then it is the version in the Containerfile
-    result = run("podman", "run", "--rm", "--network=none", bases[-1], "t3", "--version", why="Which T3 does the newest base have?")
+    result = run("podman", "run", "--rm", "--network=none", bases[-1], "t3", "--version", why="Get the T3 version of the newest base")
     found = re.search(r"\d+\.\d+\.\d+", result.stdout)
     return ["--build-arg", f"KNOWN_T3={found[0]}"] if found and not result.returncode else []
 
@@ -172,7 +172,7 @@ def _known_t3(bases: list[str]) -> list[str]:
 def remove_old_bases() -> list[str]:
     """Delete the bases that no container uses any more, except the newest. Returns those still in use."""
     return [tag for tag in _bases("krabice.recipe")[:-1] if run(
-        "podman", "rmi", tag, why="Delete an old base. Podman refuses that while a krabice still uses it").returncode]
+        "podman", "rmi", tag, why="Delete an old base, if no krabice uses it").returncode]
 
 
 def _build_base(*options: str, tell=None) -> str:
@@ -182,10 +182,10 @@ def _build_base(*options: str, tell=None) -> str:
     tag = _next_tag(f"localhost/krabice:{date.today():%Y%m%d}", bases)
     code, output = watch("Building the shared Debian base", [
         "podman", "build", "--layers=false", "--http-proxy=false", *options, *_known_t3(bases), "--label", f"krabice.recipe={recipe()}",
-        "--tag", tag, IMAGE_FOLDER], "Build the base that all krabice share: Debian, T3 Code and small tools")
+        "--tag", tag, IMAGE_FOLDER], "Build the shared base: Debian, T3 Code and small tools")
     if code:
         log = DATA / "build.log"
-        write_file(log, output, "Keep what the build printed, to find the problem")
+        write_file(log, output, "Save the output of the build")
         last = (output.splitlines() or ["No reason was given."])[-1]
         raise KrabiceError(f"The base couldn't be built:\n  {last}\n  Often it is the internet connection. Details: {short(log)}")
     if tell and (about := [line for line in output.splitlines() if re.match(r"T3 Code [\d.]+ (is installed|doesn't work)", line)]):

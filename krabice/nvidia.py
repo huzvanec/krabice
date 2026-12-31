@@ -37,11 +37,11 @@ def prepare_devices() -> None:
     helper = shutil.which("nvidia-modprobe", path=podman.PATH)
     if helper and (not VERSION.exists() or missing("nvidia-uvm")):
         podman.run("nvidia-modprobe", "-c", CONTROL, *(part for number in _cards() or [0] for part in ("-c", number)),
-                   why="Ask NVIDIA's helper to load the driver and to create the devices of the graphics card")
+                   why="Load the NVIDIA driver and create the devices of the graphics card")
     if not VERSION.exists() or not _cards():
         raise KrabiceError(NOT_RUNNING)
     if helper and missing():  # with -u, the number is that of CUDA's device, not of a card
-        podman.run("nvidia-modprobe", "-u", "-c", "0", why="Ask NVIDIA's helper to load the part of the driver that CUDA needs, and to create its device")
+        podman.run("nvidia-modprobe", "-u", "-c", "0", why="Load the CUDA part of the NVIDIA driver and create its device")
     if left := missing():
         if not helper:
             raise KrabiceError(f"{listed(left)} {'is' if len(left) == 1 else 'are'} missing, and so is the program that creates "
@@ -55,7 +55,7 @@ def driver_files() -> dict[str, Path]:
     if not VERSION.exists():
         raise KrabiceError(NOT_RUNNING)
     version, found, other = VERSION.read_text().strip(), {}, False
-    known = podman.run("ldconfig", "-p", why=f"Where are the libraries of the running NVIDIA driver, {version}?",
+    known = podman.run("ldconfig", "-p", why=f"Find the libraries of the NVIDIA driver {version}",
                        check="The system's list of libraries couldn't be read.").stdout
     for name, kind, path in re.findall(r"^\s*(\S+) \(([^)]*)\) => (.+)$", known, re.M):
         if "x86-64" not in kind or name.endswith(".so") or GRAPHICS.search(name):

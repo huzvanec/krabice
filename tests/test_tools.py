@@ -110,7 +110,7 @@ def test_debian_is_open_only_while_installing(world, name):
 
 def test_network_stays_as_it_is_when_debian_is_open_anyway(world, name):
     text = world.krabice(name, "apt", "install", "hello", "--yes").stderr
-    assert "nft" not in text and "Debian's servers" not in text
+    assert "nft" not in text and "package servers" not in text
     text = world.krabice(name, "apt", "remove", "hello").stderr
     assert "nft" not in text
 
@@ -129,7 +129,7 @@ def test_killed_installation_does_not_leave_debian_open(world, name):
     finally:
         process.kill()
         process.wait()
-    assert "Limit what" in world.krabice("list").stderr
+    assert "Limit the network" in world.krabice("list").stderr
     assert world.agent(name, probe).returncode != 0
     world.krabice(name, "net", "internet", "on")
 

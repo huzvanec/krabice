@@ -74,8 +74,8 @@ def owner_folder(bundle: Bundle, values) -> Path:
 def connections(values) -> list[dict]:
     """Folders of krabice itself that this krabice may see: caches, skills and shared tools."""
     # pnpm and uv link projects to the cache by its full path, so it has the computer's path in the krabice too.
-    found = [(make(CACHE, "Downloaded libraries go here once, for all krabice"), CACHE, False),
-             (make(SKILLS, "Put your own skills for agents here. Every krabice can read them"), INSIDE / "skills", True)]
+    found = [(make(CACHE, "Create the shared folder for downloads"), CACHE, False),
+             (make(SKILLS, "Create the folder for your own skills"), INSIDE / "skills", True)]
     for bundle in chosen(values):
         if bundle.shared:
             found.append((bundle.shared_folder, bundle.inside, bundle.shared == "read"))
@@ -139,9 +139,9 @@ def set_network(name: str, rules: dict, extra: list[str] = (), why: str = "") ->
     process = podman.inspect_any(name)["State"]["Pid"]
     text = network.firewall(rules, network.computer_addresses(), list(extra))
     run("podman", "unshare", "nsenter", "-t", process, "-n", "nft", "-f", "-", stdin=text,
-        why=f"{why or f'Limit what “{name}” can reach'}. The input is the network rules", check="The network rules couldn't be set.")
+        why=f"{why or f'Limit the network of “{name}”'} (input: network rules)", check="The network rules couldn't be set.")
     execute(name, "krabice-dns", stdin=network.resolver(rules, list(extra)), network=True,
-            why=f"Start the name server of “{name}”. The input is the allowed and blocked sites",
+            why=f"Start the DNS server of “{name}” (input: allowed and blocked sites)",
             check="The krabice's DNS server couldn't be started.")
 
 
@@ -157,7 +157,7 @@ def remove_workshop(name: str, owner: str) -> None:
     """Remove a short-lived container whose krabice command was killed."""
     process, _, since = owner.partition("-")
     if process.isdecimal() and since and started(int(process)) != since:
-        run("podman", "rm", "--force", "--time", "0", name, why="A krabice command was killed and left this short-lived container. Remove it")
+        run("podman", "rm", "--force", "--time", "0", name, why="Remove a temporary container, left by a killed command")
 
 
 @contextmanager
@@ -173,13 +173,13 @@ def workshop(mounts: list[tuple[Path, Path, bool]], environment: dict, why: str)
         "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init", "--http-proxy=false", "--log-driver=none",
         "--network=pasta", "--dns=127.0.0.1", "--tmpfs", "/run/krabice:rw,mode=0755", "--env", "HOME=/tmp",
         "--workdir", "/tmp", *options, podman.base_image(), "sleep", "infinity",
-        why=f"{why}, in a short-lived container that sees none of your projects",
+        why=f"Start a temporary container to {why}",
         check="A container for the installation couldn't be started.")
     try:
         set_network(name, network.PUBLIC_ONLY)
         yield name
     finally:
-        run("podman", "rm", "--force", "--time", "0", container(name), why="The short-lived container isn't needed any more")
+        run("podman", "rm", "--force", "--time", "0", container(name), why="Remove the temporary container")
 
 
 def fill(bundle: Bundle, agreed: bool = False) -> None:
@@ -202,7 +202,7 @@ def _fill(bundle: Bundle, agreed: bool, renew: bool = False) -> None:
     if bundle.agree and not agreed:
         raise KrabiceError(f"{bundle.agree}\n  Agree by installing it with: krabice <name> bundle install {bundle.key}")
     if not bundle.script:
-        make(target, f"{bundle.name} stores its files here once, for all krabice")
+        make(target, f"Create the shared folder of {bundle.name}")
         return
     # An installer writes what it installed to .version, and ends with 10 if there is nothing newer.
     script, installed = hashlib.sha256(bundle.script_text.encode()).hexdigest()[:16], ""
@@ -211,26 +211,26 @@ def _fill(bundle: Bundle, agreed: bool, renew: bool = False) -> None:
     staging = SHARED / f".{bundle.key}.new"
     if staging.exists():
         shutil.rmtree(staging)
-    make(staging, f"{bundle.name} is prepared here first, so a failed download changes nothing")
-    with workshop([(staging, bundle.inside, False)], {"SHARED": str(bundle.inside), "INSTALLED": installed}, f"Install {bundle.name}") as name:
+    make(staging, f"Create a temporary folder for {bundle.name}")
+    with workshop([(staging, bundle.inside, False)], {"SHARED": str(bundle.inside), "INSTALLED": installed}, f"install {bundle.name}") as name:
         code, output = podman.watch(
             f"{'Updating' if renew else 'Installing'} {bundle.name} (shared)", ["podman", "exec", "--interactive", container(name), "sh"],
-            f"Download {bundle.name}. The input is the script {short(bundle.place / bundle.script)}", stdin=bundle.script_text)
+            f"Install {bundle.name} (input: {short(bundle.place / bundle.script)})", stdin=bundle.script_text)
     if code == 10 and installed:
-        show(f"There is no newer version of {bundle.name}", f"> delete {short(staging)}")
+        show(f"Delete the temporary folder, there is no newer version of {bundle.name}", f"> delete {short(staging)}")
         shutil.rmtree(staging)
         return
     if code:
         shutil.rmtree(staging)
         raise KrabiceError(f"{bundle.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
-    write_file(staging / ".script", script, f"Remember which installer {bundle.name} came from")
+    write_file(staging / ".script", script, f"Save the checksum of the installer of {bundle.name}")
     old = SHARED / f".{bundle.key}.old"
     if old.exists():
         shutil.rmtree(old)
     if target.exists():
         target.rename(old)
     staging.rename(target)
-    show(f"{bundle.name} is complete, so all krabice can use it", f"> {'replace' if old.exists() else 'create'} {short(target)}")
+    show(f"Make {bundle.name} available to all krabice", f"> {'replace' if old.exists() else 'create'} {short(target)}")
     if old.exists():
         shutil.rmtree(old)
 
@@ -261,19 +261,19 @@ def _with_sources(name: str, packages: list[str]):
     text, file = "\n".join(_sources(packages)), "/etc/apt/sources.list.d/krabice.sources"
     if text:
         run(*admin(name), "sh", "-c", f"cat > {file}", stdin=text, check="The package source couldn't be added.",
-            why=f"These packages come from {', '.join(sorted(set(_sources(packages).values())))}. The input is that source and its key")
+            why=f"Add the package source {', '.join(sorted(set(_sources(packages).values())))} (input: source and key)")
     try:
         yield
     finally:
         if text:
-            run(*admin(name), "rm", "-f", file, why="That source isn't needed any more")
+            run(*admin(name), "rm", "-f", file, why="Remove the package source")
 
 
 def package_size(name: str, packages: list[str]) -> str:
     """What apt says about the size, or an error if a package doesn't exist."""
     with _with_sources(name, packages):
         result = run(*admin(name), "krabice-install", "--size", *packages, timeout=180,
-                     why=f"How large is {', '.join(packages)}? This installs nothing")
+                     why=f"Get the size of {', '.join(packages)}")
     if errors := [line[3:] for line in result.stdout.splitlines() if line.startswith("E: ") and "Abort" not in line]:
         raise KrabiceError(f"Debian can't install this: {'; '.join(dict.fromkeys(errors))}")
     if result.returncode:
@@ -295,7 +295,7 @@ def install(name: str, what: dict, values) -> None:
         bundle = bundles.load(key)
         exports = "".join(f"export {k}='{v}'\n" for k, v in bundle.env.items() if "'" not in v)
         code, output = podman.watch(f"Installing {bundle.name}", [*admin(name, "allow_setuid_programs" in bundle.rules), "sh"],
-                                    f"Install {bundle.name}. The input is the script {short(bundle.place / bundle.script)}",
+                                    f"Install {bundle.name} (input: {short(bundle.place / bundle.script)})",
                                     stdin=exports + bundle.script_text)
         if code:
             raise KrabiceError(f"{bundle.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
@@ -309,18 +309,18 @@ def sign_in(bundle: Bundle) -> None:
     programs = ":".join(bundle.fill(path, {}) for path in bundle.path)
     environment = {key: bundle.fill(value, {}) for key, value in bundle.env.items()}
     environment["PATH"] = f"{programs}:/usr/local/bin:/usr/bin:/bin"
-    with workshop([(bundle.shared_folder, bundle.inside, True)], environment, f"Sign in to {bundle.name}") as name:
+    with workshop([(bundle.shared_folder, bundle.inside, True)], environment, f"sign in to {bundle.name}") as name:
         command = ["podman", "exec", "--interactive", "--tty", container(name), *bundle.login["command"]]
-        podman.show_command(command, f"{bundle.name}'s own sign-in. krabice keeps the token it prints at the end")
+        podman.show_command(command, f"Sign in to {bundle.name}")
         secret = _read_secret(command, bundle.login["pattern"])
     if not secret:
         raise KrabiceError(f"{bundle.name} wasn't signed in. Try again with: krabice agents sign-in {bundle.key}")
-    make(bundle.secret.parent, f"Only your user can open this folder. It holds the sign-in for {bundle.name}")
-    write_file(bundle.secret, secret, f"Store the token of {bundle.name} for all krabice that may use it")
+    make(bundle.secret.parent, "Create the folder for sign-ins")
+    write_file(bundle.secret, secret, f"Save the token of {bundle.name}")
 
 
 def sign_out(bundle: Bundle) -> None:
-    show(f"Forget the sign-in for {bundle.name}", f"> delete {short(bundle.secret)}")
+    show(f"Delete the token of {bundle.name}", f"> delete {short(bundle.secret)}")
     bundle.secret.unlink()
 
 
@@ -379,7 +379,7 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
         if folder["readonly"]:
             continue
         for project in folders.repositories(Path(folder["path"])):
-            refs = execute(name, "git", "-C", project, "show-ref", "--head", why=f"Are there new commits in {short(project)} to back up?")
+            refs = execute(name, "git", "-C", project, "show-ref", "--head", why=f"Check for new commits in {short(project)}")
             if not refs.stdout.strip():
                 continue  # no commits yet
             state = hashlib.sha256(refs.stdout.encode()).hexdigest()[:16]
@@ -387,7 +387,7 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
             target = BACKUPS / name
             if done.get(str(project)) == state and any(target.glob(f"{label}-*.bundle")):
                 continue
-            make(target, f"Backups of “{name}”. No krabice can see this folder")
+            make(target, f"Create the backup folder of “{name}”")
             file = target / f"{label}-{time.strftime('%Y%m%d-%H%M%S')}.bundle"
             command = ["podman", "exec", container(name), "git", "-C", str(project), "bundle", "create", "--quiet", "-", "--all", "HEAD"]
             show(f"Back up the commits of {short(project)}", f"$ {shlex.join(command)} > {short(file)}")
@@ -414,7 +414,7 @@ def too_many_backups(name: str, keep: int) -> list[Path]:
 
 def forget_backups(name: str, keep: int) -> None:
     for old in too_many_backups(name, keep):
-        show(f"Keep only the last {keep} Git backups of each project", f"> delete {short(old)}")
+        show(f"Delete an old Git backup (keeps {keep} per project)", f"> delete {short(old)}")
         old.unlink()
 
 
@@ -427,7 +427,7 @@ KEEP_T3_BACKUPS = 2
 
 def back_up_t3(name: str, folder: Path) -> Path:
     """Save T3's conversations and settings of a stopped krabice."""
-    target = make(BACKUPS / name, f"Backups of “{name}”. No krabice can see this folder")
+    target = make(BACKUPS / name, f"Create the backup folder of “{name}”")
     file, unfinished = target / f"t3-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz", target / "t3.part"
     run("tar", "--create", "--gzip", "--file", unfinished, "--directory", folder, *(f"--exclude=./{path}" for path in NOT_IN_BACKUP), ".",
         why=f"Back up T3's conversations and settings of “{name}”", timeout=900, check="T3's data couldn't be backed up.")
@@ -436,7 +436,7 @@ def back_up_t3(name: str, folder: Path) -> Path:
         os.fsync(written.fileno())  # a new T3 may convert the data right after this
     unfinished.rename(file)
     for old in _oldest_first(target.glob("t3-*.tar.gz"))[:-KEEP_T3_BACKUPS]:
-        show(f"Keep only the last {KEEP_T3_BACKUPS} of these backups", f"> delete {short(old)}")
+        show(f"Delete an old T3 backup (keeps {KEEP_T3_BACKUPS})", f"> delete {short(old)}")
         old.unlink()
     return file
 
@@ -445,13 +445,13 @@ def restore_t3(file: Path, folder: Path) -> None:
     """Put T3's data back as it was. It is unpacked completely before anything is replaced, and the backup stays,
     so this can be done again after a crash. Agents can write in this folder, so nothing here follows a link."""
     fresh, aside = folder / RESTORED, folder / FAILED
-    _discard(fresh, "An earlier try to restore the backup was interrupted. Start again")
-    make(fresh, "Unpack the backup here first, so a problem changes nothing")
-    run("tar", "--extract", "--gzip", "--file", file, "--directory", fresh, timeout=900, why="Bring back T3's conversations and settings from the backup",
+    _discard(fresh, "Delete the leftovers of an interrupted restore")
+    make(fresh, "Create a temporary folder for the backup")
+    run("tar", "--extract", "--gzip", "--file", file, "--directory", fresh, timeout=900, why="Unpack the backup of T3's conversations and settings",
         check=f"T3's data couldn't be restored from {short(file)}. Make sure that there is free disk space, and try again.")
     os.sync()
-    _discard(aside, "An earlier try left this, and the backup is complete")
-    make(aside, "The data of the version that failed goes here")
+    _discard(aside, "Delete the leftovers of an interrupted restore")
+    make(aside, "Replace T3's present data with the backup")
     for part in sorted({"userdata", *os.listdir(fresh)} - {RESTORED, FAILED}):
         if os.path.lexists(folder / part):
             if (folder / part).lstat().st_uid != os.getuid():
@@ -462,7 +462,7 @@ def restore_t3(file: Path, folder: Path) -> None:
             show("", f"> move {short(fresh / part)} to {short(folder / part)}")
             (fresh / part).rename(folder / part)
     for left in (aside, fresh):
-        _discard(left, "The backup is restored, so this can go")
+        _discard(left, "Delete the temporary folder")
 
 
 def _discard(folder: Path, why: str) -> None:
@@ -482,7 +482,7 @@ def remove_gradle_folder(name: str) -> None:
             os.close(parent)
             parent = following
         shutil.rmtree(name, dir_fd=parent)
-        show(f"Only “{name}” used this Gradle folder", f"> delete {short(CACHE / 'gradle/krabice' / name)}")
+        show(f"Delete the Gradle folder of “{name}”", f"> delete {short(CACHE / 'gradle/krabice' / name)}")
     except OSError:
         pass  # this krabice never used Gradle, or somebody replaced the folder
     finally:

@@ -290,6 +290,16 @@ def test_gray_while_it_works(app):  # noqa: F811
     drive(app, steps)
 
 
+def test_command_log_has_colors(app):  # noqa: F811
+    async def steps(press, pilot):
+        app.log_lines.extend(["# Stop it", "$ podman stop", "> write a", "> delete a", "  output"])
+        await press("l")
+        await pilot.pause(0.2)
+        colors = [next(part.style.color.number for part in line if part.text.strip()) for line in app.screen.query_one("RichLog").lines]
+        assert colors == [common.GRAY, common.BLUE, common.GREEN, common.RED, common.GRAY]
+    drive(app, steps)
+
+
 def test_done(app):  # noqa: F811
     """A command to type has its own line, and the ranges of the local network fit on one."""
     async def steps(press, pilot):

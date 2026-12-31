@@ -42,7 +42,7 @@ def test_first_open_and_the_next(world, name):
 
 def test_commands_are_shown(world, name):
     text = world.krabice(name, "stop").stderr
-    assert "# Stop it, and give T3 10 seconds to finish\n$ podman stop --time 10 krabice-" + name in text
+    assert f"# Stop “{name}”\n$ podman stop --time 10 krabice-" + name in text
     assert text.count("podman container inspect") == 2  # before asking about busy agents, and once more when nobody else can change it
     result = world.krabice(name, "open")
     assert "$ podman start krabice-" + name in result.stderr and "$ podman unshare" in result.stderr
@@ -204,9 +204,9 @@ def test_half_started_krabice_is_stopped(world, name):
     """Started by Podman alone, or by a command that was killed: the protections are missing."""
     world.krabice(name, "stop")
     run("podman", "start", f"krabice-{name}")
-    assert "runs only halfway" in world.krabice("list").stderr and not world.running(name)
+    assert "hasn't started completely" in world.krabice("list").stderr and not world.running(name)
     world.krabice(name, "open")
-    assert "halfway" not in world.krabice("list").stderr and world.running(name)
+    assert "hasn't started completely" not in world.krabice("list").stderr and world.running(name)
 
 
 def container_id(name):
