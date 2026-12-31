@@ -1,0 +1,3 @@
+name = "Build tools"
+contents = "gcc, g++, make, cmake, pkg-config"
+packages = ["build-essential", "cmake", "pkg-config"]

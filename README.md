@@ -143,14 +143,16 @@ krabice website apt install gnuplot figlet
 | --- | --- |
 | `python`, ticked at first | uv. Plain Python is always there |
 | `web` | Webdev: Node.js with npm, npx and pnpm, and Yarn, Bun and Deno. Yarn comes with Corepack, which downloads the version that a project asks for |
+| `build-tools` | the compilers `gcc` and `g++`, `make`, `cmake` and `pkg-config`, for libraries and programs that have to be compiled |
 | `java21`, `java25` | `temurin-21-jdk` or `temurin-25-jdk`, from Adoptium's own Debian packages |
 | `android` | `temurin-21-jdk`, and a folder for the Android SDK that all krabice share. Gradle downloads the SDK at the first build |
 | `latex` | `texlive-latex-extra`, which includes the usual LaTeX packages, `texlive-pictures`, fonts and `latexmk` |
 | `latex-host` | your own TeX Live, mounted read-only |
-| `documents` | LibreOffice for the command line, `poppler-utils` and `qpdf` |
+| `documents` | LibreOffice for the command line, `poppler-utils`, `qpdf`, and fonts as wide as those of Microsoft Office, so pages break at the same places |
+| `ocr` | Tesseract, which reads text in pictures, in English and Czech, and Pandoc, ImageMagick, Ghostscript, FFmpeg, `rsvg-convert` and Graphviz. For other languages, install packages such as `tesseract-ocr-deu` |
 | `podman` | `podman` and `podman-compose`, so agents can start containers of their own. It loosens the restrictions, see below |
 | `nvidia` | your NVIDIA graphics card, for programs that use CUDA. It loosens the restrictions, see below |
-| `playwright` | the libraries and fonts that Chromium needs, and a folder for the browsers that all krabice share |
+| `playwright` | Playwright CLI with its own Chromium, so agents can use a browser, and the libraries and fonts that Chromium needs. A project's own Playwright downloads its browsers once for all krabice |
 
 **Debian packages** come with `apt install`, one or several at once. They stay in the list, so a new container gets them again.
 
@@ -215,7 +217,7 @@ After `krabice website bundle install nvidia` and a restart, programs in the kra
 
 **Downloads are shared** by all krabice, in `~/.local/share/krabice/shared/cache`:
 
-- pnpm and uv store a library once and link it into each project. npm, Bun and pip share only the download. Yarn and Deno keep theirs in each krabice.
+- pnpm and uv store a library once and link it into each project. npm, Bun and pip share only the download. Playwright's browsers are there once too. Yarn and Deno keep theirs in each krabice.
 - Each krabice has its own Gradle folder. Gradle itself and the downloaded libraries are links to shared folders. All krabice can read these Gradle folders, so don't put passwords into a `gradle.properties` there.
 - `krabice` never clears this folder by itself. If you delete it, run your projects' normal install command again.
 - A pnpm project used in a krabice and on your computer switches between two stores. If pnpm complains, run `pnpm install`.
