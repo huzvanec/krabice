@@ -2,6 +2,7 @@
 
 import re
 import shutil
+from functools import lru_cache
 from pathlib import Path
 
 from krabice import podman
@@ -10,6 +11,7 @@ from krabice.common import KrabiceError, listed
 VERSION = Path("/sys/module/nvidia/version")  # of the running driver
 CARDS = Path("/proc/driver/nvidia/gpus")
 DEVICES = Path("/dev")
+LIBRARIES = Path("/etc/ld.so.cache")  # the system's list of libraries
 CONTROL = 255  # the number of nvidiactl
 # Libraries for pictures on a screen. A krabice has no screen.
 GRAPHICS = re.compile(r"GL|-(egl|gl|tls|rtcore|ngx|wayland|vulkan|present|gtk|fbc|vksc|xcfg)|vdpau|optix")
@@ -74,3 +76,16 @@ def driver_files() -> dict[str, Path]:
     if program := shutil.which("nvidia-smi", path=podman.PATH):
         found["nvidia-smi"] = Path(program).resolve()
     return found
+
+
+def shown_files() -> dict[str, Path]:
+    """The driver's files for the owner to see. Empty if something is wrong with them, which the start tells. The screen asks every few seconds, so the system is only asked again after a change."""
+    return _shown_files(*(file.stat().st_mtime_ns if file.exists() else 0 for file in (VERSION, LIBRARIES)))
+
+
+@lru_cache(maxsize=1)
+def _shown_files(*_changed: int) -> dict[str, Path]:
+    try:
+        return driver_files()
+    except KrabiceError:
+        return {}

@@ -994,6 +994,7 @@ def computer(tmp_path, monkeypatch):
         for number in (str(part) for part in command[1:] if str(part).isdigit()):
             (place / "dev" / ("nvidia-uvm" if "-u" in command else "nvidiactl" if number == "255" else f"nvidia{number}")).touch()
 
+    monkeypatch.setattr(nvidia, "LIBRARIES", place / "libraries")
     monkeypatch.setattr(nvidia.podman, "PATH", f"{place}/bin:{place}/sbin")
     monkeypatch.setattr(nvidia.podman, "run", run)
     install.place, install.ran = place, ran
@@ -1538,7 +1539,7 @@ def test_folder_outside_the_home_changes_with_a_restart(one, file, tmp_path, run
     assert str(place) not in " ".join(containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}}))
 
 
-def test_internal_folders_are_shown(own_home, file, monkeypatch, capsys):
+def test_internal_folders_are_shown(own_home, file, monkeypatch, capsys, computer):
     """Those of a running krabice are compared with the kernel's list, so a Git project that is new since the start isn't called protected."""
     file(FILE + "[software]\nbundles = ['python', 'latex-host', 'nvidia', 'gone']\nfolders = { latex-host = '~/texlive' }\n"
          "[[folders]]\npath = '~/code'\n[[folders]]\npath = '~/docs'\naccess = 'read'\n")
@@ -1553,28 +1554,53 @@ def test_internal_folders_are_shown(own_home, file, monkeypatch, capsys):
     containers.set_option("touchpad", "agents", [])
     values = settings.load("touchpad")
 
+    def shown(folder):
+        return common.short(folder["path"]) + (f" at {folder['target']}" if folder["target"] != folder["path"] else "")
+
     def found(process=None):
-        return {common.short(folder["path"]): folder["readonly"] for folder in containers.internal_folders("touchpad", values, process)}
+        return {shown(folder): folder["readonly"] for folder in containers.internal_folders("touchpad", values, process)}
 
     data, git = "~/.local/share/krabice/krabice/touchpad", "~/code/touchpad/.git"
+    assert not any("nvidia" in path or "cuda" in path for path in found())  # there is no driver, which the start tells
+    computer(libraries=[("libcuda.so.1", "libc6,x86-64", LIB, "libcuda.so.595.104.02")])
+    library = common.short(f"{computer.place}/{LIB}/libcuda.so.595.104.02 at /opt/krabice/nvidia/libcuda.so")
     stopped = found()
+    owners = [folder["bundle"].key if folder.get("bundle") else "" for folder in containers.internal_folders("touchpad", values)]
+    assert owners == [""] * 7 + ["python", "latex-host", "nvidia", "nvidia"]
+    assert found() == stopped and computer.ran == ["ldconfig -p"]  # the screen asks again and again
     assert stopped == {
-        f"{data}/home": False, f"{data}/t3": False, f"{data}/tools": True, "~/.local/share/krabice/shared/cache": False, "~/.config/krabice/skills": True,
-        common.short(bundles.SHARED / "python"): True, "~/texlive": True, "/opt/krabice/nvidia": True, git: False, f"{git}/hooks": True}
+        f"{data}/home at {common.HOME}": False, f"{data}/t3": False, f"{data}/tools at /opt/krabice": True, "~/.local/share/krabice/shared/cache": False, "~/.config/krabice/skills at /opt/krabice/skills": True,
+        common.short(bundles.SHARED / "python") + " at /opt/krabice/python": True, "~/texlive": True, library: True, f"{library}.1": True, git: False, f"{git}/hooks": True}
     assert not (own_home / "code/touchpad/.git/hooks").exists() and not (own_home / ".config/krabice/skills").exists()  # looking changes nothing
 
     seen = [{"path": f"{own_home}/code", "readonly": False}, {"path": f"{own_home}/code/old/.git", "readonly": False}]
     monkeypatch.setattr(containers.mounts, "mounted", lambda below, process: seen if process == 7 and below == f"{own_home}/code" else pytest.fail(below))
+    monkeypatch.setattr(containers.mounts, "sources", lambda below, process: [{"path": "/usr/lib/old.so", "target": f"{below}/a.so", "readonly": True}] if (below, process) == ("/opt/krabice/nvidia", 7) else pytest.fail(below))
+    assert "/usr/lib/old.so at /opt/krabice/nvidia/a.so" in found(7) and library not in found(7)
     assert "~/code/old/.git" in found(7) and git not in found(7) and "~/code" not in found(7)
-    monkeypatch.setattr(containers.mounts, "mounted", lambda *_: (_ for _ in ()).throw(FileNotFoundError()))
+    for function in ("mounted", "sources"):
+        monkeypatch.setattr(containers.mounts, function, lambda *_: (_ for _ in ()).throw(FileNotFoundError()))
     assert found(7) == stopped  # it stopped in between
 
     monkeypatch.setattr(cli.podman, "inspect", lambda name: None)
     monkeypatch.setattr(containers, "overview", lambda disk=True: [{"name": "touchpad", "status": "stopped", "disk": 0, "address": ""}])
     for words in (["folder"], []):
         cli.dispatch(["touchpad", *words])
-        shown = capsys.readouterr().out
-        assert all(path in shown for path in (*stopped, "~/docs")), shown
+        told = " ".join(capsys.readouterr().out.split())
+        assert all(path in told for path in (*stopped, "~/docs")), told
+
+
+def test_internal_folders_fit_into_the_room():
+    folders = [{"path": "/srv/a", "target": "/opt/krabice/a", "readonly": True}, {"path": "/srv/long", "target": "/srv/long", "readonly": False}]
+    columns = ["/srv/a     at /opt/krabice/a  read-only", "/srv/long                     writable"]
+    assert cli.internal_rows(folders, 39) == columns
+    assert cli.internal_rows(folders, 38) == ["/srv/a\n  at /opt/krabice/a  read-only", "/srv/long\n  writable"]
+    assert cli.internal_rows([], 80) == []
+    folders[1]["bundle"] = bundles.load("web")
+    folders.append({**folders[1], "bundle": bundles.load("claude")})
+    assert cli.internal_rows(folders, 41) == ["/srv/a       at /opt/krabice/a  read-only", "Bundle web", "  /srv/long                     writable",
+                                              "Agent claude", "  /srv/long                     writable"]
+    assert cli.internal_rows(folders, 40)[1:3] == ["Bundle web", "  /srv/long\n    writable"]
 
 
 def test_git_of_a_read_only_project_stays_read_only(own_home, file, monkeypatch):
@@ -1591,6 +1617,18 @@ def test_git_of_a_read_only_project_stays_read_only(own_home, file, monkeypatch)
     assert git == {f"~/code/{project}/.git{end}": bool(end) for project in ("touchpad", "closed/open", "closed2") for end in ("", "/hooks")}
     assert not (own_home / "code/closed/.git/hooks").exists()
     assert git == {common.short(path): readonly for path, readonly in containers._git_mounts(values, None).items()}  # what the owner sees
+
+
+def test_sources_of_mounts(monkeypatch):
+    """Also if /usr is a file system of its own or a part of one, as with Btrfs."""
+    def line(device, root, point, options="rw"):
+        return {"device": device, "root": root, "path": point, "readonly": options == "ro"}
+    here = [line("8:1", "/", "/"), line("8:2", "/@usr", "/usr"), line("8:2", "/@home", "/home"), line("8:3", "/", "/nowhere")]
+    there = [line("8:1", "/opt/smi", "/x/smi", "ro"), line("8:2", "/@usr/lib/a.so.1//deleted", "/x/a.so", "ro"),
+             line("8:2", "/@usr/lib/a.so.1", "/x/a.so.1", "ro"), line("9:9", "/b", "/x/b")]
+    monkeypatch.setattr(containers.mounts, "mounted", lambda below, process="self": there if (below, process) == ("/x", 7) else here)
+    assert containers.mounts.sources("/x", 7) == [{"path": path, "target": target, "readonly": True} for path, target in (
+        ("/opt/smi", "/x/smi"), ("/usr/lib/a.so.1", "/x/a.so"), ("/usr/lib/a.so.1", "/x/a.so.1"))]
 
 
 def test_mounts_of_another_process():

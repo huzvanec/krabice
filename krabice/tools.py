@@ -103,22 +103,27 @@ def connections(values) -> list[dict]:
     return [{"path": str(path), "target": str(target), "readonly": readonly} for path, target, readonly in found]
 
 
-def shown_connections(values) -> dict[str, bool]:
-    """Their paths on the computer, and whether agents can only read them, for the owner to see. It creates and checks
-    nothing, so it also works while something is missing."""
-    found = {CACHE: False, SKILLS: True}
+def shown(values) -> list[Bundle]:
+    """The chosen agents and bundles, without those whose description is missing, which the start tells."""
+    found = []
     for key in dict.fromkeys([*values["agents"], *values["software"]["bundles"]]):
         try:
-            bundle = bundles.load(key)
+            found.append(bundles.load(key))
         except KrabiceError:
-            continue  # its description is missing, which the start tells
+            pass
+    return found
+
+
+def shown_connections(values) -> list[dict]:
+    """The same for the owner to see, with the `bundle` that adds each folder, if one does. It creates
+    and checks nothing, so it also works while something is missing."""
+    found = [(CACHE, CACHE, False, None), (SKILLS, INSIDE / "skills", True, None)]
+    for bundle in shown(values):
         if bundle.shared:
-            found[bundle.shared_folder] = bundle.shared == "read"
-        if bundle.folder and (path := values["software"]["folders"].get(key)):
-            found[expand(path)] = True
-        if bundle.mount_nvidia_driver:  # single files from several folders of the system
-            found[bundle.inside] = True
-    return {str(path): readonly for path, readonly in found.items()}
+            found.append((bundle.shared_folder, bundle.inside, bundle.shared == "read", bundle))
+        if bundle.folder and (path := values["software"]["folders"].get(bundle.key)):
+            found.append((expand(path), expand(path), True, bundle))
+    return [{"path": str(path), "target": str(target), "readonly": readonly, "bundle": bundle} for path, target, readonly, bundle in found]
 
 
 def nvidia_driver(values) -> list[dict]:

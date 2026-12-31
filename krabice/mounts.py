@@ -89,14 +89,27 @@ def open_file_inside(hub: str, relative: str) -> int:
 
 
 def mounted(below: str, process: int | str = "self") -> list[dict]:
-    """All mounts at or below a folder, in the order they were made, as this or another process sees them."""
+    """All mounts at or below a folder, in the order they were made, as this or another process sees them.
+    `root` is what is mounted there, as a path in the file system of `device`."""
     found = []
     with open(f"/proc/{process}/mountinfo") as file:
         for line in file:
             fields = line.split()
-            point = re.sub(r"\\(\d{3})", lambda code: chr(int(code[1], 8)), fields[4])
-            if point == below or point.startswith(below + "/"):
-                found.append({"path": point, "readonly": "ro" in fields[5].split(",")})
+            root, point = (re.sub(r"\\(\d{3})", lambda code: chr(int(code[1], 8)), field) for field in fields[3:5])
+            if point == below or below == "/" or point.startswith(below + "/"):
+                found.append({"path": point, "readonly": "ro" in fields[5].split(","), "device": fields[2], "root": root})
+    return found
+
+
+def sources(below: str, process: int) -> list[dict]:
+    """What another process has mounted at or below a folder: each with its path on the computer, its target and its access."""
+    found, here = [], mounted("/")
+    for mount in mounted(below, process):
+        root = mount["root"].removesuffix("//deleted")  # the kernel adds it when the file was replaced, such as by an update
+        paths = [os.path.normpath(os.path.join(place["path"], os.path.relpath(root, place["root"]))) for place in here
+                 if place["device"] == mount["device"] and os.path.commonpath([root, place["root"]]) == place["root"]]
+        if paths:
+            found.append({"path": next(filter(os.path.exists, paths), paths[0]), "target": mount["path"], "readonly": mount["readonly"]})
     return found
 
 

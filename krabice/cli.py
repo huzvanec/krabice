@@ -3,6 +3,7 @@
 import difflib
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -436,7 +437,9 @@ def show_one(name: str, given: Input) -> None:
     lines = [("Network", network.summary(values["network"]) + (f". What {listed(closed)} need{'s' * (len(closed) == 1)} is blocked" if closed else ""))]
     lines += [(label, ", ".join(values["network"][option])) for option, label in (("allowed", "Allowed"), ("blocked", "Blocked"))]
     lines += [("Folder", f"{short(folder['path'])}  {access(folder)}") for folder in values.folders]
-    lines += [("Internal", f"{short(folder['path'])}  {access(folder)}") for folder in containers.internal_folders(name, values, row.get("process"))]
+    indent = 13  # as wide as the labels
+    lines += [("Internal", shown.replace("\n", "\n" + " " * indent))
+              for shown in internal_rows(containers.internal_folders(name, values, row.get("process")), terminal_width() - indent)]
     lines += [("Agents", ", ".join(values["agents"])), ("Bundles", ", ".join(values["software"]["bundles"])), ("Packages", ", ".join(values["software"]["apt"]))]
     lines += [("Port", f"{port['krabice']} inside is http://localhost:{port['computer']}") for port in values["ports"]]
     lines += [("Host port", str(port)) for port in values["network"]["host_ports"]]
@@ -654,6 +657,34 @@ def memory_limit(name: str, limit: str) -> str:
     return f"“{name}” has no memory limit." if shown == "unlimited" else f"The memory limit of “{name}” is {shown}."
 
 
+def internal_rows(folders: list[dict], room: int) -> list[str]:
+    """Each folder's path on the computer, where it is in the krabice if that differs, and its access. These are columns
+    if they all fit into the room, or else everything after the path is on a second line. The folders of an agent or a
+    bundle are indented below its name."""
+    found = []
+    for folder in folders:
+        bundle = folder.get("bundle")
+        found.append((f"{'Agent' if bundle.agent else 'Bundle'} {bundle.key}" if bundle else "", "  " if bundle else "", short(folder["path"]),
+                      f"at {folder['target']}" if folder["target"] != folder["path"] else "", access(folder)))
+    first, second, third = (max((len(text) for text in column), default=0) for column in (
+        [indent + path for _, indent, path, _, _ in found], [row[3] for row in found], [row[4] for row in found]))
+    shown, before = [], ""
+    for title, indent, path, target, rights in found:
+        if title != before:
+            shown.append(title)
+            before = title
+        if first + second + third + 4 <= room:
+            shown.append(f"{indent + path:{first}}  {target:{second}}  {rights}")
+        else:
+            shown.append(f"{indent}{path}\n{indent}  {target + '  ' if target else ''}{rights}")
+    return shown
+
+
+def terminal_width() -> int:
+    """Without a terminal, such as in a pipe, there is room for everything."""
+    return shutil.get_terminal_size((100_000, 24)).columns
+
+
 def access(folder: dict) -> str:
     return "read-only" if folder["readonly"] else "writable"
 
@@ -664,7 +695,9 @@ def folder(name: str, given: Input) -> None:
         values, info = settings.load_working(name), podman.inspect(name)
         rows(given, f"Folders of “{name}”", [(short(entry["path"]), access(entry)) for entry in values.folders])
         process = info["State"]["Pid"] if info and info["State"]["Running"] else None
-        rows(given, f"\nInternal folders of “{name}”", [(short(entry["path"]), access(entry)) for entry in containers.internal_folders(name, values, process)])
+        given.tell(f"\nInternal folders of “{name}”")
+        for shown in internal_rows(containers.internal_folders(name, values, process), terminal_width() - 2):
+            given.tell("  " + shown.replace("\n", "\n  "))
         return
     action, usage = given.choose(f"{name} folder", {"add": "<folder> [--read-only]", "remove": "<folder>"})
     path = Path(given.take(usage))
