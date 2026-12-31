@@ -6,6 +6,7 @@ script = "install.sh"
 sites = ["docker.io", "docker.com"]
 about = """
 - Run containers with `podman` and `podman-compose`. There is no `docker`.
+- Steps of `podman build` can't use ports that are already in use here, such as T3's 3773.
 - Run services with `systemctl --user`. There is no journal.
 - If you can't delete files that a container made, use `podman unshare rm -r FILE`.
 - Remove images and volumes you no longer need.
