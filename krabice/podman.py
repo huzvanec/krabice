@@ -186,6 +186,9 @@ def _build_base(*options: str, tell=None) -> str:
     if code:
         log = DATA / "build.log"
         write_file(log, output, "Keep what the build printed, to find the problem")
+        # install-t3 says why T3 doesn't work, up to the error of Podman itself
+        if told := re.search(r"^T3 Code [\d.]+ didn't start properly.*?(?=\nT3 Code |\nError: |\Z)", output, re.M | re.S):
+            raise KrabiceError("The base couldn't be built:\n  " + told[0].replace("\n", "\n  ") + f"\n  Details: {short(log)}")
         last = (output.splitlines() or ["No reason was given."])[-1]
         raise KrabiceError(f"The base couldn't be built:\n  {last}\n  Often it is the internet connection. Details: {short(log)}")
     if tell and (about := [line for line in output.splitlines() if re.match(r"T3 Code [\d.]+ (is installed|doesn't work)", line)]):

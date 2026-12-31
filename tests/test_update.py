@@ -69,7 +69,7 @@ case "$*" in
 esac
 """
 FAKE_T3 = """#!/usr/bin/python3
-import http.server, os, sqlite3
+import http.server, os, sqlite3, sys
 folder = os.environ["T3CODE_HOME"] + "/userdata"
 os.makedirs(folder)
 for table in ("orchestration_v2_projection_runs (thread_id, status)", "orchestration_v2_projection_subagents (child_thread_id, thread_id, status)",
@@ -79,7 +79,7 @@ for table in ("orchestration_v2_projection_runs (thread_id, status)", "orchestra
 class Page(http.server.BaseHTTPRequestHandler):
     def do_GET(self): self.send_response(200); self.end_headers()
 print("https://secret/pair#token=x", flush=True)
-http.server.HTTPServer(("127.0.0.1", 3773), Page).serve_forever()
+http.server.HTTPServer(("127.0.0.1", int(sys.argv[-1])), Page).serve_forever()
 """
 
 
@@ -121,6 +121,7 @@ def test_a_new_t3_has_to_work_with_krabice(world, name, releases, newest, known,
                image(name), "sh", "/fake/install-t3", known)
     assert (done.returncode == 0) == good and told in done.stdout and "token" not in done.stdout + done.stderr, done.stdout + done.stderr
     assert ("\nworks" in done.stdout) == good
+    assert ("didn't start properly. krabice can't read its data: sqlite3.OperationalError: no such column: status" in done.stdout) == (newest == "2.0.0")
 
 
 def test_data_that_krabice_cannot_read_brings_the_old_container_back(world, name):

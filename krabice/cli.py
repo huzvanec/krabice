@@ -241,12 +241,16 @@ def allow_folder(path: Path, given: Input) -> None:
         raise Declined()
 
 
-def rules_warning(chosen: list[bundles.Bundle]) -> str:
+def named(chosen: list[bundles.Bundle]) -> str:
     names = listed([f"{'the agent' if bundle.agent else 'the bundle'} {bundle.name}" for bundle in chosen])
+    return names[0].upper() + names[1:]
+
+
+def rules_warning(chosen: list[bundles.Bundle]) -> str:
     rules = set().union(*(bundle.rules for bundle in chosen))
     dangers = ["kernel vulnerabilities"] * bool(rules - {"add_nvidia_devices"})
     dangers += ["vulnerabilities in NVIDIA's driver"] * ("add_nvidia_devices" in rules)
-    return (f"{names[0].upper()}{names[1:]} {'loosens' if len(chosen) == 1 else 'loosen'} the restrictions inside this krabice.\n"
+    return (f"{named(chosen)} {'loosens' if len(chosen) == 1 else 'loosen'} the restrictions inside this krabice.\n"
             f"The krabice remains safe, but it's less protected against {listed(dangers)}.")
 
 
@@ -258,8 +262,13 @@ def allow_rules(chosen: list[bundles.Bundle], given: Input, question: str) -> No
 def allow_new_rules(name: str, given: Input) -> None:
     """Ask when a bundle loosens something since its installation, or was added in the settings file."""
     if rules := containers.new_rules(name):
-        values = settings.load_working(name)
-        allow_rules([bundle for bundle in tools.chosen(values) if bundle.rules & rules], given, f"You haven't agreed to that for “{name}” yet. Use it?")
+        chosen = [bundle for bundle in tools.chosen(settings.load_working(name)) if bundle.rules & rules]
+        agreed = set().union(*(bundle.rules for bundle in chosen)) & set(containers.state(name).get("container_rules", []))
+        if agreed - {"add_nvidia_devices"} and "add_nvidia_devices" not in rules:  # the owner knows the warning already
+            if not given.confirm(f"{named(chosen)} also need{'s' if len(chosen) == 1 else ''} {listed(sorted(rules))}. Allow it?"):
+                raise Declined()
+        else:
+            allow_rules(chosen, given, f"You haven't agreed to that for “{name}” yet. Use it?")
         containers.agree_to_rules(name, rules)
 
 

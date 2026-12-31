@@ -17,7 +17,8 @@ SHARED = DATA / "shared"
 INSIDE = Path("/opt/krabice")  # where a krabice sees shared software
 LOGINS = DATA / "logins"
 # What a bundle may loosen in the krabice's container, under [container]. `container_options` says how.
-RULES = ("allow_setuid_programs", "allow_chroot_and_sethostname", "unmask_proc_and_sys", "add_tun_device", "add_nvidia_devices")
+RULES = ("allow_setuid_programs", "allow_chroot_and_sethostname", "unmask_proc_and_sys", "add_tun_device", "add_nvidia_devices",
+         "allow_systemd")
 
 
 @dataclass

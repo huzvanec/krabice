@@ -8,12 +8,23 @@ known=$1
 works() {
   export T3CODE_HOME=/tmp/t3-check HOME=/tmp/t3-check
   mkdir -p "$T3CODE_HOME"
-  t3 serve --host 127.0.0.1 --port 3773 >/dev/null 2>&1 &  # it prints a sign-in link, which nobody should see
-  program=$! result=1 try=0
+  # Any free port: inside a krabice, the build shares its network, and there T3's usual port is taken.
+  port=$(python3 -c 'import socket; s = socket.create_server(("127.0.0.1", 0)); print(s.getsockname()[1])')
+  t3 serve --host 127.0.0.1 --port "$port" >/tmp/t3-said 2>&1 &
+  program=$! result=1 try=0 why="It ended by itself."
   while [ $try -lt 60 ] && kill -0 $program 2>/dev/null; do
-    if curl -fs -m 2 -o /dev/null http://127.0.0.1:3773/ && krabice-idle check 2>/dev/null; then result=0; break; fi
+    why="It didn't answer in time."
+    if curl -fs -m 2 -o /dev/null "http://127.0.0.1:$port/"; then
+      if why=$(krabice-idle check 2>&1); then result=0; break; fi
+      why="krabice can't read its data: $(echo "$why" | tail -n 1)"
+    fi
     try=$((try + 1)); sleep 0.5
   done
+  if [ $result != 0 ]; then
+    kill -0 $program 2>/dev/null || why="It ended by itself."
+    echo "T3 Code $1 didn't start properly. $why"
+    grep -vi token /tmp/t3-said | tail -n 8  # it also prints a sign-in link, which nobody should see
+  fi
   kill $program 2>/dev/null || true
   wait $program 2>/dev/null || true
   rm -rf "$T3CODE_HOME"
@@ -30,7 +41,7 @@ install() {
   ln -sf /opt/t3/t3 /usr/local/bin/t3
   cd /; rm -rf /build
   echo "Checking that krabice can work with T3 Code $1"
-  works || return 2
+  works "$1" || return 2
 }
 
 newest=$(curl -fsSL --retry 3 -o /dev/null -w '%{url_effective}' $site/latest | sed 's|.*/v||')

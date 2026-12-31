@@ -20,7 +20,7 @@ from collections.abc import Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from krabice import folders, mounts, network, nvidia, podman, settings, bundles, tools
+from krabice import folders, mounts, network, nvidia, podman, progress, settings, bundles, tools
 from krabice.common import (
     CONFIG, DATA, HOME, PACKAGE, RUNTIME, KrabiceError, data_folder, check_new_name, expand, listed, lock, settings_file, short, show, write_file,
 )
@@ -378,6 +378,11 @@ def container_options(name: str, values: settings.Settings) -> list[str]:
         options.append(f"--security-opt=seccomp={SYSTEM_CALLS}")
     if "unmask_proc_and_sys" in rules:
         options.append("--security-opt=unmask=ALL")
+    elif "allow_systemd" in rules:
+        options.append("--security-opt=unmask=/sys/fs/cgroup")
+    if "allow_systemd" in rules:  # programs find it with these, and Podman too. See `_start_systemd`
+        session = f"/run/user/{os.getuid()}"
+        options += ["--env", f"XDG_RUNTIME_DIR={session}", "--env", f"DBUS_SESSION_BUS_ADDRESS=unix:path={session}/bus"]
     if "add_tun_device" in rules:
         options.append("--device=/dev/net/tun")
     if "add_nvidia_devices" in rules:
@@ -901,6 +906,10 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
         zone = time_zone()
         variable, unclear = _zone_variable(name, zone)
         values.warnings += unclear
+        execute(name, "ln", "-sfn", f"/usr/share/zoneinfo/{zone if variable else 'Etc/UTC'}", "/etc/localtime", root=True,
+                why="The same time zone for programs that T3 doesn't start, such as a shell from podman exec")
+        if "allow_systemd" in tools.container_rules(values):
+            _start_systemd(name)
         execute(name, "krabice-start", stdin=environment(name, values) + variable, root=True, check="T3 couldn't be started.",
                 why="Everything is protected now, so T3 may start. The input is the agent's Git name, its sign-in, the time zone and other variables")
         _wait_for_t3(name, values["t3"]["port"], process)
@@ -909,6 +918,15 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
             values.warnings += _sync_ports(name, values, process)
     _remember_running(name, applied=_applied(values, process), rules=_rules(values, process), started=needs_restart(name, values),
                       zone=zone, folders=_access(values), first_folders=_access(values))
+
+
+def _start_systemd(name: str) -> None:
+    """Only once everything is protected, because it also starts services that the agent has set up before."""
+    script = (HERE / "systemd.sh").read_text()
+    execute(name, "sh", "-s", "groups", stdin=script, network=True, check="The control groups couldn't be prepared.",
+            why="Let the agent divide the krabice's memory and processor time among its programs, but not raise the limits. The input is krabice's script systemd.sh")
+    execute(name, "sh", "-s", "start", stdin=script, check="systemd couldn't be started.",
+            why="Start systemd for the agent's own services, without more rights. The input is the same script")
 
 
 def _back_up(name: str, values: settings.Settings) -> list[str]:
@@ -952,7 +970,21 @@ def _wait_for_t3(name: str, port: int, process: int) -> None:
         time.sleep(0.25)
         if not Path(f"/proc/{process}").exists():
             break
-    raise KrabiceError(f"T3 didn't start. Try again, and look inside the krabice with: krabice {name} shell")
+    raise KrabiceError(f"T3 didn't start.{_last_errors(name)}\n  Try again, and look inside the krabice with: krabice {name} shell")
+
+
+def _last_errors(name: str) -> str:
+    """What T3 said last, also when the krabice has ended already. The agent can write there too."""
+    log = data_folder(name) / "t3-errors.log"
+    if run("podman", "cp", f"{container(name)}:/tmp/t3-errors.log", log, why="Keep T3's own messages, to find the problem").returncode:
+        return ""
+    try:
+        lines = [progress.clean(line)[:300] for line in log.read_text(errors="replace").splitlines()]
+    except OSError:
+        return ""
+    if not (told := [line for line in lines if line.strip() and "token" not in line.lower()][-4:]):
+        return ""
+    return " Its last messages:\n    " + "\n    ".join(told) + f"\n  All of them: {short(log)}"
 
 
 def signed_in(name: str) -> bool:

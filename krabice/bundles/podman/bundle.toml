@@ -1,7 +1,7 @@
 name = "Podman"
 contents = "nested podman, podman-compose"
 after = "documents"
-packages = ["podman", "podman-compose", "uidmap", "passt", "aardvark-dns", "catatonit", "libcap2-bin"]
+packages = ["podman", "podman-compose", "uidmap", "passt", "aardvark-dns", "catatonit", "libcap2-bin", "systemd", "dbus-user-session"]
 script = "install.sh"
 sites = ["docker.io", "docker.com"]
 
@@ -10,3 +10,4 @@ allow_setuid_programs = true         # newuidmap gives nested containers their u
 allow_chroot_and_sethostname = true  # for unpacking images, and for the names of containers
 unmask_proc_and_sys = true           # each nested container mounts its own /proc
 add_tun_device = true                # the network of nested containers
+allow_systemd = true                 # limits and health checks of nested containers

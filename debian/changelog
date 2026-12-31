@@ -5,6 +5,16 @@ krabice (0.3.0) UNRELEASED; urgency=medium
     that.
   * Own bundles can do the same, with "add_nvidia_devices" under [container]
     and "mount_nvidia_driver".
+  * With the bundle "podman", nested containers can have limits of their own,
+    such as "--memory", their health checks run by themselves, and agents can
+    use "systemctl --user". It loosens one more restriction, so krabice asks
+    you again, and krabice with this bundle get a new container.
+  * Own bundles can do the same, with "allow_systemd" under [container].
+  * krabice works inside a krabice that has the bundle "podman".
+  * Every krabice gets a new container at its next start.
+  * If a bundle loosens more than you have agreed to, the question says so.
+  * Use the computer's time zone also in shells opened with "podman exec".
+  * Say why T3 doesn't start, instead of blaming the internet connection.
   * Work with Textual 6 and newer, which Debian forky has: own limits are saved
     again, and two quick Enters no longer close the page below a question.
 
