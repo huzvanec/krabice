@@ -16,7 +16,7 @@ from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
 real_sync_all = containers.sync_all
-HOME, PRIVATE = folders.HOME, list(folders.PRIVATE)  # the real ones, because every test gets a home of its own
+HOME, PRIVATE, STARTS_PROGRAMS = folders.HOME, list(folders.PRIVATE), list(folders.STARTS_PROGRAMS)  # the real ones, because every test gets a home of its own
 
 
 @pytest.fixture(autouse=True)
@@ -244,14 +244,20 @@ def test_folders(own_home):
     (own_home / "link").symlink_to(own_home / "code/touchpad")
     assert folders.check_folder(own_home / "link") == own_home / "code/touchpad"
     assert folders.starts_programs(own_home / ".config/niri") and not folders.starts_programs(own_home / "code")
+    assert {HOME / ".bashrc.d", HOME / ".nvm"} <= set(STARTS_PROGRAMS)
+    for allowed in ("code/touchpad/.github", "code/project.git"):
+        (own_home / allowed).mkdir()
+        assert folders.check_folder(own_home / allowed) == own_home / allowed
 
 
 @pytest.mark.parametrize("path", [
     "/", "/etc", "/etc/ssl", "/proc", "..", ".", ".ssh", ".config", ".config/krabice", ".local", ".local/share/krabice",
-    "sneaky", "code/../.ssh", "missing", "file",
+    "sneaky", "code/../.ssh", "missing", "file", "code/touchpad/.git", "code/touchpad/.git/hooks", "innocent",
 ])
 def test_refused_folders(own_home, path):
+    (own_home / "code/touchpad/.git/hooks").mkdir(parents=True)
     (own_home / "sneaky").symlink_to(own_home / ".ssh")
+    (own_home / "innocent").symlink_to(own_home / "code/touchpad/.git")
     (own_home / "file").write_text("x")
     with pytest.raises(KrabiceError):
         folders.check_folder(own_home / path)

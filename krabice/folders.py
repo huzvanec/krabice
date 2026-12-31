@@ -24,7 +24,7 @@ SYSTEM = [Path(part) for part in (
     "/run", "/sbin", "/sys", "/tmp", "/usr", "/var",
 )]
 # Files in here can start programs on the computer.
-STARTS_PROGRAMS = [HOME / part for part in (".config", ".local/bin", "bin", ".local/share/applications", ".vscode")]
+STARTS_PROGRAMS = [HOME / part for part in (".config", ".local/bin", "bin", ".local/share/applications", ".vscode", ".bashrc.d", ".nvm")]
 
 
 def overlaps(one: Path, other: Path) -> bool:
@@ -45,6 +45,8 @@ def check_folder(path: Path, system_too: bool = False) -> Path:
             f"{'Your home folder' if real == HOME else shown} would show the krabice all your files. "
             "Add only the project folder."
         )
+    if ".git" in real.parts:
+        raise KrabiceError(f"{shown} can't be added, because Git runs scripts from there on your computer.")
     for private in PRIVATE:
         if overlaps(real, private.resolve()):
             raise KrabiceError(
