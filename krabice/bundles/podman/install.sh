@@ -45,14 +45,3 @@ export BUILDAH_ISOLATION="${BUILDAH_ISOLATION:-chroot}"
 exec /usr/bin/podman "$@"
 EOF
 chmod 755 /usr/local/bin/podman
-
-about=/etc/krabice/about.md
-grep -qF 'You can run containers here' $about || cat >> $about <<'EOF'
-- You can run containers here with `podman`, `podman build` and `podman-compose`. There is no `docker`.
-  - All containers together can't use more than the memory limit above. A smaller limit for one container works, for example with `--memory`.
-  - The steps of `podman build` share this network, so ports that are used here are taken there too, such as T3's 3773.
-  - systemd runs here for your own services only: use `systemctl --user` and `systemd-run --user`. There is no journal, and plain `systemctl` doesn't work.
-  - If a container left files in a project that you can't delete, use `podman unshare rm -r FILE`.
-  - Images come from Docker Hub. If another registry is blocked, ask the owner to allow it, as for any site.
-  - Images and volumes fill the owner's disk. Remove what you don't need any more.
-EOF

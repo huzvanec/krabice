@@ -157,6 +157,12 @@ def variables(name: str, values) -> tuple[dict, list[str]]:
     return {key: str(value) for key, value in found.items()}, warnings
 
 
+def about(values) -> str:
+    """The instructions for agents, with what the chosen agents and bundles add."""
+    texts = [(podman.IMAGE_FOLDER / "about.md").read_text(), *(bundle.about for bundle in chosen(values))]
+    return "".join(f"{text.strip()}\n" for text in texts if text.strip())
+
+
 def home_files(values) -> dict:
     found = {}
     for bundle in chosen(values):

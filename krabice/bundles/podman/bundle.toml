@@ -4,6 +4,12 @@ after = "documents"
 packages = ["podman", "podman-compose", "uidmap", "passt", "aardvark-dns", "catatonit", "libcap2-bin", "systemd", "dbus-user-session"]
 script = "install.sh"
 sites = ["docker.io", "docker.com"]
+about = """
+- Run containers with `podman` and `podman-compose`. There is no `docker`.
+- Run services with `systemctl --user`. There is no journal.
+- If you can't delete files that a container made, use `podman unshare rm -r FILE`.
+- Remove images and volumes you no longer need.
+"""
 
 [container]
 allow_setuid_programs = true         # newuidmap gives nested containers their users

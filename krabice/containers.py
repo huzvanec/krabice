@@ -899,6 +899,10 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
         values.warnings += _back_up(name, values) if values["backup"] else []
         values.warnings += tools.variables(name, values)[1]
         _first_t3_settings(name)
+        # Only here, because a running krabice can use most new bundles only after a restart.
+        execute(name, "sh", "-c", "cat > /etc/krabice/about.md", stdin=tools.about(values), root=True,
+                why="Write krabice's instructions for the agents. The input is the instructions, with what the bundles add",
+                check="The agents' instructions couldn't be written.")
         values.warnings += prepare_t3(name, values)
         _set_idle(name, values)
         zone = time_zone()

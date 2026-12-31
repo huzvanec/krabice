@@ -44,6 +44,7 @@ def name(world):
         packages = ["hello"]
         script = "in.sh"
         env = { INSIDE = "yes" }
+        about = "- Use the inside."
         ''', in_sh=f'''
         id -u; echo "INSIDE=$INSIDE" > /etc/inside
         ls {world.work}/alpha/file && touch /etc/saw-project
@@ -143,6 +144,7 @@ def test_script_in_a_new_container_sees_nothing(world, name):
     run("podman", "rm", f"krabice-{name}")
     world.krabice(name, "open")
     assert world.agent(name, "cat /etc/inside; ls /etc/saw-project /etc/saw-logins").stdout == "INSIDE=yes\n"
+    assert world.agent(name, "tail -1 /etc/krabice/about.md; echo x >> /etc/krabice/about.md").stdout == "- Use the inside.\n"
 
 
 def test_script_cannot_change_other_bundles(world, name):
@@ -225,7 +227,7 @@ def test_removed_tools_are_gone(world, name):
     assert world.agent(name, "figlet x").returncode == 0
     world.krabice(name, "stop")
     world.krabice(name, "open")
-    assert world.agent(name, "figlet x; hello; cat /etc/inside").stdout == ""
+    assert world.agent(name, "figlet x; hello; cat /etc/inside; grep -F 'the inside.' /etc/krabice/about.md").stdout == ""
 
 
 def test_failing_bundle_keeps_the_old_container(world, name):

@@ -1761,19 +1761,28 @@ def test_podman_bundle_twice_in_the_same_container(tmp_path):
     text = text.replace("chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap", f"chmod u-s {tmp_path}/usr/bin/newuidmap {tmp_path}/usr/bin/newgidmap")
     text = text.replace("/proc/1", "/proc/self")
     text = text.replace("/usr/lib/dbus-1.0", f"{tmp_path}/usr/bin")
-    for folder in ("etc/krabice", "etc/containers", "usr/bin"):
+    for folder in ("etc/containers", "usr/bin"):
         (tmp_path / folder).mkdir(parents=True)
-    (tmp_path / "etc/krabice/about.md").write_text("# About\n")
     for program, mode in (("theirs", 0o4755), ("newuidmap", 0o4755), ("newgidmap", 0o4755), ("dbus-daemon-launch-helper", 0o4754)):
         (tmp_path / "usr/bin" / program).touch()
         (tmp_path / "usr/bin" / program).chmod(mode)
     for _ in range(2):
         done = subprocess.run(["sh", "-c", f"setcap() {{ echo \"$@\"; }}\n{text}"], capture_output=True, text=True)
         assert done.returncode == 0 and "cap_setuid=ep /usr/bin/newuidmap" in done.stdout, done.stderr
-    assert (tmp_path / "etc/krabice/about.md").read_text().count("You can run containers here") == 1
-    # and what another bundle brings keeps its rights
+    # what another bundle brings keeps its rights
     assert {path.name: oct(path.stat().st_mode & 0o7777) for path in (tmp_path / "usr/bin").iterdir()} == {"theirs": "0o4755", "newuidmap": "0o755", "newgidmap": "0o755",
                                                                                                              "dbus-daemon-launch-helper": "0o754"}
+
+
+def test_bundles_add_to_the_instructions_for_agents(one):
+    base = (containers.podman.IMAGE_FOLDER / "about.md").read_text()
+    one.bundle("")
+    assert tools.about(settings.load("touchpad")) == base
+    one.bundle('about = """\n- Use `vpn`.\n  - Twice.\n"""\n')
+    assert tools.about(settings.load("touchpad")) == base + "- Use `vpn`.\n  - Twice.\n"
+    one.bundle("about = ['no list']\n")
+    with pytest.raises(KrabiceError, match="about"):
+        tools.about(settings.load("touchpad"))
 
 
 def test_disk_space_also_of_private_files(monkeypatch, tmp_path):

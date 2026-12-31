@@ -36,6 +36,7 @@ class Bundle:
     path: list[str] = field(default_factory=list)      # folders with programs
     sites: list[str] = field(default_factory=list)     # what it needs. With the internet off, they open only if the owner allows them
     home: dict = field(default_factory=dict)  # files in the krabice's home: "skills", "about" or a file of the bundle
+    about: str = ""         # what agents should know, added to krabice's instructions for them
     agree: str = ""         # what the owner has to accept
     warning: str = ""       # what no longer works without it
     folder: dict = field(default_factory=dict)  # a folder the owner already has: places and help
@@ -94,7 +95,7 @@ class Bundle:
 
 
 KINDS = {"packages": list, "path": list, "sites": list, "env": dict, "home": dict, "folder": dict,
-         "source": dict, "container": dict, "contents": str, "after": str, "login": dict, "name": str, "script": str, "shared": str, "agree": str, "warning": str,
+         "source": dict, "container": dict, "contents": str, "after": str, "login": dict, "name": str, "script": str, "shared": str, "about": str, "agree": str, "warning": str,
          "mount_nvidia_driver": bool}
 
 
