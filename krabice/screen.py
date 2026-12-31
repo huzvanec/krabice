@@ -48,6 +48,7 @@ SelectionList > .selection-list--button-selected, SelectionList > .selection-lis
 Dialog { align: center middle; background: $background 60%; }
 #dialog { width: 80; max-width: 100%; height: auto; max-height: 100%; overflow-y: auto; scrollbar-size-vertical: 1; border: round $primary; padding: 1; background: $surface; }
 #dialog OptionList { height: auto; max-height: 13; }
+#dialog SelectionList { max-height: 46vh; }  /* scrolls by itself, so the question stays visible with many bundles */
 #dialog Input { margin: 0; }
 #question, #help { margin-bottom: 1; }
 #help { color: $text-muted; }

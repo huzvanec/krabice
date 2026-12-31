@@ -25,6 +25,17 @@ krabice (0.3.0) UNRELEASED; urgency=medium
   * The bundle "web" is now called Webdev, and also has Yarn, Bun and Deno. If
     you have it already, get them with "krabice update".
   * Webdev is no longer ticked at first in new krabice. Existing ones keep it.
+  * New bundle "build-tools": gcc, g++, make, cmake and pkg-config, for
+    libraries that have to be compiled.
+  * New bundle "ocr": Tesseract with English and Czech, Pandoc, ImageMagick,
+    Ghostscript, FFmpeg, rsvg-convert and Graphviz.
+  * The bundle "playwright" also has Playwright CLI with its own Chromium, so
+    agents can use a browser. If you have it already, get it with "krabice
+    update". The browsers of your projects are now in the shared downloads, so
+    each project has to download them once more: "npx playwright install".
+  * The bundle "documents" also has the fonts Carlito and Caladea, which are as
+    wide as Calibri and Cambria.
+  * Every krabice has shellcheck, yq and fdfind.
   * Work with Textual 6 and newer, which Debian forky has: own limits are saved
     again, and two quick Enters no longer close the page below a question.
   * Remove "Save as default for new krabice" from the T3 tab. It could copy

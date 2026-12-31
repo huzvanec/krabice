@@ -1,3 +1,4 @@
 name = "Documents"
-contents = "libreoffice (cli), poppler-utils, qpdf"
-packages = ["poppler-utils", "qpdf", "libreoffice-writer-nogui", "libreoffice-calc-nogui", "libreoffice-impress-nogui", "fonts-liberation"]
+contents = "libreoffice (cli), poppler-utils, qpdf, fonts"
+# Carlito and Caladea are as wide as Calibri and Cambria, and Liberation as Arial, Times New Roman and Courier New.
+packages = ["poppler-utils", "qpdf", "libreoffice-writer-nogui", "libreoffice-calc-nogui", "libreoffice-impress-nogui", "fonts-liberation", "fonts-crosextra-carlito", "fonts-crosextra-caladea"]
