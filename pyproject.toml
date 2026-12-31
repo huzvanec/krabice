@@ -1,6 +1,6 @@
 [project]
 name = "krabice"
-version = "0.3.0"
+version = "0.3.1"
 description = "A closed container for each project, in which AI agents work"
 readme = "README.md"
 license = "GPL-3.0-or-later"
