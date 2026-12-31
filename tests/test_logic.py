@@ -1572,6 +1572,22 @@ def test_internal_folders_are_shown(own_home, file, monkeypatch, capsys):
         assert all(path in shown for path in (*stopped, "~/docs")), shown
 
 
+def test_git_of_a_read_only_project_stays_read_only(own_home, file, monkeypatch):
+    """Also if a folder around it is writable. A writable folder inside it is protected as usual."""
+    file(FILE + "[[folders]]\npath = '~/code'\n[[folders]]\npath = '~/code/closed'\naccess = 'read'\n[[folders]]\npath = '~/code/closed/open'\n")
+    monkeypatch.setattr(containers, "HOME", own_home)
+    for project in ("code/touchpad", "code/closed", "code/closed/sub", "code/closed/open", "code/closed2"):
+        (own_home / project / ".git").mkdir(parents=True)
+    asked = []
+    monkeypatch.setattr(containers, "mount", lambda name, wanted, keep=(): asked.extend(wanted) or [])
+    values = settings.load("touchpad")
+    assert containers.connect_folders("touchpad", values, []) == []
+    git = {common.short(folder["path"]): folder["readonly"] for folder in asked if "/.git" in folder["path"]}
+    assert git == {f"~/code/{project}/.git{end}": bool(end) for project in ("touchpad", "closed/open", "closed2") for end in ("", "/hooks")}
+    assert not (own_home / "code/closed/.git/hooks").exists()
+    assert git == {common.short(path): readonly for path, readonly in containers._git_mounts(values, None).items()}  # what the owner sees
+
+
 def test_mounts_of_another_process():
     assert containers.mounts.mounted("/", os.getpid()) == containers.mounts.mounted("/")
     with pytest.raises(OSError):

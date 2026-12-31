@@ -323,9 +323,15 @@ def _git_mounts(values: settings.Settings, process: int | None) -> dict[str, boo
                     if mount["path"].endswith(("/.git", "/.git/hooks"))}
         except OSError:
             pass  # it has just stopped
-    return {str(path): path.name == "hooks" for folder in writable for project in folders.repositories(Path(folder))
+    return {str(path): path.name == "hooks" for folder in writable for project in _writable_projects(folder, values)
             if not (project / ".git/hooks").is_symlink() and (in_home(project) or not UNPROTECTED.search(str(project)))
             for path in (project / ".git", project / ".git/hooks")}
+
+
+def _writable_projects(folder: str, values: settings.Settings) -> list[Path]:
+    """The Git projects in a writable folder. Those in a read-only folder inside it need no mounts, which would be writable."""
+    closed = [other["path"] for other in values.folders if other["readonly"] and Path(other["path"]).is_relative_to(folder)]
+    return [project for project in folders.repositories(Path(folder)) if not any(project.is_relative_to(path) for path in closed)]
 
 
 UNPROTECTED = re.compile(r'[,:"\n]')  # Podman can't mount a path outside the home that has one of these
@@ -598,7 +604,8 @@ def connect_folders(name: str, values: settings.Settings, driver: list[dict] | N
         if folder["path"] not in bad:
             wanted.append(folder)
             if folder["path"] in chosen and not folder["readonly"]:
-                wanted += [{**place, "target": place["path"]} for place in folders.git_folders(Path(folder["path"]))]
+                wanted += [{**place, "target": place["path"]} for project in _writable_projects(folder["path"], values)
+                           for place in folders.protect_hooks(project)]
     unique = {folder["target"]: folder for folder in reversed(wanted)}  # what the owner chose comes first
     return [*bad.values(), *mount(name, list(unique.values()), keep)]
 

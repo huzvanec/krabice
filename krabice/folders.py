@@ -80,11 +80,6 @@ def repositories(folder: Path) -> list[Path]:
     return sorted(found)
 
 
-def git_folders(folder: Path) -> list[dict]:
-    """The mounts for all Git projects in a folder."""
-    return [place for project in repositories(folder) for place in protect_hooks(project)]
-
-
 def protect_hooks(project: Path) -> list[dict]:
     """Mounts that keep an agent from leaving a Git hook, which would run on the computer. The .git
     folder is mounted on itself, because the agent could rename it otherwise."""

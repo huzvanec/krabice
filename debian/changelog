@@ -36,6 +36,8 @@ krabice (0.3.0) UNRELEASED; urgency=medium
     ~/.local/share/krabice/backups/<krabice>/t3-*.tar.gz. Delete them by hand
     if you don't need them.
   * Say more clearly why a folder with private data can't be added.
+  * Keep the ".git" of a project read-only too, if you added the project as
+    read-only and a folder around it as writable. Agents could change it.
   * Show all folders that a krabice sees, also those that krabice mounts by
     itself, such as the shared downloads.
   * Say that a blocked site can still be reached by its IP address.
