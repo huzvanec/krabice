@@ -13,9 +13,10 @@ def test_real_agents(world):
     defaults = world.root / "config/krabice/config.toml"
     before = defaults.read_text()
     defaults.unlink()  # what a new user gets
-    name = world.new("agents", world.folder("alpha"))
+    name = world.new("agents", world.folder("alpha"), opened=False)
     defaults.write_text(before)
-    world.krabice(name, "bundle", "install", "web")
+    world.krabice(name, "bundle", "install", "web")  # before the start, because a running one finds the programs only after a restart
+    world.krabice(name, "open")
     assert "Claude Code isn't signed in" in world.krabice(name, "agent", "remove", "claude").text + world.krabice(name, "agent", "add", "claude").text
     assert world.agent(name, ". /run/krabice/env; node --version && npm --version && pnpm --version && uv --version && npx --version").returncode == 0
     assert world.agent(name, ". /run/krabice/env; npm install -g cowsay").returncode != 0
