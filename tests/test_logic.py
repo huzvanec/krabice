@@ -805,7 +805,7 @@ def test_files_of_the_nvidia_driver(computer, folder):
     (computer.place / "bin/nvidia-smi").symlink_to(computer.place / "real-smi")
     place = computer.place / folder
     assert nvidia.driver_files() == {
-        "libcuda.so.1": place / f"libcuda.so.{new}", "libnvidia-ml.so.1": place / f"libnvidia-ml.so.{new}",
+        "libcuda.so.1": place / f"libcuda.so.{new}", "libcuda.so": place / f"libcuda.so.{new}", "libnvidia-ml.so.1": place / f"libnvidia-ml.so.{new}",
         f"libnvidia-gpucomp.so.{new}": place / f"libnvidia-gpucomp.so.{new}", "nvidia-smi": computer.place / "real-smi"}
     assert computer.ran == ["ldconfig -p"]
 
@@ -837,24 +837,25 @@ def cuda(tmp_path, monkeypatch):
 
 def test_nvidia_driver_in_a_krabice(computer, cuda, monkeypatch, tmp_path):
     computer(devices=("nvidiactl", "nvidia0", "nvidia-uvm"), libraries=[("libcuda.so.1", "libc6,x86-64", LIB, "libcuda.so.595.104.02")])
-    library = {"path": f"{computer.place}/{LIB}/libcuda.so.595.104.02", "target": "/opt/krabice/cuda/libcuda.so.1", "readonly": True, "file": True}
-    assert containers._prepare_nvidia("touchpad", cuda) == [library]
+    libraries = [{"path": f"{computer.place}/{LIB}/libcuda.so.595.104.02", "target": f"/opt/krabice/cuda/{name}", "readonly": True, "file": True}
+                 for name in ("libcuda.so.1", "libcuda.so")]
+    assert containers._prepare_nvidia("touchpad", cuda) == libraries
     with monkeypatch.context() as patch:  # the start mounts what this check returns
         for place, name, value in ((containers, "new_rules", set()), (containers, "host_ports", {}), (tools, "fill", None),
                                    (containers, "connections", []), (containers.podman, "base_image", "")):
             patch.setattr(place, name, lambda *_, value=value, **__: value)
-        assert containers.check_start("touchpad", cuda) == [library]
+        assert containers.check_start("touchpad", cuda) == libraries
     assert tools.variables("touchpad", cuda)[0]["LD_LIBRARY_PATH"] == "/opt/krabice/cuda"
     monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path / "data")
     monkeypatch.setattr(containers, "mount", lambda name, wanted: asked.append(wanted) or [])
     asked, computer.ran[:] = [], []
-    assert containers.connect_folders("touchpad", cuda, [library]) == [] and library in asked[-1] and computer.ran == []
-    assert containers.connect_folders("touchpad", cuda) == [] and library in asked[-1]
-    assert containers.state("touchpad")["driver_places"] == ["cuda/libcuda.so.1"]
+    assert containers.connect_folders("touchpad", cuda, libraries) == [] and all(library in asked[-1] for library in libraries) and computer.ran == []
+    assert containers.connect_folders("touchpad", cuda) == [] and asked[-1] == asked[0]
+    assert containers.state("touchpad")["driver_places"] == ["cuda/libcuda.so", "cuda/libcuda.so.1"]
     # updated while the krabice runs: only that is missing, and the owner hears why
     (computer.place / "version").write_text("594\n")
     assert "restart of the computer" in containers.connect_folders("touchpad", cuda)[0]
-    assert asked[-1] == [folder for folder in asked[0] if folder != library]
+    assert asked[-1] == [folder for folder in asked[0] if folder not in libraries]
     with pytest.raises(KrabiceError, match="restart of the computer.*\n  To use “touchpad” without the graphics card: krabice touchpad bundle remove cuda"):
         containers._prepare_nvidia("touchpad", cuda)
     # the options never depend on the driver's files, so an update needs no new container

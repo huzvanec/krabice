@@ -70,6 +70,7 @@ def driver_files() -> dict[str, Path]:
             raise KrabiceError(f"NVIDIA's driver {version} runs, but its library for CUDA has another version. Usually the driver "
                                "was updated, and works again after a restart of the computer.")
         raise KrabiceError("NVIDIA's driver runs, but its library for CUDA isn't installed. In Debian it is the package libcuda1.")
+    found["libcuda.so"] = found["libcuda.so.1"]  # meant for compilers, but many programs ask for this name
     if program := shutil.which("nvidia-smi", path=podman.PATH):
         found["nvidia-smi"] = Path(program).resolve()
     return found

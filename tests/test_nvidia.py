@@ -56,6 +56,11 @@ def test_cuda(world, name):
     assert result.stdout == "works\n", result.stdout + result.stderr
 
 
+def test_both_names_of_the_library(world, name):
+    result = world.agent(name, as_t3(CUDA.replace("libcuda.so.1", "libcuda.so")))
+    assert result.stdout == "works\n", result.stdout + result.stderr
+
+
 def test_nvidia_smi(world, name):
     result = world.agent(name, as_t3("nvidia-smi -L; nvidia-smi --query-gpu=driver_version --format=csv,noheader"))
     assert "GPU 0: " in result.stdout, result.stdout + result.stderr
