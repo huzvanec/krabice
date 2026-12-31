@@ -351,8 +351,8 @@ class Folder(Dialog):
     def fill(self, highlight: Path | None = None) -> None:
         self.wrong("")
         try:
-            inside = sorted((path for path in self.place.iterdir() if path.is_dir() and not path.name.startswith(".")),
-                            key=lambda path: path.name.lower())
+            inside = sorted((path for path in self.place.iterdir() if path.is_dir()),
+                            key=lambda path: (path.name.startswith("."), path.name.lower()))  # hidden ones last
         except OSError as error:
             inside = []
             self.wrong(f"{short(self.place)} can't be opened: {error.strerror}.")

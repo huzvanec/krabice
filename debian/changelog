@@ -20,6 +20,7 @@ krabice (0.2.0) trixie; urgency=medium
     to delete a krabice, and the script of an own bundle before it runs.
   * Keep the newest backups after a change of the time zone, and show them in
     the right order.
+  * Show hidden folders too when you choose a folder on the screen.
   * Keep the browser's messages out of the terminal.
   * Don't leave a file "oom" behind when a krabice reaches its memory limit.
 
