@@ -9,7 +9,9 @@
 
 <p align="center">Let AI agents work on a project without permission prompts, and without access to the rest of your computer.</p>
 
-A krabice (Czech for “box”) is a closed container for one project. Agents can do what they want inside, and see only the folders you add. You talk to them in your browser, in [T3 Code](https://github.com/pingdotgg/t3code). If you like T3 Code, give it a star on GitHub.
+A krabice is a container for one project. Agents can do what they want inside, and see only the folders you mount. You chat with them in your browser (in [T3 Code](https://t3.codes/)).
+
+If you like T3 Code, give it a star [on GitHub](https://github.com/pingdotgg/t3code).
 
 ## Install
 
@@ -40,11 +42,12 @@ krabice update                              # newest versions of everything
 
 `krabice help` lists them all.
 
-## Before you rely on it
+## Read before use
 
 - **Agents can change or delete everything in the folders you add.** Push your work, or keep a copy elsewhere.
-- The internet is on at first, so an agent could send your project somewhere. Your computer and local network are closed.
-- A krabice stops by itself after an hour without use. Your files and conversations stay.
+- Internet access for krabice is enabled by default.
+- Your computer and local network are closed.
+- A krabice stops by itself after an hour idle.
 
 ## Documentation
 
@@ -56,7 +59,3 @@ krabice update                              # newest versions of everything
 - [Your own bundles, agents and skills](docs/own-bundles.md)
 - [Security](docs/security.md): what is protected, and what isn't
 - [Development](docs/development.md): building and tests
-
-## License
-
-Copyright (C) 2026 Jeme Studios. Free software under the [GNU GPL](LICENSE), version 3 or later, without any warranty. T3 Code, the agents and the other tools that krabice downloads have their own licenses.
