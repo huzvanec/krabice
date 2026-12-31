@@ -1332,6 +1332,17 @@ def test_mounts_of_another_process():
         containers.mounts.mounted("/", 2**22 + 1)
 
 
+def test_warning_after_a_blocked_name(monkeypatch, file, capsys):
+    file(FILE)
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    monkeypatch.setattr(containers, "sync", lambda name: [])
+    for words, warned in ((["blocked", "add", "example.com"], True), (["blocked", "add", "1.1.1.0/24"], False),
+                          (["blocked", "remove", "example.com"], False), (["allowed", "add", "example.org"], False)):
+        cli.dispatch(["touchpad", "net", *words])
+        assert ("This block may be bypassed" in capsys.readouterr().out) == warned, words
+
+
 VISIT = cli.Input.visit  # the real one, because `one` replaces it
 
 

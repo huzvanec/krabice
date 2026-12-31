@@ -11,7 +11,7 @@ from pathlib import Path
 from krabice import bundles, completion, containers, folders, help, network, nvidia, podman, settings, setup, tools, update
 from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, expand, listed, settings_file, short, show, size
 from krabice.pick import pick, tick
-from krabice.sites import covers, parse_site
+from krabice.sites import covers, is_address, parse_site
 
 
 class Input:
@@ -772,6 +772,8 @@ def net(name: str, given: Input) -> None:
         for needed, why in tools.needed_sites(settings.load(name)).items():
             if covers(site, needed):
                 given.tell(f"Careful: {why} needs {needed}, which is now blocked.")
+        if not is_address(site):
+            given.tell("\nThis block may be bypassed if the krabice is allowed to connect to the IP directly.")
 
 
 REMOVED = "It is really gone after the next restart, because “{}” then gets a new container without it."

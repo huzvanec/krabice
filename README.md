@@ -99,7 +99,7 @@ krabice website net blocked add example.com       # never reachable. This wins o
 ```
 
 - `github.com` in a list covers the site and all its subdomains.
-- Blocking a name isn't watertight, because a program that already knows the address can still use it. Blocking an address or a range is.
+- Names aren't watertight. A program that knows the IP address of a blocked site can still use it. Allowing a site opens its IP addresses on almost all ports, and other sites at the same IP address, which is common with large providers such as Cloudflare. Blocking an IP address or a range is watertight.
 - With all three ticks off, only the allowed list stays open, and what the chosen agents and bundles need. The screen shows those sites with the reason.
 - `169.254.1.2` is Podman's fixed address for this computer, the same in every krabice. The computer's usual address doesn't work there, because the krabice has the same one itself.
 - IPv6 is always closed.
