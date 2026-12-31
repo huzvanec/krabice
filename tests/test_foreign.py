@@ -6,6 +6,8 @@ from contextlib import contextmanager
 import pytest
 from conftest import run, wait_until
 
+from krabice import containers
+
 
 def get(port, host="127.0.0.1"):
     return run("curl", "-g", "-s", "-m", "4", f"http://{host}:{port}/hostname").stdout
@@ -28,6 +30,9 @@ def server(foreign, address, port):
     name = f"{foreign.containers[-1]}-web{port}"
     if ":" in address and not run("ip", "-6", "addr", "show", "scope", "global").stdout:
         pytest.skip("Podman publishes nothing at ::1 on a computer without an IPv6 address")
+    # Podman's network helper, pasta, may hold the port of the last container for a moment. Podman doesn't notice that
+    # for 0.0.0.0: pasta gets the port only for IPv6 then, and 127.0.0.1 never answers.
+    assert containers.port_becomes_free(port, 10), f"Port {port} is still used"
     made = run("podman", "run", "-d", "--name", name, "--hostname", "theirs", "--label", "krabice.test=1", "--stop-timeout", "0", "-w", "/etc",
                "-p", f"{address}:{port}:80", foreign.image, "python3", "-m", "http.server", "80", "--bind", "::")
     try:
