@@ -184,7 +184,7 @@ def test_button_in_t3(world, name):
 def test_time_zone_of_the_computer(world, name):
     for zone, offset in (("Asia/Tokyo", "+0900"), ("Etc/UTC", "+0000")):
         world.krabice(name, "restart", "--yes", env={"TZ": zone})
-        assert world.agent(name, ". /run/krabice/env && date +%z").stdout.strip() == offset
+        assert world.agent(name, "(. /run/krabice/env && date +%z); date +%z").stdout.split() == [offset, offset]  # in T3, and in a shell
         assert f"TZ={zone}" in world.agent(name, "cat /proc/$(pgrep -f 't3 serve' | head -1)/environ | tr '\\0' '\\n'").stdout
 
 

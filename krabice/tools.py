@@ -179,7 +179,8 @@ def set_network(name: str, rules: dict, extra: list[str] = (), why: str = "") ->
     text = network.firewall(rules, network.computer_addresses(), list(extra), network.known_addresses(listing))
     run(*nft, "-f", "-", stdin=text,
         why=f"{why or f'Limit what “{name}” can reach'}. The input is the network rules", check="The network rules couldn't be set.")
-    execute(name, "krabice-dns", stdin=network.resolver(rules, list(extra)), network=True,
+    # With “allow_systemd”, the agent can stop everything in its own control groups, so the name server isn't in one.
+    execute(name, "sh", "-c", "{ echo $$ > /sys/fs/cgroup/root/cgroup.procs; } 2>/dev/null; exec krabice-dns", stdin=network.resolver(rules, list(extra)), network=True,
             why=f"Start the name server of “{name}”. The input is the allowed and blocked sites",
             check="The krabice's DNS server couldn't be started.")
 

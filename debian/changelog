@@ -1,5 +1,7 @@
 krabice (0.3.0) UNRELEASED; urgency=medium
 
+  * Every krabice gets a new container at its next start. Files and
+    conversations stay, but changes made by hand in the root shell are lost.
   * "internet off" blocks everything. Until now, the sites that agents and
     bundles need stayed open. This also applies to your krabice that have it
     off already: Claude Code doesn't answer there until you allow its sites,
@@ -22,6 +24,15 @@ krabice (0.3.0) UNRELEASED; urgency=medium
     that.
   * Own bundles can do the same, with "add_nvidia_devices" under [container]
     and "mount_nvidia_driver".
+  * With the bundle "podman", nested containers can have limits of their own,
+    such as "--memory", their health checks run by themselves, and agents can
+    use "systemctl --user". It loosens one more restriction, so krabice asks
+    you again, and krabice with this bundle get a new container.
+  * Own bundles can do the same, with "allow_systemd" under [container].
+  * krabice works inside a krabice that has the bundle "podman".
+  * If a bundle loosens more than you have agreed to, the question says so.
+  * Use the computer's time zone also in shells opened with "podman exec".
+  * Say why T3 doesn't start, instead of blaming the internet connection.
   * The bundle "web" is now called Webdev, and also has Yarn, Bun and Deno. If
     you have it already, get them with "krabice update".
   * Webdev is no longer ticked at first in new krabice. Existing ones keep it.

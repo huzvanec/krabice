@@ -920,6 +920,7 @@ def test_version_is_the_same_everywhere():
 # ---------------------------------------------------------------- looser restrictions
 
 STRICT = ["--cap-drop=ALL", "--security-opt=no-new-privileges"]
+SESSION = ["--env", f"XDG_RUNTIME_DIR=/run/user/{os.getuid()}", "--env", f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{os.getuid()}/bus"]
 
 
 def options(*names):
@@ -937,7 +938,7 @@ def test_only_a_bundle_with_rules_loosens_the_container():
     looser = options("podman")
     assert [option for option in usual if option not in looser] == STRICT
     dropped, *others = [option for option in looser if option not in usual]
-    assert others == [f"--security-opt=seccomp={containers.SYSTEM_CALLS}", "--security-opt=unmask=ALL", "--device=/dev/net/tun", "/run/user:rw,mode=1777,size=64m"]
+    assert others == [f"--security-opt=seccomp={containers.SYSTEM_CALLS}", "--security-opt=unmask=ALL", *SESSION[1::2], "--device=/dev/net/tun", "/run/user:rw,mode=1777,size=64m"]
     names = dropped.partition("=")[2].split(",")
     assert len(set(names)) == 39 and not {"SETUID", "SETGID"} & set(names) and {"SYS_ADMIN", "NET_ADMIN"} < set(names)
     assert not any("cap-add" in option or "privileged" in option for option in looser)
@@ -950,6 +951,8 @@ def test_rules_of_own_bundles(tmp_path, monkeypatch):
     file.write_text("[container]\nadd_tun_device = true\nunmask_proc_and_sys = false\n")
     assert bundles.load("vpn").rules == {"add_tun_device"}
     assert [option for option in options("vpn") if option not in options()] == ["--device=/dev/net/tun", "/run/user:rw,mode=1777,size=64m"] and set(STRICT) < set(options("vpn"))
+    file.write_text("[container]\nallow_systemd = true\n")  # without the other rules, it opens only the control groups
+    assert [option for option in options("vpn") if option not in options()] == ["--security-opt=unmask=/sys/fs/cgroup", *SESSION[1::2], "/run/user:rw,mode=1777,size=64m"]
     for text, told in (("privileged = true", "“privileged” is unknown"), ("add_tun_device = 'yes'", "true or false")):
         file.write_text(f"[container]\n{text}\n")
         with pytest.raises(KrabiceError, match=told):
@@ -1756,10 +1759,11 @@ def test_podman_bundle_twice_in_the_same_container(tmp_path):
         (tmp_path / path[1:]).mkdir(parents=True, exist_ok=True)
     text = text.replace("chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap", f"chmod u-s {tmp_path}/usr/bin/newuidmap {tmp_path}/usr/bin/newgidmap")
     text = text.replace("/proc/1", "/proc/self")
+    text = text.replace("/usr/lib/dbus-1.0", f"{tmp_path}/usr/bin")
     for folder in ("etc/krabice", "etc/containers", "usr/bin"):
         (tmp_path / folder).mkdir(parents=True)
     (tmp_path / "etc/krabice/about.md").write_text("# About\n")
-    for program, mode in (("theirs", 0o4755), ("newuidmap", 0o4755), ("newgidmap", 0o4755)):
+    for program, mode in (("theirs", 0o4755), ("newuidmap", 0o4755), ("newgidmap", 0o4755), ("dbus-daemon-launch-helper", 0o4754)):
         (tmp_path / "usr/bin" / program).touch()
         (tmp_path / "usr/bin" / program).chmod(mode)
     for _ in range(2):
@@ -1767,7 +1771,8 @@ def test_podman_bundle_twice_in_the_same_container(tmp_path):
         assert done.returncode == 0 and "cap_setuid=ep /usr/bin/newuidmap" in done.stdout, done.stderr
     assert (tmp_path / "etc/krabice/about.md").read_text().count("You can run containers here") == 1
     # and what another bundle brings keeps its rights
-    assert {path.name: oct(path.stat().st_mode & 0o7777) for path in (tmp_path / "usr/bin").iterdir()} == {"theirs": "0o4755", "newuidmap": "0o755", "newgidmap": "0o755"}
+    assert {path.name: oct(path.stat().st_mode & 0o7777) for path in (tmp_path / "usr/bin").iterdir()} == {"theirs": "0o4755", "newuidmap": "0o755", "newgidmap": "0o755",
+                                                                                                             "dbus-daemon-launch-helper": "0o754"}
 
 
 def test_disk_space_also_of_private_files(monkeypatch, tmp_path):
@@ -1800,6 +1805,45 @@ def test_question_about_looser_rules_names_what_needs_them(one, tmp_path):
     for chosen, told in (([vpn], "^The bundle vpn loosens the"), ([robot], "^The agent Robot loosens the"), ([robot, vpn], "^The agent Robot and the bundle vpn loosen the")):
         with pytest.raises(KrabiceError, match=told):
             cli.allow_rules(chosen, given, "Use it?")
+
+
+def test_question_after_an_update_that_loosens_more(one, monkeypatch):
+    one.running = False
+    one.bundle("[container]\nadd_tun_device = true\n")
+    monkeypatch.setattr(containers, "start", lambda name, values: None)
+    cli.dispatch(["touchpad", "open", "--yes"])
+    one.bundle("[container]\nadd_tun_device = true\nallow_systemd = true\n")
+    with pytest.raises(KrabiceError, match="^The bundle vpn also needs allow_systemd. Allow it\\?"):
+        cli.dispatch(["touchpad", "restart"])
+    one.bundle("[container]\nadd_tun_device = true\nadd_nvidia_devices = true\n")  # another danger
+    with pytest.raises(KrabiceError, match="vulnerabilities in NVIDIA's driver"):
+        cli.dispatch(["touchpad", "restart"])
+
+
+@pytest.mark.parametrize("printed, told", [
+    ("STEP 12\nT3 Code 2.0.0 didn't start properly. It ended by itself.\nport 1 is in use\nT3 Code 2.0.0 couldn't be installed.\nError: building at STEP\n",
+     "The base couldn't be built:\n  T3 Code 2.0.0 didn't start properly. It ended by itself.\n  port 1 is in use\n  Details: "),
+    ("STEP 1\nError: no route\n", "The base couldn't be built:\n  Error: no route\n  Often it is the internet connection. Details: "),
+])
+def test_why_the_base_could_not_be_built(printed, told, tmp_path, monkeypatch):
+    for name, value in {"DATA": tmp_path, "_bases": lambda label: [], "_known_t3": lambda bases: [], "watch": lambda *_, **__: (1, printed)}.items():
+        monkeypatch.setattr(containers.podman, name, value)
+    monkeypatch.setattr(containers.podman.shutil, "disk_usage", lambda place: type("Disk", (), {"free": 9**12}))
+    with pytest.raises(KrabiceError) as error:
+        containers.podman._build_base()
+    assert str(error.value).startswith(told)
+
+
+def test_why_t3_did_not_start(tmp_path, monkeypatch):
+    log, found = tmp_path / "t3-errors.log", 0
+    monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path)
+    monkeypatch.setattr(containers, "run", lambda *_, **__: subprocess.CompletedProcess([], found))
+    assert containers._last_errors("touchpad") == ""  # nothing there
+    log.write_bytes(b"first\n\n/pair#token=secret\n\x1b[31mport\x07 is taken\xff\n")
+    text = containers._last_errors("touchpad")
+    assert text.startswith(" Its last messages:\n    first\n    port is taken�\n  All of them: ") and "secret" not in text
+    found = 1
+    assert containers._last_errors("touchpad") == ""
 
 
 def test_a_new_krabice_asks_only_about_rules_without_agreement(monkeypatch):

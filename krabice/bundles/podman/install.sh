@@ -24,26 +24,23 @@ chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap
 setcap cap_setuid=ep /usr/bin/newuidmap
 setcap cap_setgid=ep /usr/bin/newgidmap
 
-# There is no systemd here, and the control groups are read-only.
+# D-Bus brings a program that starts services of the whole system as root. There are none here.
+chmod u-s /usr/lib/dbus-1.0/dbus-daemon-launch-helper
+
+# systemd's journal doesn't run here.
 cat > /etc/containers/containers.conf <<'EOF'
 [containers]
-cgroups = "disabled"
 log_driver = "k8s-file"
 
 [engine]
-cgroup_manager = "cgroupfs"
+cgroup_manager = "systemd"
 events_logger = "file"
 EOF
 mkdir -p /etc/containers/registries.conf.d
 echo 'unqualified-search-registries = ["docker.io"]' > /etc/containers/registries.conf.d/krabice.conf
 
-# Podman notes there what runs. The notes must be gone after a restart, and /run/user is empty then.
 cat > /usr/local/bin/podman <<'EOF'
 #!/bin/sh
-if [ -z "$XDG_RUNTIME_DIR" ]; then
-  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-  mkdir -p -m 700 "$XDG_RUNTIME_DIR"
-fi
 export BUILDAH_ISOLATION="${BUILDAH_ISOLATION:-chroot}"
 exec /usr/bin/podman "$@"
 EOF
@@ -52,7 +49,9 @@ chmod 755 /usr/local/bin/podman
 about=/etc/krabice/about.md
 grep -qF 'You can run containers here' $about || cat >> $about <<'EOF'
 - You can run containers here with `podman`, `podman build` and `podman-compose`. There is no `docker`.
-  - Limits for one container, such as `--memory`, don't work, and health checks don't run by themselves. Run one with `podman healthcheck run NAME`.
+  - All containers together can't use more than the memory limit above. A smaller limit for one container works, for example with `--memory`.
+  - The steps of `podman build` share this network, so ports that are used here are taken there too, such as T3's 3773.
+  - systemd runs here for your own services only: use `systemctl --user` and `systemd-run --user`. There is no journal, and plain `systemctl` doesn't work.
   - If a container left files in a project that you can't delete, use `podman unshare rm -r FILE`.
   - Images come from Docker Hub. If another registry is blocked, ask the owner to allow it, as for any site.
   - Images and volumes fill the owner's disk. Remove what you don't need any more.

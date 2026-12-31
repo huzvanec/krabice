@@ -165,7 +165,7 @@ The questions and lists mark them with "added by you". One with the same name as
 
 With `mount_nvidia_driver = true`, a bundle's folder has the libraries of this computer's NVIDIA driver for computing, and `nvidia-smi`, all read-only. `krabice` looks for them at every start, so they always belong to the running driver. Programs find them with `LD_LIBRARY_PATH = "{shared}"` under `[env]`. Such a bundle can't have a `shared` folder too.
 
-A bundle that doesn't work with the usual restrictions can loosen some of them. `krabice` then asks you, and the krabice gets a new container at its next start. All other krabice stay as strict as before. These five rules exist, and all are off unless the bundle turns them on:
+A bundle that doesn't work with the usual restrictions can loosen some of them. `krabice` then asks you, and the krabice gets a new container at its next start. All other krabice stay as strict as before. These six rules exist, and all are off unless the bundle turns them on:
 
 ```toml
 [container]
@@ -174,6 +174,7 @@ allow_chroot_and_sethostname = true
 unmask_proc_and_sys = true
 add_tun_device = true
 add_nvidia_devices = true
+allow_systemd = true
 ```
 
 | Rule | What it changes in the krabice's container |
@@ -183,6 +184,7 @@ add_nvidia_devices = true
 | `unmask_proc_and_sys` | `/proc` and `/sys` are shown without Podman's masks |
 | `add_tun_device` | `/dev/net/tun` is there, for programs that make a network of their own |
 | `add_nvidia_devices` | `/dev/nvidiactl`, `/dev/nvidia-uvm` and `/dev/nvidia0` for each NVIDIA graphics card are there, for programs that compute on it |
+| `allow_systemd` | systemd runs for the agent's own services, with `systemctl --user` and D-Bus, and without more rights than the agent has. For that, the agent may divide the krabice's memory, processor time and processes among its programs, but can't raise the krabice's limits. The bundle needs the packages `systemd` and `dbus-user-session` |
 
 **Skills** for all krabice go to `~/.config/krabice/skills/<name>/SKILL.md`. Claude Code finds them in every krabice, and agents can't change them.
 
@@ -191,10 +193,12 @@ add_nvidia_devices = true
 After `krabice website bundle install podman` and a restart, agents can use `podman`, `podman build` and `podman-compose`. The krabice remains safe, but it's less protected against kernel vulnerabilities. The network rules apply to its containers too.
 
 - Images and volumes are in the krabice's home, on your disk. They stay when you remove the bundle. To delete them, run `podman system prune --all --volumes` in T3's terminal before that.
-- All containers share the memory limit of the krabice. Limits for single containers don't work, and neither do automatic health checks.
+- All containers share the memory limit of the krabice. Single ones can get a smaller limit, for example with `--memory`.
+- systemd runs for the agent's own services, so automatic health checks and `systemctl --user` work. A service that an agent has set up starts with the krabice.
 - Images come from Docker Hub. With `internet` off, allow it with `krabice website net allowed add podman`, and other registries by their names.
 - A container alone doesn't count as use, so the krabice can stop while one runs. Containers don't start again by themselves.
 - A container can leave files in your project that belong to another user. Delete them with `podman unshare rm -r <file>`, in T3's terminal or on your computer.
+- `krabice` itself also works there, for example to develop and test it. Install what it needs with `krabice website apt install python3-rich python3-textual python3-tomlkit`. The krabice inside needs a base of its own, which takes about 800 MB.
 
 ### NVIDIA graphics cards
 
