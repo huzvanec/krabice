@@ -120,8 +120,8 @@ class World:
             (path / file).write_text(text)
         return path
 
-    def krabice(self, *words, ok=True, env=None, stdin=""):
-        result = run(sys.executable, "-B", SOURCE / "bin/krabice", *words, env={**self.env, **(env or {})}, stdin=stdin, cwd=self.work)
+    def krabice(self, *words, ok=True, env=None, stdin="", timeout=100):
+        result = run(sys.executable, "-B", SOURCE / "bin/krabice", *words, env={**self.env, **(env or {})}, stdin=stdin, timeout=timeout, cwd=self.work)
         result.text = re.sub(r"token=[\w-]+", "token=…", result.stdout + result.stderr)
         assert "Traceback" not in result.text, result.text
         lines = result.stderr.splitlines()

@@ -7,7 +7,7 @@ import pytest
 def name(world):
     name = world.new("bundles", world.folder("bundles"), opened=False)
     for key in ("build-tools", "ocr", "documents", "playwright"):
-        world.krabice(name, "bundle", "install", key)
+        world.krabice(name, "bundle", "install", key, "--yes", timeout=600)  # large downloads
     world.krabice(name, "open")
     return name
 
@@ -25,7 +25,7 @@ def test_small_tools_are_always_there(world, name):
 
 def test_build_tools(world, name):
     assert works(world, name, """
-        echo '#include <iostream>\nint main() { std::cout << "compiled\\\\n"; }' > main.cpp
+        echo '#include <iostream>\nint main() { std::cout << "compiled\\n"; }' > main.cpp
         printf 'cmake_minimum_required(VERSION 3.20)\nproject(x CXX)\nadd_executable(x main.cpp)\n' > CMakeLists.txt
         cmake -B build >/dev/null; make -C build >/dev/null; build/x; pkg-config --version >/dev/null""") == "compiled\n"
 
