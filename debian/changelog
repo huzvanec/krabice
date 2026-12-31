@@ -1,78 +1,42 @@
-krabice (0.3.0) UNRELEASED; urgency=medium
+krabice (0.3.0) trixie; urgency=medium
 
   * Every krabice gets a new container at its next start. Files and
     conversations stay, but changes made by hand in the root shell are lost.
-  * "internet off" blocks everything. Until now, the sites that agents and
-    bundles need stayed open. This also applies to your krabice that have it
-    off already: Claude Code doesn't answer there until you allow its sites,
-    with "krabice <name> net allowed add claude" or on the screen.
-  * With the internet off, the tab "Network" and the questions for a new
-    krabice have a tick for each agent, each bundle and each of their sites.
-  * "net" shows which needed sites are blocked. "net allowed" takes several
-    sites, and names of agents and bundles.
-  * New agents, bundles and their updates never open a site without asking,
-    and neither does an installation from Debian.
-  * Close connections that are already open too, when "internet", "computer" or
-    "local" is turned off or a site is no longer allowed. Until now, they
-    went on.
-  * Say that connections to a site that gets blocked by its name go on until a
-    restart.
-  * Tell programs at once when their connection is closed, instead of letting
-    them hang.
-  * New bundle "nvidia": programs in a krabice can compute on an NVIDIA
-    graphics card with CUDA. It loosens a restriction, so krabice asks before
-    that.
-  * Own bundles can do the same, with "add_nvidia_devices" under [container]
-    and "mount_nvidia_driver".
-  * With the bundle "podman", nested containers can have limits of their own,
-    such as "--memory", their health checks run by themselves, and agents can
-    use "systemctl --user". It loosens one more restriction, so krabice asks
-    you again, and krabice with this bundle get a new container.
-  * Own bundles can do the same, with "allow_systemd" under [container].
-  * Own bundles can tell agents how to use them, with "about".
-  * krabice works inside a krabice that has the bundle "podman".
-  * If a bundle loosens more than you have agreed to, the question says so.
-  * Use the computer's time zone also in shells opened with "podman exec".
-  * Say why T3 doesn't start, instead of blaming the internet connection.
-  * The bundle "web" is now called Webdev, and also has Yarn, Bun and Deno. If
-    you have it already, get them with "krabice update".
-  * Webdev is no longer ticked at first in new krabice. Existing ones keep it.
-  * New bundle "build-tools": gcc, g++, make, cmake and pkg-config, for
-    libraries that have to be compiled.
-  * New bundle "ocr": Tesseract with English and Czech, Pandoc, ImageMagick,
-    Ghostscript, FFmpeg, rsvg-convert and Graphviz.
-  * The bundle "playwright" also has Playwright CLI with its own Chromium, so
-    agents can use a browser. If you have it already, get it with "krabice
-    update". The browsers of your projects are now in the shared downloads, so
-    each project has to download them once more: "npx playwright install".
-  * The bundle "documents" also has the fonts Carlito and Caladea, which are as
-    wide as Calibri and Cambria.
-  * Every krabice has shellcheck, yq and fdfind.
-  * Work with Textual 6 and newer, which Debian forky has: own limits are saved
-    again, and two quick Enters no longer close the page below a question.
-  * Show commands in blue, changed files in green and deleted ones in red
-    instead of everything in dark gray, with shorter messages that say what is
-    done.
-  * Remove "Save as default for new krabice" from the T3 tab. It could copy
-    logins and commands from one krabice into others.
-  * Show hidden folders too when you choose a folder on the screen.
-  * Refuse the folder ".git" of a project, because Git runs scripts from there
-    on your computer. Ask before "~/.bashrc.d" and "~/.nvm" are added.
-  * Turn off Claude Code's artifacts, the pages that Claude can publish on
-    claude.ai without being asked. A krabice that runs needs a restart.
-  * "delete" also deletes T3's conversations that were saved before updates.
-    Those of krabice that you deleted earlier are still there, as
-    ~/.local/share/krabice/backups/<krabice>/t3-*.tar.gz. Delete them by hand
-    if you don't need them.
-  * Say more clearly why a folder with private data can't be added.
-  * Keep the ".git" of a project read-only too, if you added the project as
-    read-only and a folder around it as writable. Agents could change it.
-  * Show all folders that a krabice sees, also those that krabice mounts by
-    itself, such as the shared downloads.
-  * Say that a blocked site can still be reached by its IP address.
-  * Warn after signing out of an agent that the token is still valid.
+  * "internet off" now also blocks the sites that agents and bundles need.
+    Allow them on the screen, or with "krabice <name> net allowed add claude".
+  * Network changes also end open connections, except to a site that you block
+    by its name while the internet is on.
+  * New bundles: "nvidia" for CUDA on an NVIDIA graphics card, "build-tools"
+    with gcc, make and cmake, and "ocr" with Tesseract, Pandoc, ImageMagick
+    and FFmpeg.
+  * "web" is now called Webdev, also has Yarn, Bun and Deno, and is no longer
+    ticked at first. If you have it already, run "krabice update".
+  * "playwright" also has Playwright CLI with Chromium, so agents can use a
+    browser. If you have it already, run "krabice update". Projects have to
+    download their browsers once more, with "npx playwright install".
+  * "podman" also has limits and health checks for single containers, and
+    "systemctl --user". It loosens one more restriction, so krabice asks again.
+  * "documents" also has fonts as wide as Calibri and Cambria, and every
+    krabice has shellcheck, yq and fdfind.
+  * Own bundles can use "about", "allow_systemd", "add_nvidia_devices" and
+    "mount_nvidia_driver".
+  * Refuse ".git" folders, ask before "~/.bashrc.d" and "~/.nvm", and keep the
+    ".git" of a read-only project read-only inside a writable folder.
+  * Turn off Claude Code's artifacts, which Claude can publish on claude.ai
+    without being asked.
+  * "delete" also deletes T3's saved conversations. Those of krabice that you
+    deleted earlier are still in ~/.local/share/krabice/backups.
+  * Remove "Save as default for new krabice", which could copy logins into
+    other krabice.
+  * Show hidden folders when you choose one, and list the folders that krabice
+    mounts by itself.
+  * Show what krabice does in colours and with shorter messages.
+  * Warn that a site blocked by its name can still be reached by its IP
+    address, and that a token stays valid after signing out.
+  * Say more clearly why T3 doesn't start or a folder is refused.
+  * Work with Textual 6 and newer.
 
- -- Jeme Studios <studios@jeme.cz>  Wed, 30 Dec 2026 23:24:48 +0000
+ -- Jeme Studios <studios@jeme.cz>  Thu, 31 Dec 2026 17:21:54 +0000
 
 krabice (0.2.0) trixie; urgency=medium
 
