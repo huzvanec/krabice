@@ -38,7 +38,7 @@ def update_one(name: str, image: str) -> bool:
     """Start the krabice in a new container from this base. If that fails, it goes back to the old one."""
     with lock(name):
         values, info = settings.load_working(name), podman.inspect(name)
-        if not info and not leftover(name, "old", "Did an interrupted command leave an old container?"):
+        if not info and not leftover(name, "old", f"Check for an old container of “{name}”"):
             return False
         was_open = containers.is_open(name, info)
         containers.check_start(name, values)  # if this fails, it keeps running

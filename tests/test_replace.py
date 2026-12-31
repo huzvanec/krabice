@@ -14,7 +14,7 @@ OPEN = """
 try: containers.open_krabice({name!r}, link=False)
 except containers.KrabiceError as error: print(error)
 """
-# The process ends right before the step whose reason has this text, as if the computer crashed.
+# The process ends right before the step whose message has this text, as if the computer crashed.
 CRASH = """
 import os
 def crashing(function):
@@ -161,7 +161,7 @@ def test_changed_setting_whose_start_fails(world, name):
     assert answers(world, name) and kept(world, name)[0] != before[0]
 
 
-@pytest.mark.parametrize("text", ["Keep the old container until", "Give it its final name", "T3 waits until everything", "T3 may start", "so the old one can go"])
+@pytest.mark.parametrize("text", ["Set the old container aside", "its final name", "Start “", "Let T3 start", "Remove the old container"])
 def test_interrupted_replacement(world, name, text):
     world.krabice(name, "stop")
     before = kept(world, name)
@@ -170,13 +170,13 @@ def test_interrupted_replacement(world, name, text):
     assert done.returncode == 9, done.stdout + done.stderr
     world.krabice(name, "open")
     assert answers(world, name) and kept(world, name)[0] != before[0]
-    if text == "so the old one can go":  # T3 has started and runs, so the next start tidies up
+    if text == "Remove the old container":  # T3 has started and runs, so the next start tidies up
         world.krabice(name, "stop")
         world.krabice(name, "open")
     assert nothing_left(world, name)
 
 
-@pytest.mark.parametrize("text", ["", "Remove it", "Bring back T3's conversations", "Remember what the old container", "Go back to the old container"])
+@pytest.mark.parametrize("text", ["", "in which T3 didn't start", "Unpack the backup", "Restore the notes", "Go back to the old container"])
 def test_interrupted_new_recipe(world, name, base, text):
     """The computer crashes while the new T3 converts the data, and maybe again while krabice goes back."""
     world.krabice(name, "open")
@@ -202,7 +202,7 @@ def test_interrupted_twice_with_another_setting(world, name):
     world.krabice(name, "stop")
     for _ in range(2):
         change_port(world, name)
-        assert python(world, CRASH.format(text="T3 waits until everything") + OPEN.format(name=name)).returncode == 9
+        assert python(world, CRASH.format(text="Start “") + OPEN.format(name=name)).returncode == 9
     world.krabice(name, "open")
     assert answers(world, name) and nothing_left(world, name)
 
@@ -210,7 +210,7 @@ def test_interrupted_twice_with_another_setting(world, name):
 def test_update_after_an_interrupted_replacement(world, name):
     world.krabice(name, "stop")
     change_port(world, name)
-    assert python(world, CRASH.format(text="Give it its final name") + OPEN.format(name=name)).returncode == 9
+    assert python(world, CRASH.format(text="its final name") + OPEN.format(name=name)).returncode == 9
     done = python(world, f"print(update.update_one({name!r}, podman.base_image()))")
     assert done.stdout.endswith("True\n"), done.stdout + done.stderr
     assert nothing_left(world, name) and not world.running(name)
@@ -230,6 +230,6 @@ def test_software_installed_after_a_changed_setting(world, name):
 def test_delete_removes_all_containers(world, name):
     world.krabice(name, "stop")
     change_port(world, name)
-    assert python(world, CRASH.format(text="T3 waits until everything") + OPEN.format(name=name)).returncode == 9
+    assert python(world, CRASH.format(text="Start “") + OPEN.format(name=name)).returncode == 9
     world.krabice(name, "delete", "--yes")
     assert name not in run("podman", "ps", "-a", "--format", "{{.Names}}").stdout

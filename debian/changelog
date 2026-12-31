@@ -50,6 +50,9 @@ krabice (0.3.0) UNRELEASED; urgency=medium
   * Every krabice has shellcheck, yq and fdfind.
   * Work with Textual 6 and newer, which Debian forky has: own limits are saved
     again, and two quick Enters no longer close the page below a question.
+  * Show commands in blue, changed files in green and deleted ones in red
+    instead of everything in dark gray, with shorter messages that say what is
+    done.
   * Remove "Save as default for new krabice" from the T3 tab. It could copy
     logins and commands from one krabice into others.
   * Show hidden folders too when you choose a folder on the screen.

@@ -54,13 +54,13 @@ def state(name: str) -> dict:
         return {}
 
 
-NOTES = {"installed": "which software its container has", "backups": "which commits are backed up", "projects": "which projects T3 knows",
-         "t3_settings": "that T3 got its first settings", "t3_name": "T3's name", "t3_theme": "T3's theme",
-         "outside_git": "which Git projects outside your home it protects",
-         "container_rules": "which looser restrictions you agreed to",
-         "closed_sites": "which blocked sites you know about",
-         "driver_places": "where files of the NVIDIA driver appear in it",
-         "replaced": "whether it may have to go back to its old container"}
+NOTES = {"installed": "installed software", "backups": "backed up commits", "projects": "projects in T3",
+         "t3_settings": "first settings of T3", "t3_name": "T3's name", "t3_theme": "T3's theme",
+         "outside_git": "protected Git projects outside your home",
+         "container_rules": "restrictions you agreed to loosen",
+         "closed_sites": "blocked sites you know about",
+         "driver_places": "places for files of the NVIDIA driver",
+         "replaced": "state of the old container"}
 
 
 def note(name: str, **changes) -> None:
@@ -69,14 +69,14 @@ def note(name: str, **changes) -> None:
     if any(before.get(key) != value for key, value in changes.items()):
         after = {key: value for key, value in {**before, **changes}.items() if value is not None}
         write_file(data_folder(name) / "state.json", json.dumps(after),
-                   f"Remember about “{name}”: {', '.join(NOTES[key] for key in changes)}")
+                   f"Save notes about “{name}”: {', '.join(NOTES[key] for key in changes)}")
 
 
 def is_open(name: str, info: dict | None) -> bool:
     """Running, with folders and network rules in place and T3 allowed to start. A new container whose first
     start was interrupted doesn't count, so the next command starts it again and checks it."""
     return bool(info and info["State"]["Running"]) and "replaced" not in state(name) and execute(
-        name, "test", "-e", "/run/krabice/start", why="Is it protected and ready, or was it only started with Podman?").returncode == 0
+        name, "test", "-e", "/run/krabice/start", why=f"Check if “{name}” has started completely").returncode == 0
 
 
 def address(name: str, port: int) -> str:
@@ -166,7 +166,7 @@ def overview(disk: bool = True) -> list[dict]:
 def _disk(name: str) -> int:
     # Nested containers have private files of other users. Not in `podman unshare`, because the projects are connected there.
     result = run("unshare", "--user", "--map-auto", "--map-root-user", "--mount", "du", "-skx", "--total", home(name), t3_data(name),
-                 why=f"How much space does “{name}” use?")
+                 why=f"Measure the disk space of “{name}”")
     return int(result.stdout.splitlines()[-1].split()[0]) * 1024 if result.stdout else 0
 
 
@@ -277,12 +277,12 @@ def create(name: str, folder: Path | None, network_options: dict, idle: str, git
             values["folders"] = [{"path": short(folders.check_folder(folder)), "access": "write"}]
         text = settings.new_document(values)
         settings.check(settings.parse(text, name), name)
-        for path, why in ((data_folder(name), f"Everything that belongs only to “{name}”"),
-                          (home(name), "The agents' own home folder. It isn't yours"),
-                          (t3_data(name), "T3's conversations, settings and project copies")):
+        for path, why in ((data_folder(name), f"Create the data folder of “{name}”"),
+                          (home(name), "Create the home folder of the agents"),
+                          (t3_data(name), "Create the data folder of T3")):
             show(why, f"> create {short(path)}")
             path.mkdir(parents=True, mode=0o700)
-        write_file(settings_file(name), text, f"The settings of “{name}”. You can edit this file")
+        write_file(settings_file(name), text, f"Save the settings of “{name}”")
         settings.remember(name)
     podman.base_image()
 
@@ -383,7 +383,7 @@ def _write_system_calls() -> None:
         raise KrabiceError(f"Podman's list of allowed system calls is missing: {PODMANS_SYSTEM_CALLS[-1]}. "
                            "Install it with: sudo apt install golang-github-containers-common")
     text = json.dumps(allow_system_calls(json.loads(usual.read_text()), ["chroot", "sethostname"]))
-    write_file(SYSTEM_CALLS, text, f"What programs may ask the kernel for: {usual}, and also chroot and sethostname")
+    write_file(SYSTEM_CALLS, text, f"Save the allowed system calls: {usual}, plus chroot and sethostname")
 
 
 def container_options(name: str, values: settings.Settings) -> list[str]:
@@ -465,33 +465,33 @@ def ensure_container(name: str, values: settings.Settings, image: str = "") -> d
     # Another base may have a newer T3, so only an update or a new recipe changes it.
     base = image or (present if present and podman.has_base(present) else podman.base_image())
     fresh, backup = f"{name}.new", ""
-    if leftover(name, "new", "Is there a half-made container from an earlier try?"):
-        run("podman", "rm", "--force", "--time", "0", container(fresh), why="Remove it and start again", check="A half-made container couldn't be removed.")
+    if leftover(name, "new", f"Check for a half-made container of “{name}”"):
+        run("podman", "rm", "--force", "--time", "0", container(fresh), why=f"Remove the half-made container of “{name}”", check="A half-made container couldn't be removed.")
     if "allow_chroot_and_sethostname" in tools.container_rules(values):
         _write_system_calls()
     run("podman", "create", "--name", container(fresh), "--label", f"krabice.options={fingerprint(options)}", *options, base,
-        why=f"Create the container of “{name}”. It can't do more than these options allow", check="The container couldn't be created.")
+        why=f"Create the container of “{name}”", check="The container couldn't be created.")
     try:
         if any(wanted.values()):
             mount(name, [])
-            run("podman", "start", container(fresh), why="Start it to install its software. It sees no project and no sign-in yet",
+            run("podman", "start", container(fresh), why="Start the new container to install software",
                 check="The container couldn't be started.")
             _open_debian(fresh, values, wanted)
             tools.install(fresh, wanted, values)
-            run("podman", "stop", "--time", "2", container(fresh), why="Everything is installed", check="The container couldn't be stopped.")
+            run("podman", "stop", "--time", "2", container(fresh), why="Stop the new container", check="The container couldn't be stopped.")
         if info and (image or info["ImageName"] != base):
             backup = tools.back_up_t3(name, t3_data(name)).name
     except BaseException as error:
-        run("podman", "rm", "--force", "--time", "0", container(fresh), why="That didn't work, so remove the half-made container")
+        run("podman", "rm", "--force", "--time", "0", container(fresh), why=f"Remove the half-made container of “{name}”")
         if isinstance(error, KrabiceError) and info:
             raise KrabiceError(str(error) + _way_back(new_recipe, image)) from None
         raise
     if info:
         _remove_old_container(name)  # its name is needed now
         note(name, replaced={"state": state(name), "backup": backup, "new_recipe": new_recipe})
-        run("podman", "rename", container(name), container(f"{name}.old"), why="Keep the old container until T3 has started in the new one",
+        run("podman", "rename", container(name), container(f"{name}.old"), why="Set the old container aside",
             check="The old container couldn't be renamed.")
-    run("podman", "rename", container(fresh), container(name), why="The new container is ready. Give it its final name",
+    run("podman", "rename", container(fresh), container(name), why="Give the new container its final name",
         check="The new container couldn't be renamed.")
     note(name, installed={"id": podman.inspect(name)["Id"], **wanted})
     return {kind: [] for kind in wanted}
@@ -511,7 +511,7 @@ def _finish_interrupted(name: str, values: settings.Settings, image: str) -> dic
     info, replaced = podman.inspect(name), state(name).get("replaced")
     if info and not replaced:
         return info
-    if not leftover(name, "old", "Is there an old container from an interrupted command?"):
+    if not leftover(name, "old", f"Check for an old container of “{name}”"):
         note(name, replaced=None)  # it ended before anything was replaced
         return info
     if info and not image and _fits(name, values, info):
@@ -522,12 +522,12 @@ def _finish_interrupted(name: str, values: settings.Settings, image: str) -> dic
 
 def _go_back(name: str) -> None:
     """Bring back the old container, with its T3 data and its notes. After a crash this can be done again from the start."""
-    run("podman", "rm", "--force", "--time", "0", container(name), why=f"T3 never started in the new container of “{name}”. Remove it",
+    run("podman", "rm", "--force", "--time", "0", container(name), why=f"Remove the new container of “{name}”, in which T3 didn't start",
         check="The new container couldn't be removed.")
     if replaced := state(name).get("replaced"):
         if replaced["backup"]:
             tools.restore_t3(tools.BACKUPS / name / replaced["backup"], t3_data(name))
-        write_file(data_folder(name) / "state.json", json.dumps(replaced["state"]), f"Remember what the old container of “{name}” has")
+        write_file(data_folder(name) / "state.json", json.dumps(replaced["state"]), f"Restore the notes about the old container of “{name}”")
     run("podman", "rename", container(f"{name}.old"), container(name), why="Go back to the old container",
         check="The old container couldn't be renamed back.")
 
@@ -540,7 +540,7 @@ def _or_go_back(name: str, image: str):
     except BaseException as error:
         _stop(name)
         replaced = state(name).get("replaced")
-        if not replaced or not leftover(name, "old", "Is the old container still there?"):
+        if not replaced or not leftover(name, "old", f"Check for an old container of “{name}”"):
             raise
         _go_back(name)
         if isinstance(error, KrabiceError):
@@ -560,8 +560,8 @@ def _keep_new_container(name: str, image: str) -> None:
 
 
 def _remove_old_container(name: str) -> None:
-    if leftover(name, "old", "Is there an old container that isn't needed any more?"):
-        run("podman", "rm", "--force", "--time", "0", container(f"{name}.old"), why=f"“{name}” works with a newer container, so the old one can go")
+    if leftover(name, "old", f"Check for an old container of “{name}”"):
+        run("podman", "rm", "--force", "--time", "0", container(f"{name}.old"), why=f"Remove the old container of “{name}”")
 
 
 def check_folders(values: settings.Settings) -> dict[str, str]:
@@ -580,10 +580,10 @@ def check_folders(values: settings.Settings) -> dict[str, str]:
 
 def mount(name: str, wanted: list[dict], keep: list[str] = ()) -> list[str]:
     """Make these the only folders and files connected to the krabice. What is connected at the places in `keep` stays too."""
-    tools.make(tools_hub(name), f"“{name}” sees its tools and skills in this folder")
+    tools.make(tools_hub(name), f"Create the folder for tools and skills of “{name}”")
     hubs = [(home(name), HOME, own_folders(name)), (tools_hub(name), bundles.INSIDE, [])]
-    what = "folders, and the files of the NVIDIA driver," if any(folder.get("file") for folder in wanted) else "folders"
-    why = f"Connect exactly these {what} to “{name}”" if wanted else f"Disconnect all folders of “{name}”"
+    what = "folders and files of the NVIDIA driver" if any(folder.get("file") for folder in wanted) else "folders"
+    why = f"Connect {what} to “{name}”" if wanted else f"Disconnect all folders from “{name}”"
     return podman.in_podman(HERE / "mounts.py", why=why, request={"hubs": [
         {"hub": str(hub), "seen_as": str(place), "own": own,
          "folders": [folder for folder in wanted if Path(folder["target"]).is_relative_to(place)],
@@ -649,7 +649,7 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
     with _or_go_back(name, image):
         missing = ensure_container(name, values, image)
         _set_memory(name, values)
-        run("podman", "start", container(name), why=f"Start “{name}”. T3 waits until everything is in place", check="The container couldn't be started.")
+        run("podman", "start", container(name), why=f"Start “{name}”", check="The container couldn't be started.")
         if any(missing.values()):  # before the krabice can see folders and logins
             _open_debian(name, values, missing)
             try:
@@ -711,7 +711,7 @@ def _delete_empty_file(hub: Path, place: str) -> None:
     try:
         status = os.stat(file, dir_fd=opened, follow_symlinks=False)
         if stat.S_ISREG(status.st_mode) and not status.st_size:
-            show("A place for a file of the NVIDIA driver that isn't needed any more. It is empty", f"> delete {short(hub / place)}")
+            show("Delete an unused placeholder for a file of the NVIDIA driver", f"> delete {short(hub / place)}")
             os.unlink(file, dir_fd=opened)
     except FileNotFoundError:
         pass
@@ -725,7 +725,7 @@ def _open_debian(name: str, values: settings.Settings, what: dict) -> None:
         tools.set_network(name, values["network"])
     else:
         tools.set_network(name, values["network"], tools.install_sites(**what),
-                          f"The internet is off for “{name}”. Allow the servers of these packages while they are installed")
+                          f"Allow the package servers for “{name}”")
 
 
 def _folder_problem(name: str, problems) -> KrabiceError:
@@ -788,7 +788,7 @@ def _zone_variable(name: str, zone: str) -> tuple[str, list[str]]:
     """The line that gives T3 and its agents this time zone, and warnings. Programs take an unknown one for UTC without a word."""
     if not zone:
         return "", [f"This computer's time zone isn't clear, so “{name}” uses UTC. Set it with: timedatectl set-timezone <zone>"]
-    if execute(name, "test", "-f", f"/usr/share/zoneinfo/{zone}", why=f"Does “{name}” know this computer's time zone, {zone}?").returncode:
+    if execute(name, "test", "-f", f"/usr/share/zoneinfo/{zone}", why=f"Check if “{name}” knows the time zone {zone}").returncode:
         return "", [f"“{name}” doesn't know the time zone {zone}, so it uses UTC. Newer time zones come with: krabice update"]
     return f"export TZ={shlex.quote(zone)}\n", []
 
@@ -819,8 +819,8 @@ def _first_t3_settings(name: str) -> None:
     # T3 remembers this per krabice, so it would ask again in each one. The README passes the request on.
     prepared = {**wanted, "githubStarPromptDismissed": True, "defaultProjectScripts": [STOP_BUTTON]}
     execute(name, "krabice-t3-settings", stdin=json.dumps(prepared),
-            why="Prepare T3's settings. The input is the button “Stop krabice”, no request for a GitHub star"
-                + (", and new worktrees from the local branch" if new else ""),
+            why="Set T3's first settings (input: button “Stop krabice”, no request for a GitHub star"
+                + (", new worktrees from the local branch" if new else "") + ")",
             check="T3's settings couldn't be prepared.")
     note(name, t3_settings=True)
 
@@ -829,11 +829,11 @@ def prepare_t3(name: str, values: settings.Settings) -> list[str]:
     """Give T3 its name, theme and projects. Works while T3 runs and before it starts."""
     done, problems = state(name), []
     execute(name, "krabice-home", stdin=json.dumps(tools.home_files(values)),
-            why="Tell the agents where they are. The input is links to your skills and to krabice's instructions",
+            why="Set up the agents' home folder (input: links to your skills and krabice's instructions)",
             check="The agents' instructions couldn't be put into the krabice.")
     wanted = {"t3_name": values["t3"]["name"], "t3_theme": values["t3"]["theme"]}
     if done.get("t3_name") != wanted["t3_name"]:
-        if execute(name, "t3", "environment", "name", "--", wanted["t3_name"], why="Give T3 its name, so you can tell your krabice apart").returncode:
+        if execute(name, "t3", "environment", "name", "--", wanted["t3_name"], why="Set T3's name").returncode:
             problems.append("T3 didn't accept the krabice's name.")
         else:
             note(name, t3_name=wanted["t3_name"])
@@ -846,7 +846,7 @@ def prepare_t3(name: str, values: settings.Settings) -> list[str]:
     projects = done.get("projects", [])
     for folder in values.folders:
         if not folder["readonly"] and folder["path"] not in projects:
-            result = execute(name, "t3", "project", "add", "--", folder["path"], why="Show this folder as a project in T3")
+            result = execute(name, "t3", "project", "add", "--", folder["path"], why="Add the folder to T3 as a project")
             if result.returncode and "AlreadyExists" not in result.stdout + result.stderr:
                 problems.append(f"T3 couldn't add the project {short(folder['path'])}. Add it in T3 yourself.")
             else:
@@ -901,7 +901,7 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
         _first_t3_settings(name)
         # Only here, because a running krabice can use most new bundles only after a restart.
         execute(name, "sh", "-c", "cat > /etc/krabice/about.md", stdin=tools.about(values), root=True,
-                why="Write krabice's instructions for the agents. The input is the instructions, with what the bundles add",
+                why="Save krabice's instructions for the agents (input: instructions, also from bundles)",
                 check="The agents' instructions couldn't be written.")
         values.warnings += prepare_t3(name, values)
         _set_idle(name, values)
@@ -909,11 +909,11 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
         variable, unclear = _zone_variable(name, zone)
         values.warnings += unclear
         execute(name, "ln", "-sfn", f"/usr/share/zoneinfo/{zone if variable else 'Etc/UTC'}", "/etc/localtime", root=True,
-                why="The same time zone for programs that T3 doesn't start, such as a shell from podman exec")
+                why=f"Set the time zone of “{name}”")
         if "allow_systemd" in tools.container_rules(values):
             _start_systemd(name)
         execute(name, "krabice-start", stdin=environment(name, values) + variable, root=True, check="T3 couldn't be started.",
-                why="Everything is protected now, so T3 may start. The input is the agent's Git name, its sign-in, the time zone and other variables")
+                why="Let T3 start (input: Git name, sign-ins, time zone and other variables)")
         _wait_for_t3(name, values["t3"]["port"], process)
         _keep_new_container(name, image)
         if _port_services(name, values, process):
@@ -926,9 +926,9 @@ def _start_systemd(name: str) -> None:
     """Only once everything is protected, because it also starts services that the agent has set up before."""
     script = (HERE / "systemd.sh").read_text()
     execute(name, "sh", "-s", "groups", stdin=script, network=True, check="The control groups couldn't be prepared.",
-            why="Let the agent divide the krabice's memory and processor time among its programs, but not raise the limits. The input is krabice's script systemd.sh")
+            why="Let agents divide memory and processor time among their programs (input: krabice's script systemd.sh)")
     execute(name, "sh", "-s", "start", stdin=script, check="systemd couldn't be started.",
-            why="Start systemd for the agent's own services, without more rights. The input is the same script")
+            why="Start systemd for the agents' services (input: krabice's script systemd.sh)")
 
 
 def _back_up(name: str, values: settings.Settings) -> list[str]:
@@ -947,14 +947,14 @@ def _set_idle(name: str, values: settings.Settings) -> None:
     rules = {"seconds": settings.idle_seconds(values["idle"]), "ports": [entry["krabice"] for entry in values["ports"]]}
     execute(name, "sh", "-c", "cat > /run/krabice/idle.new && mv /run/krabice/idle.new /run/krabice/idle", stdin=json.dumps(rules),
             root=True,
-            why=f"Tell “{name}” when to stop by itself. The input is that time and the opened ports", check="The idle time couldn't be set.")
+            why=f"Set when “{name}” stops by itself (input: idle time and open ports)", check="The idle time couldn't be set.")
 
 
 def _set_memory(name: str, values: settings.Settings) -> None:
     """Without extra swap space, because a computer that swaps gets very slow."""
     limit = settings.memory_bytes(values["memory"])
     run("podman", "update", "--memory", limit, "--memory-swap", limit, container(name),
-        why=f"Memory limit of “{name}”: {settings.memory_text(values['memory'])}", check="The memory limit couldn't be set.")
+        why=f"Set the memory limit of “{name}”: {settings.memory_text(values['memory'])}", check="The memory limit couldn't be set.")
 
 
 def _wait_for_t3(name: str, port: int, process: int) -> None:
@@ -978,7 +978,7 @@ def _wait_for_t3(name: str, port: int, process: int) -> None:
 def _last_errors(name: str) -> str:
     """What T3 said last, also when the krabice has ended already. The agent can write there too."""
     log = data_folder(name) / "t3-errors.log"
-    if run("podman", "cp", f"{container(name)}:/tmp/t3-errors.log", log, why="Keep T3's own messages, to find the problem").returncode:
+    if run("podman", "cp", f"{container(name)}:/tmp/t3-errors.log", log, why="Save T3's error messages").returncode:
         return ""
     try:
         # Never wait: the agent can put a named pipe there, and reading that wouldn't end.
@@ -996,7 +996,7 @@ def _last_errors(name: str) -> str:
 
 def signed_in(name: str) -> bool:
     """Whether any browser is signed in to T3. Only T3 knows, because a sign-in link may never be used."""
-    result = execute(name, "t3", "auth", "session", "list", "--json", why="Is a browser signed in to T3 already?")
+    result = execute(name, "t3", "auth", "session", "list", "--json", why="Check if a browser is signed in to T3")
     try:
         return bool(json.loads(result.stdout))
     except ValueError:
@@ -1005,7 +1005,7 @@ def signed_in(name: str) -> bool:
 
 def _pairing(name: str) -> str:
     """The last part of a one-time sign-in link. Never print the command's output on errors."""
-    result = execute(name, "t3", "pair", why="Ask T3 for a sign-in link that works once, for your browser")
+    result = execute(name, "t3", "pair", why="Create a one-time sign-in link for T3")
     found = re.search(r"/pair#token=[\w-]+", result.stdout)
     if not found:
         raise KrabiceError(f"T3 is running, but gave no sign-in link. Try again with: krabice {name} open --sign-in")
@@ -1029,7 +1029,7 @@ def running_note(name: str) -> dict:
 
 def _remember_running(name: str, **changes) -> None:
     write_file(RUNTIME / f"{name}.json", json.dumps({**running_note(name), **changes}),
-               f"Remember which settings “{name}” uses now, to notice later changes. This file is gone when it stops")
+               f"Save the settings that “{name}” runs with")
 
 
 def _applied(values: settings.Settings, process: int) -> str:
@@ -1156,12 +1156,12 @@ def _repair(rows: list[list[str]]) -> dict[str, str]:
         elif name in known and found == container(f"{name}.new"):
             with lock(name, wait=False) as locked:
                 if locked:
-                    run("podman", "rm", "--force", "--time", "0", found, why=f"A krabice command was killed and left this half-made container of “{name}”. Remove it")
+                    run("podman", "rm", "--force", "--time", "0", found, why=f"Remove the half-made container of “{name}”, left by a killed command")
     for name in running:
         if not running_note(name).get("applied"):  # normal while it starts, and then it is locked
             with lock(name, wait=False) as locked:
                 if locked and (info := podman.inspect(name)) and info["State"]["Running"] and not is_open(name, info):
-                    show(f"“{name}” runs only halfway, because a krabice command was killed or it was started without krabice")
+                    show(f"“{name}” hasn't started completely")
                     _stop(name, info)
     return running
 
@@ -1170,7 +1170,7 @@ def sync_all(ends: str = "") -> list[str]:
     """Notice settings files that were changed in an editor, and tidy up after commands that were killed.
     The krabice that `ends` now anyway needs no note about a restart. If it goes on after all, the next command compares again and tells it."""
     result = run("podman", "ps", "--filter", "name=^krabice-", "--format", LABELS,
-                 why="Which krabice are running? Changes in their settings files are applied now")
+                 why="List the running krabice")
     running = _repair([line.split() for line in result.stdout.splitlines()])
     problems = []
     for name in settings.names():
@@ -1213,7 +1213,7 @@ def _port_services(name: str, values: settings.Settings, process: int) -> dict[s
 def _running_services(name: str) -> dict[str, str]:
     """The port forwarders of this krabice that run now, with their commands."""
     result = run("systemctl", "--user", "show", "--property=Id,ExecStart", f"krabice-{name}-*.service",
-                 why=f"Which ports of “{name}” are open now?")
+                 why=f"List the open ports of “{name}”")
     found = {}
     for block in result.stdout.split("\n\n"):
         unit, command = re.search(r"^Id=(.*)$", block, re.M), re.search(r"argv\[\]=(.*?) ; ignore_errors=", block)
@@ -1226,7 +1226,7 @@ def _sync_ports(name: str, values: settings.Settings, process: int) -> list[str]
     """Start and stop port forwarders, so exactly the wanted ports are open. They also end by themselves with the krabice."""
     wanted, present, problems = _port_services(name, values, process), _running_services(name), []
     if old := [unit for unit, command in present.items() if unit not in wanted or command != " ".join(wanted[unit][0])]:
-        run("systemctl", "--user", "stop", *old, why="Close ports that aren't wanted any more, or that change", check="A port couldn't be closed.")
+        run("systemctl", "--user", "stop", *old, why=f"Close removed or changed ports of “{name}”", check="A port couldn't be closed.")
     t3_pages = t3_ports()
     for unit, (command, description) in wanted.items():
         if unit in present and unit not in old:
@@ -1236,7 +1236,7 @@ def _sync_ports(name: str, values: settings.Settings, process: int) -> list[str]
             problems.append(f"Port {port} is the page of T3 of one of your krabice, so “{name}” can't use it.")
             continue
         result = run("systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}", f"--description={description}", "--property=Type=notify",
-                     *command, why=f"Start a port forwarder. It {description.partition(': ')[2]}, until “{name}” stops")
+                     *command, why=f"Start a port forwarder: {description.partition(': ')[2]}")
         if result.returncode:
             problems.append(_port_problem(name, kind, command, result.stderr))
     return problems
@@ -1377,7 +1377,7 @@ def install_software(name: str, packages: list[str], scripts: list[str], confirm
             if started:
                 _stop(name)
             elif closed:
-                tools.set_network(name, values["network"], why=f"The installation is over, so block its servers for “{name}” again")
+                tools.set_network(name, values["network"], why=f"Block the package servers for “{name}”")
                 _remember_running(name, **before)
     return True
 
@@ -1498,13 +1498,13 @@ def used_by(key: str) -> list[str]:
 def _stop(name: str, info: dict | None = None) -> None:
     info = info or podman.inspect(name)
     if info and info["State"]["Running"]:
-        run("podman", "stop", "--time", "10", container(name), why="Stop it, and give T3 10 seconds to finish", check="The krabice couldn't be stopped.")
+        run("podman", "stop", "--time", "10", container(name), why=f"Stop “{name}”", check="The krabice couldn't be stopped.")
     _forget_running(name)
 
 
 def _forget_running(name: str) -> None:
     if (noted := RUNTIME / f"{name}.json").exists():
-        show(f"This was only true while “{name}” was running", f"> delete {short(noted)}")
+        show(f"Delete the settings that “{name}” ran with", f"> delete {short(noted)}")
         noted.unlink()
 
 
@@ -1528,7 +1528,7 @@ def branches(name: str, remove: dict[str, list[str]] | None = None, measure: boo
         "email": agent(name, values)[1], "remove": remove or {}, "measure": measure or bool(remove),
     }
     result = execute(name, "python3", "-I", "-", json.dumps(request), stdin=(HERE / "worktrees.py").read_text(),
-                     why=f"Look at the agents' branches in “{name}”. The input is krabice's program worktrees.py", check="Git didn't answer.", timeout=300)
+                     why=f"List the agents' branches in “{name}” (input: krabice's program worktrees.py)", check="Git didn't answer.", timeout=300)
     try:
         return json.loads(result.stdout)
     except ValueError:
@@ -1584,10 +1584,10 @@ def delete(name: str) -> None:
         if podman.inspect(name):
             run("podman", "rm", container(name), why=f"Remove the container of “{name}”", check="The container couldn't be removed.")
         for half in ("old", "new"):  # left by an interrupted command
-            if leftover(name, half, "Did an interrupted command leave another container?"):
-                run("podman", "rm", "--force", "--time", "0", container(f"{name}.{half}"), why="Remove it too", check="An old container couldn't be removed.")
+            if leftover(name, half, f"Check for a leftover container of “{name}”"):
+                run("podman", "rm", "--force", "--time", "0", container(f"{name}.{half}"), why=f"Remove the leftover container of “{name}”", check="An old container couldn't be removed.")
         # The real project folders are mounted below this folder. Nothing is deleted while one is left.
-        left = podman.in_podman(HERE / "mounts.py", {"clear": str(data)}, "Disconnect your project folders first, so they can't be deleted")
+        left = podman.in_podman(HERE / "mounts.py", {"clear": str(data)}, f"Disconnect all folders from “{name}”")
         points = [line.split()[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()]
         left += [point for point in points if (point + "/").startswith(f"{data}/")]
         if left:
@@ -1602,7 +1602,7 @@ def delete(name: str) -> None:
             # below this folder. Never do this inside `podman unshare`.
             run("unshare", "--user", "--map-auto", "--map-root-user", "--mount",
                 "rm", "-rf", "--one-file-system", "--", data, timeout=600,
-                why=f"Delete the own data of “{name}”. No project folder is connected here any more",
+                why=f"Delete the data of “{name}”",
                 check="The krabice's data couldn't be removed completely. Delete the krabice again.")
         tools.remove_gradle_folder(name)
         tools.delete_t3_backups(name)

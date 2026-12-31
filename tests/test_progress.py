@@ -5,7 +5,7 @@ import pty
 import subprocess
 import sys
 
-from krabice import progress
+from krabice import common, progress
 
 SLOW = "for i in 1 2 3 4 5 6 7 8; do echo step $i; sleep 0.15; done; printf '\\033]0;evil\\007\\033[31mred\\n'; exit {}"
 
@@ -45,3 +45,20 @@ def test_without_a_terminal():
 
 def test_clean():
     assert progress.clean("\033[1;32mok\033[0m\tdone\x07 ") == "ok  done"
+
+
+def test_colors_only_in_a_terminal(monkeypatch, capsys):
+    def shown(terminal):
+        monkeypatch.setattr(sys.stderr, "isatty", lambda: terminal)
+        common.show("Stop it", "$ podman stop")
+        common.show("", "> write a")
+        common.show("", "> delete a")
+        return capsys.readouterr().err
+
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    assert shown(True) == ("\033[38;5;244m# Stop it\033[0m\n\033[38;5;67m$ podman stop\033[0m\n\033[38;5;65m> write a\033[0m\n"
+                           "\033[38;5;131m> delete a\033[0m\n")
+    plain = "# Stop it\n$ podman stop\n> write a\n> delete a\n"
+    assert shown(False) == plain
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert shown(True) == plain

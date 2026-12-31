@@ -34,16 +34,16 @@ After the name, a verb does something and a noun shows something. `krabice websi
 
 ## You see what it does
 
-`krabice` shows everything it does on your computer, in dim lines:
+`krabice` shows everything it does on your computer, in muted colours:
 
 ```
-# Is “website” running?
+# Check if “website” is running
 $ podman container inspect krabice-website
 # Save the settings of “website”
 > write ~/.config/krabice/krabice/website.toml
 ```
 
-`#` says why, `$` is a command, and `>` is a file or folder that it writes or deletes. These are the only places it writes to:
+`#` (gray) says what it does, `$` (blue) is a command, and `>` is a file or folder that it writes (green) or deletes (red). These are the only places it writes to:
 
 | Where | What |
 | --- | --- |
@@ -52,7 +52,7 @@ $ podman container inspect krabice-website
 | `/run/user/<your ID>/krabice/` | Notes about running krabice, gone when they stop |
 | Podman's own storage | The base for all krabice, stored once |
 
-The dim lines go to the error output, so `2>/dev/null` hides them.
+These lines go to the error output, so `2>/dev/null` hides them.
 
 The containers themselves are in Podman's storage in your home, `~/.local/share/containers/storage`. `krabice` never touches containers, volumes, networks or images that it didn't make.
 

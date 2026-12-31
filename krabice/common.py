@@ -48,17 +48,29 @@ def collect():
         listener = before
 
 
+# Muted, but readable on dark and light backgrounds. They are numbers of the 256 colours, because terminals show
+# “dim” very differently, and most make dim blue unreadable.
+GRAY, BLUE, GREEN, RED = 244, 67, 65, 131
+
+
+def shade(line: str) -> int:
+    """The colour for a line from `show`: commands are blue, changed files green, deleted ones red, and the rest is gray."""
+    if line.startswith("> delete "):
+        return RED
+    return {"$ ": BLUE, "> ": GREEN}.get(line[:2], GRAY)
+
+
 def show(why: str, line: str = "") -> None:
-    """Tell the owner what krabice does on the computer, and why. It reads like a commented script:
-    a line with `#` says why, and below it is a command after `$`, or a changed file after `>`."""
+    """Tell the owner what krabice does on the computer. It reads like a commented script: a line with `#`
+    says in a few words what is done, and below it is a command after `$`, or a changed file after `>`."""
     if _quiet.get():
         return
-    dim = sys.stderr.isatty() and "NO_COLOR" not in os.environ
+    colored = sys.stderr.isatty() and "NO_COLOR" not in os.environ
     for text in filter(None, (why and f"# {why}", line)):
         if listener:
             listener(text)
         else:
-            print(f"\033[2m{text}\033[0m" if dim else text, file=sys.stderr, flush=True)
+            print(f"\033[38;5;{shade(text)}m{text}\033[0m" if colored else text, file=sys.stderr, flush=True)
 
 
 def ago(moment: float) -> str:
@@ -172,6 +184,6 @@ def lock(name: str, wait: bool = True):
             if not wait:
                 yield False
                 return
-            show("Wait, because another krabice command is changing the same thing right now")
+            show("Wait for another krabice command to finish")
             fcntl.flock(file, fcntl.LOCK_EX)
         yield True

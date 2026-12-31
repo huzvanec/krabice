@@ -269,7 +269,7 @@ def _last_good(name: str) -> Path:
 
 def remember(name: str) -> None:
     """Keep a copy of settings that work, for when the file gets broken later."""
-    write_file(_last_good(name), settings_file(name).read_text(), f"Keep a copy of the settings of “{name}”, because they work")
+    write_file(_last_good(name), settings_file(name).read_text(), f"Keep a copy of the working settings of “{name}”")
 
 
 def still_working(name: str, error: Exception) -> str:

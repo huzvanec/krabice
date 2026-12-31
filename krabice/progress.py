@@ -74,7 +74,7 @@ def follow(title: str, command: list, environment: dict, timeout: int, stdin: st
             if live:
                 width = shutil.get_terminal_size().columns - 1
                 head = f"{SPINNER[turn % len(SPINNER)]} {title}…  {clock(time.monotonic() - started)}"
-                rows = [head[:width], *(f"\033[2m{('  ' + line)[:width]}\033[0m" for line in list(recent))]
+                rows = [head[:width], *(f"\033[38;5;{common.GRAY}m{('  ' + line)[:width]}\033[0m" for line in list(recent))]
                 _draw(rows, drawn)
                 drawn, turn = len(rows), turn + 1
         code = process.wait()

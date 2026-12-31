@@ -87,7 +87,7 @@ def protect_hooks(project: Path) -> list[dict]:
     if hooks.is_symlink():
         return []
     if not hooks.is_dir():
-        show("This folder will be read-only for agents, so they can't leave a script that Git runs on your computer", f"> create {short(hooks)}")
+        show("Create the folder for Git hooks, read-only for agents", f"> create {short(hooks)}")
         hooks.mkdir()
     return [{"path": str(project / ".git"), "readonly": False}, {"path": str(hooks), "readonly": True}]
 
