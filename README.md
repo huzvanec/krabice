@@ -78,7 +78,7 @@ T3 also has a button **Stop krabice**, among the project's scripts. It stops the
 
 ## Files
 
-A krabice sees only the folders you add. They have the same path as on your computer. Add one with `krabice website folder add ~/code/docs --read-only`. Folders that usually hold logins, such as `~/.ssh` or `~/.claude`, are refused. Deleting a krabice never touches your project folders.
+A krabice sees only the folders you add, and some that `krabice` mounts by itself, such as the shared downloads. `krabice website folder` lists them all. Yours have the same path as on your computer. Add one with `krabice website folder add ~/code/docs --read-only`. Folders that usually hold logins, such as `~/.ssh` or `~/.claude`, are refused. Deleting a krabice never touches your project folders.
 
 If you remove a folder or make it read-only while the krabice runs, programs and containers that already use it keep their old access until they end. `krabice website restart` ends them all. Folders outside your home always change with a restart only.
 
@@ -100,7 +100,7 @@ krabice website net blocked add example.com       # never reachable. This wins o
 ```
 
 - `github.com` in a list covers the site and all its subdomains.
-- Blocking a name isn't watertight, because a program that already knows the address can still use it. Blocking an address or a range is. Allowing a name also opens other sites at the same address.
+- Names aren't watertight. A program that knows the IP address of a blocked site can still use it. Allowing a site opens its IP addresses on almost all ports, and other sites at the same IP address, which is common with large providers such as Cloudflare. Blocking an IP address or a range is watertight.
 - With `internet` off, only the allowed list can be reached. Claude Code doesn't answer until you allow its sites, and bundles need theirs to download something.
 - `169.254.1.2` is Podman's fixed address for this computer, the same in every krabice. The computer's usual address doesn't work there, because the krabice has the same one itself.
 - IPv6 is always closed.

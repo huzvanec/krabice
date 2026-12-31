@@ -236,6 +236,7 @@ def command_agents(given: Input) -> None:
     if given.confirm(f"Sign out of {bundle.name}? No krabice can use it then, until you sign in again."):
         tools.sign_out(bundle)
         given.tell(f"krabice has forgotten the sign-in for {bundle.name}. A krabice that runs keeps it until it stops.")
+        given.tell("\nWarning: The token isn't revoked, so it is still valid. If you want to revoke it, do that in the settings of the account you signed in with.")
 
 
 def load_agent(key: str) -> bundles.Bundle:
@@ -425,7 +426,8 @@ def show_one(name: str, given: Input) -> None:
     closed = [bundles.load(key).short_name for key in tools.closed_sites(values)]
     lines = [("Network", network.summary(values["network"]) + (f". What {listed(closed)} need{'s' * (len(closed) == 1)} is blocked" if closed else ""))]
     lines += [(label, ", ".join(values["network"][option])) for option, label in (("allowed", "Allowed"), ("blocked", "Blocked"))]
-    lines += [("Folder", f"{short(folder['path'])}  {'read-only' if folder['readonly'] else 'writable'}") for folder in values.folders]
+    lines += [("Folder", f"{short(folder['path'])}  {access(folder)}") for folder in values.folders]
+    lines += [("Internal", f"{short(folder['path'])}  {access(folder)}") for folder in containers.internal_folders(name, values, row.get("process"))]
     lines += [("Agents", ", ".join(values["agents"])), ("Bundles", ", ".join(values["software"]["bundles"])), ("Packages", ", ".join(values["software"]["apt"]))]
     lines += [("Port", f"{port['krabice']} inside is http://localhost:{port['computer']}") for port in values["ports"]]
     lines += [("Host port", str(port)) for port in values["network"]["host_ports"]]
@@ -643,10 +645,17 @@ def memory_limit(name: str, limit: str) -> str:
     return f"“{name}” has no memory limit." if shown == "unlimited" else f"The memory limit of “{name}” is {shown}."
 
 
+def access(folder: dict) -> str:
+    return "read-only" if folder["readonly"] else "writable"
+
+
 def folder(name: str, given: Input) -> None:
     if not given.words:
         given.done(f"{name} folder")
-        rows(given, f"Folders of “{name}”", [(short(entry["path"]), "read-only" if entry["readonly"] else "writable") for entry in settings.load_working(name).folders])
+        values, info = settings.load_working(name), podman.inspect(name)
+        rows(given, f"Folders of “{name}”", [(short(entry["path"]), access(entry)) for entry in values.folders])
+        process = info["State"]["Pid"] if info and info["State"]["Running"] else None
+        rows(given, f"\nInternal folders of “{name}”", [(short(entry["path"]), access(entry)) for entry in containers.internal_folders(name, values, process)])
         return
     action, usage = given.choose(f"{name} folder", {"add": "<folder> [--read-only]", "remove": "<folder>"})
     path = Path(given.take(usage))
@@ -866,6 +875,8 @@ def net(name: str, given: Input) -> None:
     names = [site for site in new if not is_address(site)]
     if names and before["internet"] and containers.is_open(name, podman.inspect(name)):
         given.tell(f"Programs that are already connected to {listed(names)} stay connected. To end that, run:\n  krabice {name} restart")
+    if names:
+        given.tell("\nThis block may be bypassed if the krabice is allowed to connect to the IP directly.")
 
 
 def bundle(name: str, given: Input) -> None:

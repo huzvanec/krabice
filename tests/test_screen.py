@@ -81,6 +81,26 @@ def test_tabs_and_changes(app):
     drive(app, steps)
 
 
+@pytest.mark.parametrize("size", [(80, 24), (140, 40), screen.SMALLEST])
+def test_internal_folders_are_gray(app, size):
+    """The cursor scrolls through them, and Enter does nothing."""
+    from krabice.questions import GRAY
+
+    async def steps(press, pilot):
+        await press("enter", "right")
+        rows, menu = app.screen.rows, app.screen.query_one("OptionList")
+        title = next(number for number, (label, _) in enumerate(rows) if "Internal folders" in str(label))
+        assert title > next(number for number, (label, _) in enumerate(rows) if "+ Add a folder" in str(label))
+        assert len(rows) - title > 5 and all(label.style == GRAY and action in (None, screen.only_shown) for label, action in rows[title:])
+        for number in range(title + 1, len(rows)):
+            menu.highlighted = number
+            await press("enter")
+            assert isinstance(app.screen, screen.One) and not app.typed
+        await press("home", "end")
+        assert "~/.local/share/krabice/shared/web " in text(app), text(app)
+    drive(app, steps, size=size)
+
+
 CHANGES = {
     "overview": ("idle", "3h", "3 hours"),
     "folders": ("folders", [{"path": "/srv/newdocs", "access": "read"}], "newdocs"),
@@ -205,7 +225,7 @@ def test_q_closes_one_page_at_a_time(app):
         await press("q")
         assert isinstance(app.screen, screen.One)
         await press("right")  # folders
-        await press("end", "enter", "slash", "q")
+        await press("down", "enter", "slash", "q")
         assert app.screen.query_one("Input").value.endswith("q")  # a letter in a text field
         await press("escape", "q", "q")
         assert isinstance(app.screen, screen.Home)

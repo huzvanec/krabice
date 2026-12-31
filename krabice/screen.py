@@ -495,7 +495,12 @@ class One(Page):
         width = widest([short(folder["path"]) for folder in self.values.folders])
         rows = [self.pair(short(folder["path"]), "read-only" if folder["readonly"] else "writable", lambda folder=folder: self.edit_folder(folder), width=width)
                 for folder in self.values.folders]
-        return [self.heading("Folders the agents see")] + rows + [self.pair("+ Add a folder", "", self.add_folder, "cyan")]
+        rows = [self.heading("Folders the agents see")] + rows + [self.pair("+ Add a folder", "", self.add_folder, "cyan"), self.heading("\nInternal folders", GRAY)]
+        internal = [(short(folder["path"]), cli.access(folder)) for folder in containers.internal_folders(self.krabice, self.values, row.get("process"))]
+        width = widest([path for path, _ in internal], self.size.width - 18)
+        for path, access in internal:  # the cursor can go there, because the list only scrolls with it, but Enter does nothing
+            rows.append((Text(f"  {path.ljust(width)}{access}" if len(path) < width else f"  {path}\n    {access}", GRAY), only_shown))
+        return rows
 
     def edit_folder(self, folder: dict) -> None:
         path = folder["path"]

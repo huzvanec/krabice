@@ -510,7 +510,7 @@ def test_nouns_show_their_state(monkeypatch, file, capsys, tmp_path):
     (tmp_path / "touchpad" / f"{tools._label('/srv/site')}-20261227-101500.bundle").write_text("x")
     monkeypatch.setattr(cli.containers, "state", lambda name: {"backups": {"/srv/site": "x"}})
     for noun, told in (("net", ["[x] internet", "100.64.0.0/10", "github.com"]), ("bundle", ["temurin-21-jdk", "Others that you can install", "libreoffice"]),
-                       ("apt", ["gnuplot"]), ("host-port", ["localhost:5432"]), ("port", ["none"]), ("folder", ["none"]),
+                       ("apt", ["gnuplot"]), ("host-port", ["localhost:5432"]), ("port", ["none"]), ("folder", ["none", "Internal folders of “touchpad”", "shared/cache"]),
                        ("agent", ["Claude Code"]), ("idle", ["without use", "stopped"]), ("memory", [f"is {settings.memory_text(settings.DEFAULTS['memory'])}", "stopped"]), ("backup", ["are off", "/srv/site", "-20261227-101500.bundle", "git clone"])):
         cli.dispatch(["touchpad", noun])
         shown = capsys.readouterr().out
@@ -1531,6 +1531,74 @@ def test_folder_outside_the_home_changes_with_a_restart(one, file, tmp_path, run
     assert "that already use ~/code keep" in others and str(place) not in others
     note["first_folders"] = {}  # added and removed again without a restart
     assert str(place) not in " ".join(containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}}))
+
+
+def test_internal_folders_are_shown(own_home, file, monkeypatch, capsys):
+    """Those of a running krabice are compared with the kernel's list, so a Git project that is new since the start isn't called protected."""
+    file(FILE + "[software]\nbundles = ['python', 'latex-host', 'nvidia', 'gone']\nfolders = { latex-host = '~/texlive' }\n"
+         "[[folders]]\npath = '~/code'\n[[folders]]\npath = '~/docs'\naccess = 'read'\n")
+    for name in ("HOME", "DATA"):
+        monkeypatch.setattr(containers, name, getattr(common, name))
+    monkeypatch.setattr(containers, "data_folder", settings.data_folder)
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    for project in ("code/touchpad", "code/linked", "docs"):
+        (own_home / project / ".git").mkdir(parents=True)
+    (own_home / "code/linked/.git/hooks").symlink_to("/tmp")
+    containers.set_option("touchpad", "agents", [])
+    values = settings.load("touchpad")
+
+    def found(process=None):
+        return {common.short(folder["path"]): folder["readonly"] for folder in containers.internal_folders("touchpad", values, process)}
+
+    data, git = "~/.local/share/krabice/krabice/touchpad", "~/code/touchpad/.git"
+    stopped = found()
+    assert stopped == {
+        f"{data}/home": False, f"{data}/t3": False, f"{data}/tools": True, "~/.local/share/krabice/shared/cache": False, "~/.config/krabice/skills": True,
+        common.short(bundles.SHARED / "python"): True, "~/texlive": True, "/opt/krabice/nvidia": True, git: False, f"{git}/hooks": True}
+    assert not (own_home / "code/touchpad/.git/hooks").exists() and not (own_home / ".config/krabice/skills").exists()  # looking changes nothing
+
+    seen = [{"path": f"{own_home}/code", "readonly": False}, {"path": f"{own_home}/code/old/.git", "readonly": False}]
+    monkeypatch.setattr(containers.mounts, "mounted", lambda below, process: seen if process == 7 and below == f"{own_home}/code" else pytest.fail(below))
+    assert "~/code/old/.git" in found(7) and git not in found(7) and "~/code" not in found(7)
+    monkeypatch.setattr(containers.mounts, "mounted", lambda *_: (_ for _ in ()).throw(FileNotFoundError()))
+    assert found(7) == stopped  # it stopped in between
+
+    monkeypatch.setattr(cli.podman, "inspect", lambda name: None)
+    monkeypatch.setattr(containers, "overview", lambda disk=True: [{"name": "touchpad", "status": "stopped", "disk": 0, "address": ""}])
+    for words in (["folder"], []):
+        cli.dispatch(["touchpad", *words])
+        shown = capsys.readouterr().out
+        assert all(path in shown for path in (*stopped, "~/docs")), shown
+
+
+def test_mounts_of_another_process():
+    assert containers.mounts.mounted("/", os.getpid()) == containers.mounts.mounted("/")
+    with pytest.raises(OSError):
+        containers.mounts.mounted("/", 2**22 + 1)
+
+
+def test_warning_after_a_blocked_name(monkeypatch, file, capsys):
+    file(FILE)
+    monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    monkeypatch.setattr(containers, "sync", lambda name: [])
+    monkeypatch.setattr(containers.podman, "inspect", lambda name: None)
+    for words, warned in ((["blocked", "add", "example.com"], True), (["blocked", "add", "1.1.1.0/24"], False),
+                          (["blocked", "remove", "example.com"], False), (["allowed", "add", "example.org"], False)):
+        cli.dispatch(["touchpad", "net", *words])
+        assert ("This block may be bypassed" in capsys.readouterr().out) == warned, words
+
+
+def test_warning_after_signing_out(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(bundles, "LOGINS", tmp_path / "logins")
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    token = tmp_path / "logins/claude/token"
+    token.parent.mkdir(parents=True)
+    token.write_text("x")
+    cli.dispatch(["agents", "sign-out", "claude", "--yes"])
+    shown = capsys.readouterr().out
+    assert "has forgotten the sign-in" in shown and "The token isn't revoked" in shown and not token.exists()
 
 
 VISIT = cli.Input.visit  # the real one, because `one` replaces it
