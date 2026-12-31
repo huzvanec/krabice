@@ -219,6 +219,7 @@ def command_agents(given: Input) -> None:
     if given.confirm(f"Sign out of {bundle.name}? No krabice can use it then, until you sign in again."):
         tools.sign_out(bundle)
         given.tell(f"krabice has forgotten the sign-in for {bundle.name}. A krabice that runs keeps it until it stops.")
+        given.tell("\nWarning: The token isn't revoked, so it is still valid. If you want to revoke it, do that in the settings of the account you signed in with.")
 
 
 def load_agent(key: str) -> bundles.Bundle:

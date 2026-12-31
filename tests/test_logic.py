@@ -1343,6 +1343,17 @@ def test_warning_after_a_blocked_name(monkeypatch, file, capsys):
         assert ("This block may be bypassed" in capsys.readouterr().out) == warned, words
 
 
+def test_warning_after_signing_out(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(bundles, "LOGINS", tmp_path / "logins")
+    monkeypatch.setattr(containers, "sync_all", lambda: [])
+    token = tmp_path / "logins/claude/token"
+    token.parent.mkdir(parents=True)
+    token.write_text("x")
+    cli.dispatch(["agents", "sign-out", "claude", "--yes"])
+    shown = capsys.readouterr().out
+    assert "has forgotten the sign-in" in shown and "The token isn't revoked" in shown and not token.exists()
+
+
 VISIT = cli.Input.visit  # the real one, because `one` replaces it
 
 
