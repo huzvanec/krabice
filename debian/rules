@@ -4,3 +4,7 @@
 
 override_dh_python3:
 	dh_python3 /usr/share/krabice
+
+# The pages link to each other, so they keep their names.
+override_dh_compress:
+	dh_compress -X.md

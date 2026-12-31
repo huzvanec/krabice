@@ -127,7 +127,7 @@ HOOK_PLACES = {
 
 @pytest.mark.parametrize("kind", HOOK_PLACES)
 def test_hooks_that_are_not_protected(world, name, kind):
-    """Known and accepted, because the protection is against accidents. The README names these places."""
+    """Known and accepted, because the protection is against accidents. docs/security.md names these places."""
     _, made, hooks, committed = HOOK_PLACES[kind]
     project, bait = world.folder(f"hooks-{kind}", file="x"), world.root / f"ran-{kind}"
     if kind in ("submodule", "link"):
