@@ -540,27 +540,30 @@ def check_folders(values: settings.Settings) -> dict[str, str]:
     return problems
 
 
-def mount(name: str, wanted: list[dict]) -> list[str]:
-    """Make these the only folders and files connected to the krabice."""
+def mount(name: str, wanted: list[dict], keep: list[str] = ()) -> list[str]:
+    """Make these the only folders and files connected to the krabice. What is connected at the places in `keep` stays too."""
     tools.make(tools_hub(name), f"“{name}” sees its tools and skills in this folder")
     hubs = [(home(name), HOME, own_folders(name)), (tools_hub(name), bundles.INSIDE, [])]
     what = "folders, and the files of the NVIDIA driver," if any(folder.get("file") for folder in wanted) else "folders"
     why = f"Connect exactly these {what} to “{name}”" if wanted else f"Disconnect all folders of “{name}”"
     return podman.in_podman(HERE / "mounts.py", why=why, request={"hubs": [
         {"hub": str(hub), "seen_as": str(place), "own": own,
-         "folders": [folder for folder in wanted if Path(folder["target"]).is_relative_to(place)]}
+         "folders": [folder for folder in wanted if Path(folder["target"]).is_relative_to(place)],
+         "keep": [target for target in keep if Path(target).is_relative_to(place)]}
         for hub, place, own in hubs]})
 
 
 def connect_folders(name: str, values: settings.Settings, driver: list[dict] | None = None) -> list[str]:
     """Connect the folders in the home, disconnect all others. Folders with a problem are left out.
     `driver` has the files of the NVIDIA driver, if they are known already."""
-    bad = check_folders(values)
+    bad, keep = check_folders(values), []
     if driver is None:
         try:
             driver = tools.nvidia_driver(values)
-        except KrabiceError as error:
-            driver, bad = [], {**bad, "": str(error)}
+        except KrabiceError as error:  # such as an update of the driver. Until the computer restarts, only the files from before fit
+            driver, keep = [], _connected_driver(name, values)
+            if not keep:
+                bad[""] = str(error)
     if driver:  # noted before they are created, so that they are found again after a crash
         note(name, driver_places=sorted({*state(name).get("driver_places", []), *_driver_places(driver)}))
     wanted, chosen = [*driver], {folder["path"] for folder in values.folders} - {folder["path"] for folder in outside(values)}
@@ -570,7 +573,7 @@ def connect_folders(name: str, values: settings.Settings, driver: list[dict] | N
             if folder["path"] in chosen and not folder["readonly"]:
                 wanted += [{**place, "target": place["path"]} for place in folders.git_folders(Path(folder["path"]))]
     unique = {folder["target"]: folder for folder in reversed(wanted)}  # what the owner chose comes first
-    return [*bad.values(), *mount(name, list(unique.values()))]
+    return [*bad.values(), *mount(name, list(unique.values()), keep)]
 
 
 def check_start(name: str, values: settings.Settings) -> list[dict]:
@@ -637,6 +640,12 @@ def _prepare_nvidia(name: str, values: settings.Settings) -> list[dict]:
 def _driver_places(driver: list[dict]) -> set[str]:
     """Where the driver's files appear below the hub, such as nvidia/libcuda.so.1."""
     return {str(Path(file["target"]).relative_to(bundles.INSIDE)) for file in driver}
+
+
+def _connected_driver(name: str, values: settings.Settings) -> list[str]:
+    """Where the krabice has files of the driver since its start, for the bundles that still need them."""
+    needed = [bundle.key for bundle in tools.chosen(values) if bundle.mount_nvidia_driver]
+    return [str(bundles.INSIDE / place) for place in state(name).get("driver_places", []) if place.partition("/")[0] in needed]
 
 
 def _tidy_driver(name: str, driver: list[dict], still_mounted: list[str]) -> None:

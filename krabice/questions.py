@@ -237,15 +237,16 @@ class Write(Dialog):
 
 class Several(Dialog):
     """Several of a few options. `careful` has what to say before some of them lose their tick,
-    and `risky` before some get one. `agreed` collects the risky ones that the owner agreed to."""
+    and `risky` before some get one. `agreed` collects the risky ones that the owner agreed to.
+    `check` says with an error why one can't be used, and then it gets no tick."""
 
     BINDINGS = [Binding("enter", "done", "Continue", priority=True)]
 
     def __init__(self, title: str, options: list[tuple[str, str]], chosen: list[str], help: str = "", careful: dict[str, str] | None = None,
-                 risky: dict[str, str] | None = None, agreed: set[str] | None = None):
+                 risky: dict[str, str] | None = None, agreed: set[str] | None = None, check=lambda value: None):
         super().__init__(title, help, "↑↓ move   Space select   Enter continue   Esc back")
         self.options, self.chosen, self.careful = options, chosen, careful or {}
-        self.risky, self.agreed = risky or {}, set() if agreed is None else agreed
+        self.risky, self.agreed, self.check = risky or {}, set() if agreed is None else agreed, check
 
     def content(self) -> ComposeResult:
         yield SelectionList(*(Selection(label if isinstance(label, Text) else Text(label), value, value in self.chosen) for value, label in self.options))
@@ -253,6 +254,12 @@ class Several(Dialog):
     def on_selection_list_selection_toggled(self, event) -> None:
         menu, value = event.selection_list, event.selection.value
         if value in menu.selected:
+            try:
+                self.check(value)
+            except KrabiceError as error:
+                menu.deselect(value)
+                self.app.push_screen(Message("This doesn't work on your computer yet", str(error)))
+                return
             if value in self.risky:
                 self.ask_about_risk(menu, value)
             return
@@ -461,7 +468,7 @@ async def new_krabice(app, answers: dict) -> dict | None:
                                     answers["bundles"], help=f"{ALWAYS} You can add and remove software at any time. {add_your_own('bundles')}",
                                     careful={bundle.key: bundle.warning for bundle in bundles.software() if bundle.warning},
                                     risky={bundle.key: cli.rules_warning([bundle]) for bundle in bundles.software() if bundle.rules},
-                                    agreed=answers["agreed"])),
+                                    agreed=answers["agreed"], check=lambda key: cli.check_computer(bundles.load(key)))),
         ("network", lambda: Reach("What may it reach in the network?", answers["network"])),
         ("idle", lambda: Limit("idle", answers["idle"])),
         ("git_name", lambda: Write("The agent's name in Git", answers["git_name"] or f"{answers['name']} agent",

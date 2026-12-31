@@ -781,7 +781,7 @@ def test_nvidias_devices_loosen_nothing_else(computer, tmp_path, monkeypatch):
     dev = computer.place / "dev"
     added = [f"--device={dev}/{name}" for name in ("nvidiactl", "nvidia-uvm", "nvidia0", "nvidia1")]
     assert [option for option in options("cuda") if option not in options()] == added
-    assert options("cuda")[:len(options())] == options() and set(STRICT) < set(options("cuda"))
+    assert [option for option in options("cuda") if option not in added] == options() and set(STRICT) < set(options("cuda"))
     assert [option for option in options("podman", "cuda") if option not in options("podman")] == added
 
 
@@ -805,7 +805,7 @@ def test_files_of_the_nvidia_driver(computer, folder):
     (computer.place / "bin/nvidia-smi").symlink_to(computer.place / "real-smi")
     place = computer.place / folder
     assert nvidia.driver_files() == {
-        "libcuda.so.1": place / f"libcuda.so.{new}", "libnvidia-ml.so.1": place / f"libnvidia-ml.so.{new}",
+        "libcuda.so.1": place / f"libcuda.so.{new}", "libcuda.so": place / f"libcuda.so.{new}", "libnvidia-ml.so.1": place / f"libnvidia-ml.so.{new}",
         f"libnvidia-gpucomp.so.{new}": place / f"libnvidia-gpucomp.so.{new}", "nvidia-smi": computer.place / "real-smi"}
     assert computer.ran == ["ldconfig -p"]
 
@@ -837,30 +837,35 @@ def cuda(tmp_path, monkeypatch):
 
 def test_nvidia_driver_in_a_krabice(computer, cuda, monkeypatch, tmp_path):
     computer(devices=("nvidiactl", "nvidia0", "nvidia-uvm"), libraries=[("libcuda.so.1", "libc6,x86-64", LIB, "libcuda.so.595.104.02")])
-    library = {"path": f"{computer.place}/{LIB}/libcuda.so.595.104.02", "target": "/opt/krabice/cuda/libcuda.so.1", "readonly": True, "file": True}
-    assert containers._prepare_nvidia("touchpad", cuda) == [library]
+    libraries = [{"path": f"{computer.place}/{LIB}/libcuda.so.595.104.02", "target": f"/opt/krabice/cuda/{name}", "readonly": True, "file": True}
+                 for name in ("libcuda.so.1", "libcuda.so")]
+    assert containers._prepare_nvidia("touchpad", cuda) == libraries
     with monkeypatch.context() as patch:  # the start mounts what this check returns
         for place, name, value in ((containers, "new_rules", set()), (containers, "host_ports", {}), (tools, "fill", None),
                                    (containers, "connections", []), (containers.podman, "base_image", "")):
             patch.setattr(place, name, lambda *_, value=value, **__: value)
-        assert containers.check_start("touchpad", cuda) == [library]
+        assert containers.check_start("touchpad", cuda) == libraries
     assert tools.variables("touchpad", cuda)[0]["LD_LIBRARY_PATH"] == "/opt/krabice/cuda"
     monkeypatch.setattr(containers, "data_folder", lambda name: tmp_path / "data")
-    monkeypatch.setattr(containers, "mount", lambda name, wanted: asked.append(wanted) or [])
-    asked, computer.ran[:] = [], []
-    assert containers.connect_folders("touchpad", cuda, [library]) == [] and library in asked[-1] and computer.ran == []
-    assert containers.connect_folders("touchpad", cuda) == [] and library in asked[-1]
-    assert containers.state("touchpad")["driver_places"] == ["cuda/libcuda.so.1"]
-    # updated while the krabice runs: only that is missing, and the owner hears why
+    monkeypatch.setattr(containers, "mount", lambda name, wanted, keep=(): asked.append(wanted) or kept.append(sorted(keep)) or [])
+    asked, kept, computer.ran[:] = [], [], []
+    assert containers.connect_folders("touchpad", cuda, libraries) == [] and all(library in asked[-1] for library in libraries) and computer.ran == []
+    assert containers.connect_folders("touchpad", cuda) == [] and asked[-1] == asked[0]
+    assert containers.state("touchpad")["driver_places"] == ["cuda/libcuda.so", "cuda/libcuda.so.1"]
+    # updated while the krabice runs: it keeps the files from before, which fit to the running driver
     (computer.place / "version").write_text("594\n")
-    assert "restart of the computer" in containers.connect_folders("touchpad", cuda)[0]
-    assert asked[-1] == [folder for folder in asked[0] if folder != library]
+    assert containers.connect_folders("touchpad", cuda) == [] and kept == [[], [], ["/opt/krabice/cuda/libcuda.so", "/opt/krabice/cuda/libcuda.so.1"]]
+    assert asked[-1] == [folder for folder in asked[0] if folder not in libraries]
+    with monkeypatch.context() as patch:  # the bundle is new in the settings, so there is nothing to keep, and the owner hears why
+        patch.setattr(containers, "state", lambda name: {"driver_places": ["other/libcuda.so.1"]})
+        assert "restart of the computer" in containers.connect_folders("touchpad", cuda)[0] and kept[-1] == []
     with pytest.raises(KrabiceError, match="restart of the computer.*\n  To use “touchpad” without the graphics card: krabice touchpad bundle remove cuda"):
         containers._prepare_nvidia("touchpad", cuda)
     # the options never depend on the driver's files, so an update needs no new container
     assert not any("libcuda" in option for option in containers.container_options("touchpad", cuda))
     cuda["software"]["bundles"] = []
     assert containers._prepare_nvidia("touchpad", cuda) == []
+    assert containers.connect_folders("touchpad", cuda) == [] and kept[-1] == []  # without the bundle, nothing stays
 
 
 def files_in(hub):
@@ -931,6 +936,26 @@ def test_the_question_names_the_danger(rules, told):
     with pytest.raises(KrabiceError, match="The bundle X loosens .*\\nThe krabice remains safe") as asked:
         cli.allow_rules([bundle], cli.Input([]), "Install it?")
     assert told in str(asked.value)
+
+
+def test_a_missing_graphics_card_is_told_before_any_question(computer):
+    with pytest.raises(KrabiceError, match="^NVIDIA's own driver doesn't run"):
+        cli.allow_bundle(bundles.load("nvidia"), cli.Input([]))
+
+
+def test_commands_during_the_questions_are_shown_afterwards(monkeypatch, capsys):
+    """On the terminal they would be in the middle of the questions."""
+    def ask(answers):
+        common.show("Why", "$ ldconfig -p")
+        assert not capsys.readouterr().err
+        return answers
+
+    monkeypatch.setattr(cli, "ready", lambda: None)
+    monkeypatch.setattr("krabice.screen.ask_for_krabice", ask)
+    monkeypatch.setattr(cli, "create", lambda *_: None)
+    monkeypatch.setattr(cli.Input, "interactive", True)
+    cli.command_new(cli.Input([]))
+    assert "$ ldconfig -p" in capsys.readouterr().err
 
 
 def test_two_more_system_calls():

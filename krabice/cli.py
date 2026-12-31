@@ -273,14 +273,19 @@ def allow_start(name: str, given: Input) -> None:
     allow_new_rules(name, given)
 
 
-def allow_bundle(bundle: bundles.Bundle, given: Input, agreed: bool = False) -> str:
-    """Ask what a bundle needs from the owner. Returns the folder it uses, if any. With `agreed`, its rules are allowed already."""
-    if bundle.rules and not agreed:
-        allow_rules([bundle], given, "Install it?")
+def check_computer(bundle: bundles.Bundle) -> None:
+    """Say what the computer is missing for this bundle before the owner chooses it, not at the next start."""
     if "add_nvidia_devices" in bundle.rules:
-        nvidia.prepare_devices()  # say now what is missing, not at the next start
+        nvidia.prepare_devices()
     if bundle.mount_nvidia_driver:
         nvidia.driver_files()
+
+
+def allow_bundle(bundle: bundles.Bundle, given: Input, agreed: bool = False) -> str:
+    """Ask what a bundle needs from the owner. Returns the folder it uses, if any. With `agreed`, its rules are allowed already."""
+    check_computer(bundle)
+    if bundle.rules and not agreed:
+        allow_rules([bundle], given, "Install it?")
     if bundle.agree and not bundle.shared_folder.exists():
         if not given.confirm(f"{bundle.agree}\nDo you accept it?"):
             raise Declined()
@@ -333,14 +338,14 @@ def command_new(given: Input) -> None:
     given.done("new [name] [folder]")
     with collect() as lines:
         ready()
-    if name:
-        new_name(name)
-    answers = proposal(name, folder)
-    if given.interactive:
-        from krabice import screen  # Textual takes a moment to load, and other commands don't need it
-        answers = screen.ask_for_krabice(answers)
-        if not answers:
-            raise KeyboardInterrupt
+        if name:
+            new_name(name)
+        answers = proposal(name, folder)
+        if given.interactive:
+            from krabice import screen  # Textual takes a moment to load, and other commands don't need it
+            answers = screen.ask_for_krabice(answers)
+            if not answers:
+                raise KeyboardInterrupt
     for line in lines:
         show("", line)
     create(answers, given)

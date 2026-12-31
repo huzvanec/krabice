@@ -140,10 +140,11 @@ def explain(error: OSError, path: str) -> str:
     return f"{path} couldn't be connected: {error.strerror}."
 
 
-def apply(hub: str, seen_as: str, folders: list[dict], own: list[str] = ()) -> list[str]:
+def apply(hub: str, seen_as: str, folders: list[dict], own: list[str] = (), keep: list[str] = ()) -> list[str]:
     """Make the mounts below the hub match the wanted folders. Returns the problems.
 
     The krabice sees the hub as `seen_as`, and each folder at its `target`. One with `file` is a single file.
+    What is mounted at a target in `keep` stays as it is.
     """
     if not any(mount["path"] == hub for mount in mounted(hub)):
         call(libc.mount(hub.encode(), hub.encode(), None, MS_BIND, None))
@@ -164,7 +165,8 @@ def apply(hub: str, seen_as: str, folders: list[dict], own: list[str] = ()) -> l
     # Remove what is wrong, and everything inside it, and what lies on top of a folder to be added.
     present = [mount for mount in mounted(hub) if mount["path"] != hub]
     tops = {mount["path"]: mount for mount in present if mount["path"] in wanted}
-    correct = set()
+    kept = {hub + "/" + os.path.relpath(target, seen_as) for target in keep} - set(wanted)
+    correct = {mount["path"] for mount in present if mount["path"] in kept}
     for path, (what, readonly, _, file) in wanted.items():
         mount = tops.get(path)
         try:

@@ -114,7 +114,9 @@ def test_other_answers(app, created):
 
 
 @pytest.mark.parametrize("key, danger", [("podman", "kernel vulnerabilities"), ("nvidia", "vulnerabilities in NVIDIA's driver")])
-def test_looser_rules_warn_as_soon_as_they_are_ticked(app, created, key, danger):
+def test_looser_rules_warn_as_soon_as_they_are_ticked(app, created, monkeypatch, key, danger):
+    monkeypatch.setattr(cli, "check_computer", lambda bundle: None)
+
     async def steps(press, pilot):
         def ticked():
             return key in app.screen.query_one("SelectionList").selected
@@ -134,6 +136,22 @@ def test_looser_rules_warn_as_soon_as_they_are_ticked(app, created, key, danger)
         assert isinstance(app.screen, Several) and not ticked()
         await press("space", "down", "enter", *["enter"] * 5)
         assert created[0]["bundles"] == ["python", "web", key] and created[0]["agreed"] == {key}
+    drive(app, steps)
+
+
+def test_no_tick_without_a_graphics_card(app, created, monkeypatch, tmp_path):
+    """The message comes at once, and the other answers stay."""
+    monkeypatch.setattr(cli.nvidia, "VERSION", tmp_path / "no-driver")
+    monkeypatch.setattr(cli.nvidia.shutil, "which", lambda *_, **__: None)
+
+    async def steps(press, pilot):
+        await press("n", *["enter"] * 5)
+        await press(*["down"] * [bundle.key for bundle in bundles.software()].index("nvidia"), "space")
+        assert isinstance(app.screen, screen.Message) and "NVIDIA's own driver doesn't run on this computer" in text(app)
+        await press("enter")
+        assert isinstance(app.screen, Several) and app.screen.query_one("SelectionList").selected == ["python", "web"]
+        await press(*["enter"] * 6)
+        assert created == [usual(tmp_path)]
     drive(app, steps)
 
 
