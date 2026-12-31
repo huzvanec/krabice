@@ -46,11 +46,14 @@ def check_folder(path: Path, system_too: bool = False) -> Path:
             "Add only the project folder."
         )
     for private in PRIVATE:
-        if overlaps(real, private.resolve()):
-            raise KrabiceError(
-                f"{shown} can't be added, because {short(private)} holds logins or private data. "
-                "Add a more specific folder."
-            )
+        place = private.resolve()
+        if real == place:
+            raise KrabiceError(f"{shown} holds private data. Pick a different folder.")
+        if place.is_relative_to(real):
+            raise KrabiceError(f"{shown} contains private data ({short(private)}). Pick a more specific folder.")
+        if real.is_relative_to(place):
+            where = f"krabice's own data ({short(private)})." if private in (CONFIG, DATA) else f"{short(private)}, which holds private data."
+            raise KrabiceError(f"{shown} is inside {where} Pick a different folder.")
     for system in [] if system_too else SYSTEM:
         if overlaps(real, system):
             raise KrabiceError(f"{shown} can't be added, because {system} belongs to the system.")
