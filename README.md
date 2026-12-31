@@ -142,7 +142,7 @@ krabice website apt install gnuplot figlet
 | Bundle | Contents |
 | --- | --- |
 | `python`, ticked at first | uv. Plain Python is always there |
-| `web`, ticked at first | Node.js with npm, npx and pnpm |
+| `web` | Webdev: Node.js with npm, npx and pnpm, and Yarn, Bun and Deno. Yarn comes with Corepack, which downloads the version that a project asks for |
 | `java21`, `java25` | `temurin-21-jdk` or `temurin-25-jdk`, from Adoptium's own Debian packages |
 | `android` | `temurin-21-jdk`, and a folder for the Android SDK that all krabice share. Gradle downloads the SDK at the first build |
 | `latex` | `texlive-latex-extra`, which includes the usual LaTeX packages, `texlive-pictures`, fonts and `latexmk` |
@@ -211,7 +211,7 @@ After `krabice website bundle install nvidia` and a restart, programs in the kra
 
 **Downloads are shared** by all krabice, in `~/.local/share/krabice/shared/cache`:
 
-- pnpm and uv store a library once and link it into each project. npm and pip share only the download.
+- pnpm and uv store a library once and link it into each project. npm, Bun and pip share only the download. Yarn and Deno keep theirs in each krabice.
 - Each krabice has its own Gradle folder. Gradle itself and the downloaded libraries are links to shared folders. All krabice can read these Gradle folders, so don't put passwords into a `gradle.properties` there.
 - `krabice` never clears this folder by itself. If you delete it, run your projects' normal install command again.
 - A pnpm project used in a krabice and on your computer switches between two stores. If pnpm complains, run `pnpm install`.
@@ -228,7 +228,7 @@ Before `krabice update`, and when a krabice gets another base for another reason
 
 ## Updating
 
-`krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, Node.js (with long-term support), npm, pnpm and uv, and recreates every krabice with them. Those that run stop for a moment. What is already the newest version isn't downloaded again. T3 is updated too. `krabice` reads a few tables of T3's database, for example to see whether an agent is working, so it starts every new T3 once and checks that this still works. If not, your krabice keep the T3 they have, and the update says so.
+`krabice update` builds a new base with Debian's current packages, installs the newest Claude Code, Node.js (with long-term support), npm, pnpm, Corepack, Bun, Deno and uv, and recreates every krabice with them. Those that run stop for a moment. What is already the newest version isn't downloaded again. T3 is updated too. `krabice` reads a few tables of T3's database, for example to see whether an agent is working, so it starts every new T3 once and checks that this still works. If not, your krabice keep the T3 they have, and the update says so.
 
 Whenever a krabice gets a new container, `krabice` keeps the old one until T3 has started in the new one. If that fails, the krabice goes back to its old container, and T3's conversations and settings go back too if the base was a new one. After a crash in between, the next start finishes this. This applies to `krabice update`, to a changed setting, and to a newer version of `krabice`. In the last case the new version can't use the old container, so it tries again at every start. The krabice works again after you install the previous version of `krabice`.
 

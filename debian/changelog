@@ -22,6 +22,9 @@ krabice (0.3.0) UNRELEASED; urgency=medium
     that.
   * Own bundles can do the same, with "add_nvidia_devices" under [container]
     and "mount_nvidia_driver".
+  * The bundle "web" is now called Webdev, and also has Yarn, Bun and Deno. If
+    you have it already, get them with "krabice update".
+  * Webdev is no longer ticked at first in new krabice. Existing ones keep it.
   * Work with Textual 6 and newer, which Debian forky has: own limits are saved
     again, and two quick Enters no longer close the page below a question.
   * Remove "Save as default for new krabice" from the T3 tab. It could copy
