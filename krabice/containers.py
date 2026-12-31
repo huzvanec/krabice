@@ -157,7 +157,7 @@ def overview(disk: bool = True) -> list[dict]:
             continue
         if info and info["State"]["Running"]:
             row["kind"], row["status"] = _status(name)
-            row["memory"] = _memory(info)
+            row["memory"], row["process"] = _memory(info), info["State"]["Pid"]
             row["address"] = address(name, port)
     return rows
 
@@ -304,6 +304,32 @@ def outside(values: settings.Settings) -> list[dict]:
             if not any(Path(folder["target"]).is_relative_to(place) for place in (HOME, bundles.INSIDE))]
 
 
+def internal_folders(name: str, values: settings.Settings, process: int | None = None) -> list[dict]:
+    """What krabice mounts besides the owner's folders, for reading: each with its path on the computer and its access.
+    With `process`, that of the running krabice, the Git folders are those that are really mounted now."""
+    found = {str(home(name)): False, str(t3_data(name)): False, str(tools_hub(name)): True, **tools.shown_connections(values),
+             **_git_mounts(values, process)}
+    own = {folder["path"] for folder in values.folders}
+    return [{"path": path, "readonly": readonly} for path, readonly in found.items() if path not in own]
+
+
+def _git_mounts(values: settings.Settings, process: int | None) -> dict[str, bool]:
+    """The folders .git and .git/hooks that are mounted on themselves, and whether agents can only read them."""
+    writable = [folder["path"] for folder in values.folders if not folder["readonly"]]
+    if process:
+        try:
+            return {mount["path"]: mount["readonly"] for folder in writable for mount in mounts.mounted(folder, process)
+                    if mount["path"].endswith(("/.git", "/.git/hooks"))}
+        except OSError:
+            pass  # it has just stopped
+    return {str(path): path.name == "hooks" for folder in writable for project in folders.repositories(Path(folder))
+            if not (project / ".git/hooks").is_symlink() and (in_home(project) or not UNPROTECTED.search(str(project)))
+            for path in (project / ".git", project / ".git/hooks")}
+
+
+UNPROTECTED = re.compile(r'[,:"\n]')  # Podman can't mount a path outside the home that has one of these
+
+
 def _find_outside_git(name: str, values: settings.Settings) -> None:
     """Look once per start for writable Git projects outside the home. Their mounts are part of the container too, and
     everything else only reads this note."""
@@ -313,7 +339,7 @@ def _find_outside_git(name: str, values: settings.Settings) -> None:
         nearest = max((place for place in there if project.is_relative_to(place)), key=lambda place: len(place.parts))
         if there[nearest]:
             continue  # the owner made this part read-only
-        if re.search(r'[,:"\n]', str(project)):
+        if UNPROTECTED.search(str(project)):
             values.warnings.append(f"Agents can leave Git hooks in {short(project)}, because Podman can't protect a path with a comma, "
                                    "a colon or a quotation mark. Rename the folder to change that.")
             continue

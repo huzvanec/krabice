@@ -405,7 +405,8 @@ def show_one(name: str, given: Input) -> None:
     given.tell(f"{name}: {row['status']}, {size(row['disk'])} on disk" + (f", {row['address']}" if row["address"] else ""))
     lines = [("Network", network.summary(values["network"]))]
     lines += [(label, ", ".join(values["network"][option])) for option, label in (("allowed", "Allowed"), ("blocked", "Blocked"))]
-    lines += [("Folder", f"{short(folder['path'])}  {'read-only' if folder['readonly'] else 'writable'}") for folder in values.folders]
+    lines += [("Folder", f"{short(folder['path'])}  {access(folder)}") for folder in values.folders]
+    lines += [("Internal", f"{short(folder['path'])}  {access(folder)}") for folder in containers.internal_folders(name, values, row.get("process"))]
     lines += [("Agents", ", ".join(values["agents"])), ("Bundles", ", ".join(values["software"]["bundles"])), ("Packages", ", ".join(values["software"]["apt"]))]
     lines += [("Port", f"{port['krabice']} inside is http://localhost:{port['computer']}") for port in values["ports"]]
     lines += [("Host port", str(port)) for port in values["network"]["host_ports"]]
@@ -623,10 +624,17 @@ def memory_limit(name: str, limit: str) -> str:
     return f"“{name}” has no memory limit." if shown == "unlimited" else f"The memory limit of “{name}” is {shown}."
 
 
+def access(folder: dict) -> str:
+    return "read-only" if folder["readonly"] else "writable"
+
+
 def folder(name: str, given: Input) -> None:
     if not given.words:
         given.done(f"{name} folder")
-        rows(given, f"Folders of “{name}”", [(short(entry["path"]), "read-only" if entry["readonly"] else "writable") for entry in settings.load_working(name).folders])
+        values, info = settings.load_working(name), podman.inspect(name)
+        rows(given, f"Folders of “{name}”", [(short(entry["path"]), access(entry)) for entry in values.folders])
+        process = info["State"]["Pid"] if info and info["State"]["Running"] else None
+        rows(given, f"\nInternal folders of “{name}”", [(short(entry["path"]), access(entry)) for entry in containers.internal_folders(name, values, process)])
         return
     action, usage = given.choose(f"{name} folder", {"add": "<folder> [--read-only]", "remove": "<folder>"})
     path = Path(given.take(usage))

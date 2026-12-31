@@ -88,10 +88,10 @@ def open_file_inside(hub: str, relative: str) -> int:
         os.close(parent)
 
 
-def mounted(below: str) -> list[dict]:
-    """All mounts at or below a folder, in the order they were made."""
+def mounted(below: str, process: int | str = "self") -> list[dict]:
+    """All mounts at or below a folder, in the order they were made, as this or another process sees them."""
     found = []
-    with open("/proc/self/mountinfo") as file:
+    with open(f"/proc/{process}/mountinfo") as file:
         for line in file:
             fields = line.split()
             point = re.sub(r"\\(\d{3})", lambda code: chr(int(code[1], 8)), fields[4])

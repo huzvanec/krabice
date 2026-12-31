@@ -85,6 +85,24 @@ def connections(values) -> list[dict]:
     return [{"path": str(path), "target": str(target), "readonly": readonly} for path, target, readonly in found]
 
 
+def shown_connections(values) -> dict[str, bool]:
+    """Their paths on the computer, and whether agents can only read them, for the owner to see. It creates and checks
+    nothing, so it also works while something is missing."""
+    found = {CACHE: False, SKILLS: True}
+    for key in dict.fromkeys([*values["agents"], *values["software"]["bundles"]]):
+        try:
+            bundle = bundles.load(key)
+        except KrabiceError:
+            continue  # its description is missing, which the start tells
+        if bundle.shared:
+            found[bundle.shared_folder] = bundle.shared == "read"
+        if bundle.folder and (path := values["software"]["folders"].get(key)):
+            found[expand(path)] = True
+        if bundle.mount_nvidia_driver:  # single files from several folders of the system
+            found[bundle.inside] = True
+    return {str(path): readonly for path, readonly in found.items()}
+
+
 def nvidia_driver(values) -> list[dict]:
     """The files of this computer's NVIDIA driver, for the bundles that need them. They are looked up at every start, so
     the krabice always has those of the running driver."""
