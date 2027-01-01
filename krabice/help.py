@@ -21,11 +21,11 @@ krabice list                all krabice and their status
 krabice update              newest versions for all krabice
 krabice setup               check this computer and sign in
 krabice agents              sign-in | sign-out
+krabice version             version and paths
 
 krabice <name>              the screen for one krabice
 krabice <name> open | start | stop | restart | shell | edit | clean | delete
-krabice <name> idle [3h]
-krabice <name> memory [4g]
+krabice <name> idle [3h] | memory [4g]
 krabice <name> folder       add | remove
 krabice <name> agent        add | remove
 krabice <name> bundle       install | remove
@@ -52,6 +52,7 @@ GENERAL = {
     "agents": Command(
         ["agents", "agents sign-in <agent>", "agents sign-out <agent>"], "List or change sign-ins. Shared by all krabice.",
         [("agents sign-in claude", "")]),
+    "version": Command(["version", "--version"], "Show the version and the paths of the binary, config and data."),
     "help": Command(["help [command]"], "Show all commands, or help for one. Same as --help after a command."),
 }
 

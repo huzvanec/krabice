@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from krabice import cli, common, completion, containers, folders, help, network, nvidia, podman, settings, bundles, tools, update
+from krabice import __version__, cli, common, completion, containers, folders, help, network, nvidia, podman, settings, bundles, tools, update
 from krabice.common import KrabiceError
 from krabice.sites import covers, parse_site
 
@@ -610,6 +610,16 @@ def test_help_after_every_command(monkeypatch, capsys):
     assert "touchpad" not in shown("help") and "always wins" in shown("website", "net", "add", "x", "--help")
     with pytest.raises(KrabiceError, match="Did you mean “net”"):
         cli.dispatch(["nett", "--help"])
+
+
+def test_version(capsys):
+    cli.dispatch(["--version"])
+    text = capsys.readouterr().out
+    assert text.startswith(f"krabice v{__version__}\n") and common.short(cli.CONFIG) in text
+    cli.dispatch(["version"])
+    assert capsys.readouterr().out == text
+    with pytest.raises(KrabiceError, match="Unexpected word “x”"):
+        cli.dispatch(["version", "x"])
 
 
 def test_completion(monkeypatch, file, capsys):

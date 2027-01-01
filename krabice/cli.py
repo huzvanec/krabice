@@ -9,8 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from krabice import bundles, completion, containers, folders, help, network, nvidia, podman, settings, setup, tools, update
-from krabice.common import RESERVED, Declined, KrabiceError, ago, check_new_name, collect, expand, listed, settings_file, short, show, size
+from krabice import __version__, bundles, completion, containers, folders, help, network, nvidia, podman, settings, setup, tools, update
+from krabice.common import CONFIG, DATA, RESERVED, Declined, KrabiceError, ago, check_new_name, collect, expand, listed, settings_file, short, show, size
 from krabice.pick import pick, tick
 from krabice.sites import covers, is_address, parse_site
 
@@ -214,6 +214,12 @@ def offer_sign_in(bundle: bundles.Bundle, given: Input) -> None:
         given.sign_in(bundle)
     else:
         given.tell(f"Not signed in to {bundle.name}. Sign in with: krabice agents sign-in {bundle.key}")
+
+
+def command_version(given: Input) -> None:
+    given.done("version")
+    rows(given, f"krabice v{__version__}", [
+        ("Binary", short(os.path.abspath(sys.argv[0]))), ("Config", short(CONFIG)), ("Data", short(DATA))])
 
 
 def command_agents(given: Input) -> None:
@@ -1071,7 +1077,7 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
             asked = asked[1:]
         command_help(asked)
         return
-    given = kind(words)
+    given = kind(["version"] if words == ["--version"] else words)
     if not given.words:
         if not given.interactive:
             command_list(given)
@@ -1086,7 +1092,7 @@ def dispatch(words: list[str], kind: type[Input] = Input) -> None:
         if first == "list":
             given.before = containers.sync_all
         {"list": command_list, "new": command_new, "setup": command_setup, "update": command_update,
-         "agents": command_agents}[first](given)
+         "agents": command_agents, "version": command_version}[first](given)
         return
     names = settings.names()
     if first not in names:
