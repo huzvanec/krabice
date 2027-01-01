@@ -1,4 +1,0 @@
-name = "OCR and conversion"
-contents = "tesseract, pandoc, imagemagick, ffmpeg"
-# Tesseract reads English and Czech. Others are Debian packages, such as tesseract-ocr-deu.
-packages = ["tesseract-ocr", "tesseract-ocr-eng", "tesseract-ocr-ces", "pandoc", "imagemagick", "ghostscript", "ffmpeg", "librsvg2-bin", "graphviz"]

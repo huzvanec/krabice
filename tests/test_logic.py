@@ -639,7 +639,7 @@ def test_agents_and_tools_are_separate():
     names = [tool.key for tool in bundles.software()]
     assert names[0] == "python" and {"java21", "java25", "android", "web"} < set(names) and "claude" not in names
     assert names[names.index("documents") + 1] == "podman"
-    assert {"build-tools", "ocr"} < set(names)
+    assert {"build-tools", "conversion"} < set(names)
     usual["software"]["bundles"].append("web")
     needed = tools.needed_sites(settings.Settings("x", usual))
     assert needed["api.anthropic.com"] == "Claude Code" and needed["registry.npmjs.org"] == needed["yarnpkg.com"] == "Webdev" and needed["pypi.org"] == "Python"
@@ -858,6 +858,14 @@ def test_number_of_backups(tmp_path, monkeypatch):
     with pytest.raises(KrabiceError, match="backup_keep.*from 1 to 50"):
         settings.check({"backup_keep": 0}, "here")
     assert settings.check({"backup": True}, "here")[0]["backup_keep"] == 5  # a file from before this option
+
+
+def test_a_bundle_that_had_another_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "CONFIG", tmp_path)
+    given = {"software": {"bundles": ["ocr", "python", "conversion"]}}
+    assert settings.check(given, "here")[0]["software"]["bundles"] == ["conversion", "python"]
+    (tmp_path / "bundles/ocr").mkdir(parents=True)  # the owner's own one
+    assert settings.check(given, "here")[0]["software"]["bundles"] == ["ocr", "python", "conversion"]
 
 
 def test_a_krabice_called_like_a_command(monkeypatch, capsys):

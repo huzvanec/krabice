@@ -53,6 +53,7 @@ ENTRIES = {
     "ports": {"krabice": 0, "computer": 0},
 }
 CHOICES = {"folders.access": ("write", "read")}
+RENAMED = {"ocr": "conversion"}  # bundles that had another name in an older version
 NUMBERS = ("network.host_ports",)  # lists of numbers, all others are lists of texts
 KINDS = {bool: "true or false", str: "text in quotes", int: "a whole number", list: "a list", dict: "a section"}
 
@@ -195,6 +196,10 @@ def check(document, where: str) -> tuple[dict, list[str]]:
     for package in result["software"]["apt"]:
         if not PACKAGE.fullmatch(package):
             fail("software.apt", f"invalid Debian package name “{package}”")
+
+    result["software"]["bundles"] = list(dict.fromkeys(
+        key if (CONFIG / "bundles" / key).exists() else RENAMED.get(key, key)  # the owner may have an own one with the old name
+        for key in result["software"]["bundles"]))
 
     paths = set()
     for entry in result["folders"]:

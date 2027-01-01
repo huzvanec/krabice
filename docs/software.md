@@ -19,7 +19,7 @@ Bundles are sets of software that belong together:
 | `latex` | TeX Live with the usual packages, fonts and latexmk |
 | `latex-host` | Your own TeX Live, read-only |
 | `documents` | LibreOffice for the command line, poppler-utils, qpdf, and fonts as wide as those of Microsoft Office |
-| `ocr` | Tesseract in English and Czech, Pandoc, ImageMagick, Ghostscript, FFmpeg, rsvg-convert and Graphviz. Other languages are packages such as `tesseract-ocr-deu` |
+| `conversion` | Pandoc, ImageMagick, Ghostscript, FFmpeg, rsvg-convert and Graphviz |
 | `playwright` | Playwright CLI with Chromium, so agents can use a browser |
 | `podman` | [Containers inside the krabice](#containers-in-a-krabice) |
 | `nvidia` | [Your NVIDIA graphics card](#nvidia-graphics-cards) |

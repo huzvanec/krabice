@@ -6,7 +6,7 @@ import pytest
 @pytest.fixture(scope="module")
 def name(world):
     name = world.new("bundles", world.folder("bundles"), opened=False)
-    for key in ("build-tools", "ocr", "documents", "playwright"):
+    for key in ("build-tools", "conversion", "documents", "playwright"):
         world.krabice(name, "bundle", "install", key, "--yes", timeout=600)  # large downloads
     world.krabice(name, "open")
     return name
@@ -30,14 +30,12 @@ def test_build_tools(world, name):
         cmake -B build >/dev/null; make -C build >/dev/null; build/x; pkg-config --version >/dev/null""") == "compiled\n"
 
 
-def test_ocr_and_conversion(world, name):
+def test_conversion(world, name):
     text = works(world, name, """
-        magick -size 900x120 xc:white -font Liberation-Sans -pointsize 48 -annotate +20+75 'Příliš žluťoučký kůň' text.png
-        tesseract text.png - -l ces --psm 6 2>/dev/null; tesseract --list-langs
         echo '# Title' | pandoc -o a.docx; pandoc -t plain a.docx
         echo 'digraph { a -> b }' | dot -Tsvg > a.svg; rsvg-convert a.svg -o b.png
         magick b.png b.pdf; gs -q -sDEVICE=png16m -o c.png b.pdf; ffmpeg -loglevel error -y -i c.png c.jpg; file c.jpg""")
-    assert "žluťoučký" in text and "\neng\n" in text and "Title" in text and "JPEG image" in text
+    assert "Title" in text and "JPEG image" in text
 
 
 def test_fonts_as_wide_as_those_of_office(world, name):

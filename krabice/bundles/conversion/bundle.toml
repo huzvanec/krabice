@@ -1,0 +1,3 @@
+name = "Conversion"
+contents = "pandoc, imagemagick, ffmpeg"
+packages = ["pandoc", "imagemagick", "ghostscript", "ffmpeg", "librsvg2-bin", "graphviz"]
