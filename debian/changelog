@@ -1,5 +1,7 @@
 krabice (0.3.2) UNRELEASED; urgency=medium
 
+  * Every krabice gets a new container at its next start. Files and
+    conversations stay, but changes made by hand in the root shell are lost.
   * "ocr" is now called "conversion" and no longer has Tesseract, because agents
     can read images themselves. If you need it, run
     "krabice <name> apt install tesseract-ocr".
