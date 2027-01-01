@@ -232,7 +232,7 @@ def test_git_hooks_outside_the_home(world, outside):
     shown = world.krabice(name, "open").text
     for place in (project, gone, linked):
         assert not leaves_a_hook(world, name, place)
-    assert f"Agents can leave Git hooks in {comma}" in shown and shown.count("Agents can leave") == 1
+    assert f"Git hooks in {comma} not protected" in shown and shown.count("not protected") == 1
     done = world.agent(name, f"cd {project} && echo two > file && . /run/krabice/env && git commit -qam two && git log --format=%s -1")
     assert done.stdout == "two\n", done.stderr
     assert world.agent(name, f"touch {fixed}/x || touch {fixed}/.git/x").returncode != 0  # the owner's choice comes first
@@ -318,7 +318,7 @@ def test_only_ordinary_files(connect, tmp_path):
     file, folder = tmp_path / "file", tmp_path / "folder"
     file.write_text(MARKER), folder.mkdir(), (folder / "x").write_text(MARKER)
     (tmp_path / "link").symlink_to(file), (tmp_path / "way").symlink_to(folder), os.mkfifo(tmp_path / "pipe")
-    for wrong, told in (("link", "symbolic link"), ("way/x", "symbolic link"), ("folder", "ordinary file"), ("pipe", "ordinary file"), ("gone", "doesn't exist")):
+    for wrong, told in (("link", "symbolic link"), ("way/x", "symbolic link"), ("folder", "ordinary file"), ("pipe", "ordinary file"), ("gone", "No longer exists")):
         answer = connect(a=tmp_path / wrong)
         assert len(answer["problems"]) == 1 and told in answer["problems"][0], answer
     # a link where the file should appear

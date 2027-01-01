@@ -51,7 +51,7 @@ def test_tabs_and_changes(app):
         await press("enter", "enter")
         assert app.typed.pop() == ["touchpad", "folder", "add", "/srv/docs"]
         await press("right")
-        assert "Claude Code" in text(app) and "Skills for all krabice" in text(app)
+        assert "Claude Code" in text(app) and "Shared skills" in text(app)
         await press("right")
         assert "npm, npx, pnpm" in text(app) and "Debian packages (apt)" in text(app)
         await press("end", "enter", *"gnuplot  jq", "enter")
@@ -62,7 +62,7 @@ def test_tabs_and_changes(app):
         await press(*"github.com", "enter")
         assert app.typed.pop() == ["touchpad", "net", "allowed", "add", "github.com"]
         await press("right", "enter", *"5173", "enter")
-        assert "Which number on your computer?" in text(app)
+        assert "Port on your computer" in text(app)
         await press("enter")
         assert app.typed.pop() == ["touchpad", "port", "add", "5173", "--as", "5173"]
         assert "touchpad → your computer" in text(app) and "Your computer → touchpad" in text(app)
@@ -106,7 +106,7 @@ CHANGES = {
     "folders": ("folders", [{"path": "/srv/newdocs", "access": "read"}], "newdocs"),
     "agents": ("agents", [], "+ Add an agent"),
     "software": ("software.bundles", ["documents"], "poppler-utils"),
-    "backups": ("backup", True, "[✓] Save all commits"),
+    "backups": ("backup", True, "[✓] Back up commits"),
     "network": ("network.blocked", ["evil.example"], "evil.example"),
     "ports": ("ports", [{"krabice": 5173, "computer": 5173}], "5173"),
     "t3": ("t3.name", "Fresh name", "Fresh name"),
@@ -180,7 +180,7 @@ def test_no_is_not_a_problem(app, monkeypatch):
             assert isinstance(app.screen, Choose)
             await press(answer)
             assert isinstance(app.screen, screen.Home)
-            assert "Nothing was changed." in text(app) and "didn't work" not in text(app)
+            assert "Nothing changed" in text(app) and "Error" not in text(app)
     drive(app, steps)
 
 
@@ -296,7 +296,7 @@ def test_gray_while_it_works(app):  # noqa: F811
         assert styles["Stop when idle"] == styles["Delete this krabice"] == GRAY != styles["Memory"]
         assert page.query_one(Keys).gray == {"Enter", "O", "S", "R"}
         await press("enter", "o", "s", "r")
-        assert not app.typed and app.screen is page and "Wait until this is finished" in text(app)
+        assert not app.typed and app.screen is page and "Still busy" in text(app)
         await press("right")
         assert "/srv/docs" in text(app)  # looking around still works
         await press("l")
@@ -304,7 +304,7 @@ def test_gray_while_it_works(app):  # noqa: F811
         await press("escape", "left")
         app.finished("")
         await pilot.pause(0.2)
-        assert not page.query_one(Keys).gray and "Wait until" not in text(app)
+        assert not page.query_one(Keys).gray and "Still busy" not in text(app)
         await press("o")
         assert app.typed.pop() == ["exams", "open"]
     drive(app, steps)
@@ -323,13 +323,13 @@ def test_command_log_has_colors(app):  # noqa: F811
 def test_done(app):  # noqa: F811
     """A command to type has its own line, and the ranges of the local network fit on one."""
     async def steps(press, pilot):
-        app.said = ["“exams” can now reach: Internet", "\nAllow it:\n  krabice exams host-port add <port>"]
+        app.said = ["Reachable from “exams”: Internet", "\nAllow it:\n  krabice exams host-port add <port>"]
         app.finished("")
         await pilot.pause(0.2)
         assert "Done" in text(app) and "  krabice exams host-port add <port>  " in text(app)
         await press("enter")
-        assert "Done" not in text(app) and "can now reach" in text(app) and "Allow it" not in text(app)
-        app.push_screen(questions.Reach("What may it reach?", network.PUBLIC_ONLY))
+        assert "Done" not in text(app) and "Reachable from" in text(app) and "Allow it" not in text(app)
+        app.push_screen(questions.Reach("Reachable networks", network.PUBLIC_ONLY))
         await pilot.pause(0.2)
         assert any("10.0.0.0/8" in line and "100.64.0.0/10" in line for line in text(app).splitlines()), text(app)
     drive(app, steps)
@@ -358,7 +358,7 @@ def test_sites_to_tick(app):  # noqa: F811
         app.redraw()
         await pilot.pause(0.2)
         shown = text(app)
-        assert "[–] Claude Code" in shown and "[✓] api.anthropic.com  through anthropic.com" in shown and "claude.ai  but blocked" in shown and "[✓] Python" in shown
+        assert "[–] Claude Code" in shown and "[✓] api.anthropic.com  covered by anthropic.com" in shown and "claude.ai  overridden by the blocked list" in shown and "[✓] Python" in shown
         assert shown.count("pypi.org") == 1 and "  other.example" in shown  # each allowed site has one row
         await press(*["down"] * 4, "enter")
         assert app.typed.pop() == ["exams", "net", "allowed", "remove", "python"]
@@ -370,13 +370,13 @@ def test_backups_to_keep(app):  # noqa: F811
         await press("enter")
         app.screen.query_one(Tabs).active = "backups"
         await pilot.pause(0.2)
-        assert "Backups to keep" not in text(app)
+        assert "Backups per project" not in text(app)
         containers.set_option("exams", "backup", True)
         app.redraw()
         await pilot.pause(0.2)
-        assert "Backups to keep for each project" in text(app)
+        assert "Backups per project" in text(app)
         await press("down", "enter", "backspace", *"99", "enter")
-        assert "from 1 to 50" in text(app) and not app.typed
+        assert "Use 1 to 50" in text(app) and not app.typed
         await press("backspace", "backspace", *"12", "enter")
         assert app.typed.pop() == ["exams", "backup", "keep", "12"]
     drive(app, steps)
@@ -387,7 +387,7 @@ def test_too_small_a_window(app):  # noqa: F811
         await press("enter")
         await pilot.resize_terminal(30, 10)
         await pilot.pause(0.4)
-        assert isinstance(app.screen, screen.TooSmall) and "Please enlarge" in text(app) and "30×10" in text(app)
+        assert isinstance(app.screen, screen.TooSmall) and "Window too small" in text(app) and "30×10" in text(app)
         await press("enter", "s", "q")  # keys don't reach what is hidden
         assert not app.typed and isinstance(app.screen, screen.TooSmall)
         await pilot.resize_terminal(80, 24)
@@ -429,7 +429,7 @@ def test_agents(app, tmp_path):
         await pilot.pause(0.2)
         assert "not signed in" not in text(app)
         await press("enter")
-        assert "another account" in text(app)
+        assert "switch account" in text(app)
         await press("end", "enter")
         assert app.typed.pop() == ["agents", "sign-out", "claude"]
         await press("q")
@@ -483,13 +483,13 @@ def test_delete_shows_what_is_lost_before_it_asks(app, monkeypatch, copies):
         app.screen.run_command("delete")
         await pilot.pause(0.5)
         if copies > 1:  # a page of its own, from the start
-            assert "agent/0:" in text(app) and "more below" in text(app) and "agent/39:" not in text(app) and "Delete the krabice" not in text(app)
+            assert "agent/0:" in text(app) and "scroll for more" in text(app) and "agent/39:" not in text(app) and "Delete “exams”" not in text(app)
             await press(*["pagedown"] * 12)
             assert "agent/39:" in text(app) and not deleted
             await press("enter")
         else:
-            assert "agent/0:" in text(app) and "committed will be lost" in " ".join(text(app).replace("│", "").split())
-        assert "Delete the krabice" in text(app) and "Yes" in text(app) and not deleted
+            assert "agent/0:" in text(app) and "uncommitted changes will be lost" in " ".join(text(app).replace("│", "").split())
+        assert "Delete “exams”" in text(app) and "Yes" in text(app) and not deleted
         await press("enter")  # No comes first
         assert not deleted
     drive(app, steps)
@@ -508,11 +508,11 @@ def test_script_of_an_own_bundle_is_shown_before_it_runs(app, tmp_path, monkeypa
         await press("enter")
         app.screen.run_command("bundle", "install", "mine")
         await pilot.pause(0.5)
-        assert "The script of Mine" in text(app) and "echo the first line" in text(app) and "Run it?" not in text(app)
+        assert "The script of Mine" in text(app) and "echo the first line" in text(app) and "Run this script" not in text(app)
         await press(*["pagedown"] * 8)
         assert "echo the last line" in text(app)
         await press("enter")
-        assert "Run it?" in text(app)
+        assert "Run this script" in text(app)
         await press("enter")
     drive(app, steps)
 
@@ -520,13 +520,13 @@ def test_script_of_an_own_bundle_is_shown_before_it_runs(app, tmp_path, monkeypa
 @pytest.mark.parametrize("width", [44, 50, 63, 80, 120])
 def test_question_stays_in_sight(app, width):
     """With a list of any length in any window: together, or the list first on a page of its own."""
-    question = "Delete the krabice “touchpad” with its conversations and settings? Your project folders and Git backups stay.\n\n"
+    question = "Delete “touchpad” with its conversations and settings?\nProject folders and Git backups stay.\n\n"
 
     async def steps(press, pilot):
         for height in (16, 20, 24, 30, 40):
             await pilot.resize_terminal(width, height)
             for number in (1, 3, 5, 8, 12, 20):
-                rows = "\n".join(f"  ~/code/touchpad, agent/{row}: changes that aren't committed will be lost and not merged, the branch stays in your project" for row in range(number))
+                rows = "\n".join(f"  ~/code/touchpad, agent/{row}: uncommitted changes will be lost and unmerged, the branch stays in your project" for row in range(number))
                 app.do("Asking", lambda given: given.confirm(question + rows))
                 case = width, height, number
                 assert await settles(pilot, lambda: isinstance(app.screen, Dialog) and "agent/0:" in text(app)), (case, text(app))
@@ -536,7 +536,7 @@ def test_question_stays_in_sight(app, width):
 
                 def in_sight():
                     shown = text(app)
-                    return (isinstance(app.screen, Choose) and "Delete the" in shown and " No " in shown and " Yes " in shown
+                    return (isinstance(app.screen, Choose) and "Delete “touchpad”" in shown and " No " in shown and " Yes " in shown
                             and (alone or "agent/0:" in shown and f"agent/{number - 1}:" in shown))
                 assert await settles(pilot, in_sight), (case, text(app))
                 await pilot.press("enter")
@@ -556,16 +556,16 @@ def test_sign_in_link_for_another_browser(app, monkeypatch):
 
         ask()
         await pilot.pause(0.2)
-        assert link in text(app) and "works once" in text(app) and not browsed
+        assert link in text(app) and "Valid once" in text(app) and not browsed
         await press("enter")
         assert copied == [link] and not browsed
-        assert link in text(app) and "Copied, if your terminal allows it" in text(app) and " Close " in text(app)
+        assert link in text(app) and "Copied, if your terminal supports it" in text(app) and " Close " in text(app)
         await press("down", "enter")
-        assert browsed == [link] and link in text(app) and "No browser could be opened" in text(app)
+        assert browsed == [link] and link in text(app) and "Couldn't open a browser" in text(app)
         works.append(True)
         await press("enter")
         assert len(browsed) == 2 and not isinstance(app.screen, Choose)
-        assert "T3 is open in your browser." in text(app) and "token" not in text(app)
+        assert "Opened T3 in your browser" in text(app) and "token" not in text(app)
         ask()
         await pilot.pause(0.2)
         await press("escape")

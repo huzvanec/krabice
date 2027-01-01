@@ -18,7 +18,7 @@ class KrabiceError(Exception):
 class Declined(KrabiceError):
     """The owner said no. That isn't a problem, so it isn't shown like one."""
 
-    def __init__(self, text: str = "Nothing was changed."):
+    def __init__(self, text: str = "Nothing changed"):
         super().__init__(text)
 
 
@@ -120,8 +120,7 @@ PACKAGE = re.compile(r"[a-z0-9][a-z0-9+.-]*[a-z0-9+.]")  # for apt, a “-” at
 def check_name(name: str) -> str:
     if not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", name) or name.endswith("-"):
         raise KrabiceError(
-            f"“{name}” can't be a krabice name. Use lowercase letters, digits and hyphens, "
-            "start with a letter, and keep it to 40 characters. For example: my-project"
+            f"Invalid name “{name}”. Use up to 40 lowercase letters, digits and hyphens, starting with a letter, such as my-project."
         )
     return name
 
@@ -130,7 +129,7 @@ def check_new_name(name: str) -> str:
     """A later krabice may have more commands than today. One that exists with such a name still works: `krabice -- <name>`."""
     check_name(name)
     if name in RESERVED:
-        raise KrabiceError(f"“{name}” is a command of krabice. Choose another name.")
+        raise KrabiceError(f"Reserved name “{name}”. Choose another.")
     return name
 
 

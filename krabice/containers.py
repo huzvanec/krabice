@@ -43,7 +43,7 @@ def t3_data(name: str) -> Path:
 
 def must_exist(name: str) -> None:
     if name not in settings.names():
-        raise KrabiceError(f"There is no krabice called “{name}”. See all krabice with: krabice list")
+        raise KrabiceError(f"Unknown krabice “{name}”. List with: krabice list")
 
 
 def state(name: str) -> dict:
@@ -103,7 +103,7 @@ def check_t3_data(name: str) -> None:
             return krabice_idle.check(t3_data(name) / "userdata" / "statev2.sqlite")
         except sqlite3.Error as error:
             if not left:
-                raise KrabiceError(f"The new T3 stores its data in a way that krabice can't read yet: {error}") from None
+                raise KrabiceError(f"Unsupported data format of the new T3: {error}") from None
             time.sleep(0.5)  # T3 may still be preparing it
 
 
@@ -133,9 +133,9 @@ def _status(name: str) -> tuple[str, str]:
     if found.get("busy") == "page":
         return "running", "T3 is open"
     if found.get("busy") == "port":
-        return "running", "an opened port is in use"
+        return "running", "open port in use"
     if found.get("busy") == "task":
-        return "running", "waits for a scheduled task"
+        return "running", "waiting for a scheduled task"
     if found.get("busy") == "" and "idle_since" in found:
         text = f"idle for {duration(now - found['idle_since'])}"
         if found.get("stops_at"):
@@ -186,7 +186,7 @@ def free_port(start: int, taken: set[int]) -> int:
     for port in range(start, 65536):
         if port not in taken and port_is_free(port):
             return port
-    raise KrabiceError("No free port was found.")
+    raise KrabiceError("No free port found")
 
 
 def port_is_free(port: int) -> bool:
@@ -258,11 +258,11 @@ def create(name: str, folder: Path | None, network_options: dict, idle: str, git
     check_new_name(name)
     with lock(".all"):
         if name in settings.names():
-            raise KrabiceError(f"The krabice “{name}” exists already. Open it with: krabice {name} open")
+            raise KrabiceError(f"“{name}” already exists. Open with: krabice {name} open")
         if data_folder(name).exists() or podman.inspect(name):
             raise KrabiceError(
-                f"Data of an earlier krabice called “{name}” is still there: {short(data_folder(name))}. "
-                "Choose another name, or move that folder away."
+                f"Data of an earlier “{name}” still exists: {short(data_folder(name))}. "
+                "Choose another name or move the folder."
             )
         values = settings.defaults()
         values["idle"] = idle
@@ -366,13 +366,12 @@ def _find_outside_git(name: str, values: settings.Settings) -> None:
         if there[nearest]:
             continue  # the owner made this part read-only
         if UNPROTECTED.search(str(project)):
-            values.warnings.append(f"Agents can leave Git hooks in {short(project)}, because Podman can't protect a path with a comma, "
-                                   "a colon or a quotation mark. Rename the folder to change that.")
+            values.warnings.append(f"Git hooks in {short(project)} not protected from agents: comma, colon or quotation mark in the path. Rename the folder.")
             continue
         try:
             found.update((place["path"], place) for place in folders.protect_hooks(project))
         except OSError as error:
-            values.warnings.append(f"The Git hooks in {short(project)} aren't protected, because .git/hooks can't be created: {error.strerror}.")
+            values.warnings.append(f"Git hooks in {short(project)} not protected, couldn't create .git/hooks: {error.strerror}")
     note(name, outside_git=[place for path, place in found.items() if Path(path) not in there] or None)  # the owner's own choice comes first
 
 
@@ -399,8 +398,8 @@ def allow_system_calls(profile: dict, names: list[str]) -> dict:
 def _write_system_calls() -> None:
     usual = next((path for path in PODMANS_SYSTEM_CALLS if path.is_file()), None)
     if not usual:
-        raise KrabiceError(f"Podman's list of allowed system calls is missing: {PODMANS_SYSTEM_CALLS[-1]}. "
-                           "Install it with: sudo apt install golang-github-containers-common")
+        raise KrabiceError(f"Missing Podman's list of system calls: {PODMANS_SYSTEM_CALLS[-1]}. "
+                           "Install with: sudo apt install golang-github-containers-common")
     text = json.dumps(allow_system_calls(json.loads(usual.read_text()), ["chroot", "sethostname"]))
     write_file(SYSTEM_CALLS, text, f"Save the allowed system calls: {usual}, plus chroot and sethostname")
 
@@ -473,7 +472,7 @@ def ensure_container(name: str, values: settings.Settings, image: str = "") -> d
     options = container_options(name, values)
     for option in (str(HOME), *(folder["path"] for folder in outside(values))):
         if "," in option or ":" in option:
-            raise KrabiceError(f"Podman can't use “{option}”, because its name contains a comma or a colon. Rename it.")
+            raise KrabiceError(f"Comma or colon in “{option}”, unsupported by Podman. Rename it.")
     info = _finish_interrupted(name, values, image)
     wanted, have = tools.wanted(values), state(name).get("installed", {})
     if info and not image and _fits(name, values, info):
@@ -485,19 +484,19 @@ def ensure_container(name: str, values: settings.Settings, image: str = "") -> d
     base = image or (present if present and podman.has_base(present) else podman.base_image())
     fresh, backup = f"{name}.new", ""
     if leftover(name, "new", f"Check for a half-made container of “{name}”"):
-        run("podman", "rm", "--force", "--time", "0", container(fresh), why=f"Remove the half-made container of “{name}”", check="A half-made container couldn't be removed.")
+        run("podman", "rm", "--force", "--time", "0", container(fresh), why=f"Remove the half-made container of “{name}”", check="Couldn't remove a half-made container")
     if "allow_chroot_and_sethostname" in tools.container_rules(values):
         _write_system_calls()
     run("podman", "create", "--name", container(fresh), "--label", f"krabice.options={fingerprint(options)}", *options, base,
-        why=f"Create the container of “{name}”", check="The container couldn't be created.")
+        why=f"Create the container of “{name}”", check="Couldn't create the container")
     try:
         if any(wanted.values()):
             mount(name, [])
             run("podman", "start", container(fresh), why="Start the new container to install software",
-                check="The container couldn't be started.")
+                check="Couldn't start the container")
             _open_debian(fresh, values, wanted)
             tools.install(fresh, wanted, values)
-            run("podman", "stop", "--time", "2", container(fresh), why="Stop the new container", check="The container couldn't be stopped.")
+            run("podman", "stop", "--time", "2", container(fresh), why="Stop the new container", check="Couldn't stop the container")
         if info and (image or info["ImageName"] != base):
             backup = tools.back_up_t3(name, t3_data(name)).name
     except BaseException as error:
@@ -509,9 +508,9 @@ def ensure_container(name: str, values: settings.Settings, image: str = "") -> d
         _remove_old_container(name)  # its name is needed now
         note(name, replaced={"state": state(name), "backup": backup, "new_recipe": new_recipe})
         run("podman", "rename", container(name), container(f"{name}.old"), why="Set the old container aside",
-            check="The old container couldn't be renamed.")
+            check="Couldn't rename the old container")
     run("podman", "rename", container(fresh), container(name), why="Give the new container its final name",
-        check="The new container couldn't be renamed.")
+        check="Couldn't rename the new container")
     note(name, installed={"id": podman.inspect(name)["Id"], **wanted})
     return {kind: [] for kind in wanted}
 
@@ -519,9 +518,9 @@ def ensure_container(name: str, values: settings.Settings, image: str = "") -> d
 def _way_back(new_recipe: bool, image: str) -> str:
     """What the owner can do after a container couldn't be replaced. An update says it itself."""
     if new_recipe:
-        return ("\n  The old container and all conversations are kept, but this version of krabice can't use that container. "
-                "Try again, or install the previous version of krabice, which makes it work again.")
-    return "" if image else "\n  The old container is kept. Undo the last change to use it again."
+        return ("\n  Old container and conversations kept, but this version of krabice can't use the container. "
+                "Try again or install the previous version.")
+    return "" if image else "\n  Old container kept. Undo the last change to use it again."
 
 
 def _finish_interrupted(name: str, values: settings.Settings, image: str) -> dict | None:
@@ -542,13 +541,13 @@ def _finish_interrupted(name: str, values: settings.Settings, image: str) -> dic
 def _go_back(name: str) -> None:
     """Bring back the old container, with its T3 data and its notes. After a crash this can be done again from the start."""
     run("podman", "rm", "--force", "--time", "0", container(name), why=f"Remove the new container of “{name}”, in which T3 didn't start",
-        check="The new container couldn't be removed.")
+        check="Couldn't remove the new container")
     if replaced := state(name).get("replaced"):
         if replaced["backup"]:
             tools.restore_t3(tools.BACKUPS / name / replaced["backup"], t3_data(name))
         write_file(data_folder(name) / "state.json", json.dumps(replaced["state"]), f"Restore the notes about the old container of “{name}”")
     run("podman", "rename", container(f"{name}.old"), container(name), why="Go back to the old container",
-        check="The old container couldn't be renamed back.")
+        check="Couldn't rename the old container back")
 
 
 @contextmanager
@@ -640,15 +639,15 @@ def check_start(name: str, values: settings.Settings) -> list[dict]:
     if problems := check_folders(values):
         raise _folder_problem(name, problems.values())
     if new_rules(name, values):
-        raise KrabiceError(f"An agent or a bundle of “{name}” loosens its restrictions, and you haven't agreed to that yet. Agree with: krabice {name} restart")
+        raise KrabiceError(f"Loosened restrictions of “{name}” not confirmed yet. Confirm with: krabice {name} restart")
     driver = _prepare_nvidia(name, values)
     for bundle in tools.chosen(values):
         tools.fill(bundle)
     connections(values)  # a bundle's own folder can be missing
     if other := host_ports(except_for=name).get(values["t3"]["port"]):
         raise KrabiceError(
-            f"Port {values['t3']['port']} is a host port of “{other}”, which could open the page of T3 there. "
-            f"Remove it with: krabice {other} host-port remove {values['t3']['port']}\n"
+            f"T3's port {values['t3']['port']} is also a host port of “{other}”, which could open T3. "
+            f"Remove with: krabice {other} host-port remove {values['t3']['port']}\n"
             f"  Or change “port” under [t3] with: krabice {name} edit"
         )
     podman.base_image()  # a new version of krabice needs a new one, and building it can fail
@@ -660,7 +659,7 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
     driver = check_start(name, values)
     if not port_becomes_free(values["t3"]["port"]):
         raise KrabiceError(
-            f"Port {values['t3']['port']} is used by {who_uses(values['t3']['port'])}. Stop that, "
+            f"Port {values['t3']['port']} already used by {who_uses(values['t3']['port'])}. Stop that "
             f"or change “port” under [t3] with: krabice {name} edit"
         )
     _tidy_driver(name, driver, still_mounted=mount(name, []))
@@ -668,7 +667,7 @@ def prepare(name: str, values: settings.Settings, image: str = "") -> int:
     with _or_go_back(name, image):
         missing = ensure_container(name, values, image)
         _set_memory(name, values)
-        run("podman", "start", container(name), why=f"Start “{name}”", check="The container couldn't be started.")
+        run("podman", "start", container(name), why=f"Start “{name}”", check="Couldn't start the container")
         if any(missing.values()):  # before the krabice can see folders and logins
             _open_debian(name, values, missing)
             try:
@@ -692,7 +691,7 @@ def _prepare_nvidia(name: str, values: settings.Settings) -> list[dict]:
         return tools.nvidia_driver(values)
     except KrabiceError as error:
         kind = "agent" if needed[0].agent else "bundle"
-        raise KrabiceError(f"{error}\n  To use “{name}” without the graphics card: krabice {name} {kind} remove {needed[0].key}") from None
+        raise KrabiceError(f"{error}\n  Without the graphics card: krabice {name} {kind} remove {needed[0].key}") from None
 
 
 def _driver_places(driver: list[dict]) -> set[str]:
@@ -749,7 +748,7 @@ def _open_debian(name: str, values: settings.Settings, what: dict) -> None:
 
 def _folder_problem(name: str, problems) -> KrabiceError:
     return KrabiceError(
-        "The krabice didn't start, because a folder can't be connected:\n  " + "\n  ".join(problems)
+        "Krabice not started, couldn't connect folders:\n  " + "\n  ".join(problems)
         + f"\n  Fix it, or remove the folder with: krabice {name} folder remove <folder>"
     )
 
@@ -806,9 +805,9 @@ def time_zone() -> str:
 def _zone_variable(name: str, zone: str) -> tuple[str, list[str]]:
     """The line that gives T3 and its agents this time zone, and warnings. Programs take an unknown one for UTC without a word."""
     if not zone:
-        return "", [f"This computer's time zone isn't clear, so “{name}” uses UTC. Set it with: timedatectl set-timezone <zone>"]
+        return "", [f"Unknown time zone of this computer, “{name}” uses UTC. Set with: timedatectl set-timezone <zone>"]
     if execute(name, "test", "-f", f"/usr/share/zoneinfo/{zone}", why=f"Check if “{name}” knows the time zone {zone}").returncode:
-        return "", [f"“{name}” doesn't know the time zone {zone}, so it uses UTC. Newer time zones come with: krabice update"]
+        return "", [f"Unknown time zone {zone} in “{name}”, using UTC. Update with: krabice update"]
     return f"export TZ={shlex.quote(zone)}\n", []
 
 
@@ -820,7 +819,7 @@ def _zone_changed(name: str) -> list[str]:
         if not locked or not running.get("applied") or zone in ("", running.get("zone"), running.get("zone_told")):
             return []
         _remember_running(name, zone_told=zone)
-    return [f"This computer's time zone is {zone} now. It applies after: krabice {name} restart"]
+    return [f"Time zone changed to {zone}. Apply with: krabice {name} restart"]
 
 
 LOCAL_TIME, ZONE_NAME = Path("/etc/localtime"), Path("/etc/timezone")
@@ -840,7 +839,7 @@ def _first_t3_settings(name: str) -> None:
     execute(name, "krabice-t3-settings", stdin=json.dumps(prepared),
             why="Set T3's first settings (input: button “Stop krabice”, no request for a GitHub star"
                 + (", new worktrees from the local branch" if new else "") + ")",
-            check="T3's settings couldn't be prepared.")
+            check="Couldn't prepare T3's settings")
     note(name, t3_settings=True)
 
 
@@ -849,17 +848,17 @@ def prepare_t3(name: str, values: settings.Settings) -> list[str]:
     done, problems = state(name), []
     execute(name, "krabice-home", stdin=json.dumps(tools.home_files(values)),
             why="Set up the agents' home folder (input: links to your skills and krabice's instructions)",
-            check="The agents' instructions couldn't be put into the krabice.")
+            check="Couldn't put the agents' instructions into the krabice")
     wanted = {"t3_name": values["t3"]["name"], "t3_theme": values["t3"]["theme"]}
     if done.get("t3_name") != wanted["t3_name"]:
         if execute(name, "t3", "environment", "name", "--", wanted["t3_name"], why="Set T3's name").returncode:
-            problems.append("T3 didn't accept the krabice's name.")
+            problems.append("Name not accepted by T3")
         else:
             note(name, t3_name=wanted["t3_name"])
     if done.get("t3_theme", "") != wanted["t3_theme"]:
         command = ["set", "--", wanted["t3_theme"]] if wanted["t3_theme"] else ["clear"]
         if execute(name, "t3", "theme", *command, why="Set T3's theme").returncode:
-            problems.append(f"T3 doesn't know the theme “{wanted['t3_theme']}”.")
+            problems.append(f"Unknown T3 theme “{wanted['t3_theme']}”")
         else:
             note(name, t3_theme=wanted["t3_theme"])
     projects = done.get("projects", [])
@@ -867,7 +866,7 @@ def prepare_t3(name: str, values: settings.Settings) -> list[str]:
         if not folder["readonly"] and folder["path"] not in projects:
             result = execute(name, "t3", "project", "add", "--", folder["path"], why="Add the folder to T3 as a project")
             if result.returncode and "AlreadyExists" not in result.stdout + result.stderr:
-                problems.append(f"T3 couldn't add the project {short(folder['path'])}. Add it in T3 yourself.")
+                problems.append(f"Couldn't add the project {short(folder['path'])}. Add it in T3.")
             else:
                 projects = [*projects, folder["path"]]
                 note(name, projects=projects)
@@ -906,8 +905,8 @@ def why_stopped(name: str) -> str:
         return ""
     when = time.strftime("%d %B at %H:%M", time.localtime(found["stopped"])).lstrip("0")
     if found["why"] == "button":
-        return f"The krabice was stopped with the button in T3 on {when}."
-    return f"The krabice stopped by itself on {when}, because nobody used it. Change that with: krabice {name} idle <time>"
+        return f"Stopped with the button in T3 on {when}"
+    return f"Stopped when idle on {when}. Change the limit with: krabice {name} idle <time>"
 
 
 def start(name: str, values: settings.Settings, image: str = "") -> None:
@@ -921,7 +920,7 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
         # Only here, because a running krabice can use most new bundles only after a restart.
         execute(name, "sh", "-c", "cat > /etc/krabice/about.md", stdin=tools.about(values), root=True,
                 why="Save krabice's instructions for the agents (input: instructions, also from bundles)",
-                check="The agents' instructions couldn't be written.")
+                check="Couldn't write the agents' instructions")
         values.warnings += prepare_t3(name, values)
         _set_idle(name, values)
         zone = time_zone()
@@ -931,7 +930,7 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
                 why=f"Set the time zone of “{name}”")
         if "allow_systemd" in tools.container_rules(values):
             _start_systemd(name)
-        execute(name, "krabice-start", stdin=environment(name, values) + variable, root=True, check="T3 couldn't be started.",
+        execute(name, "krabice-start", stdin=environment(name, values) + variable, root=True, check="Couldn't start T3",
                 why="Let T3 start (input: Git name, sign-ins, time zone and other variables)")
         _wait_for_t3(name, values["t3"]["port"], process)
         _keep_new_container(name, image)
@@ -944,9 +943,9 @@ def start(name: str, values: settings.Settings, image: str = "") -> None:
 def _start_systemd(name: str) -> None:
     """Only once everything is protected, because it also starts services that the agent has set up before."""
     script = (HERE / "systemd.sh").read_text()
-    execute(name, "sh", "-s", "groups", stdin=script, network=True, check="The control groups couldn't be prepared.",
+    execute(name, "sh", "-s", "groups", stdin=script, network=True, check="Couldn't prepare the control groups",
             why="Let agents divide memory and processor time among their programs (input: krabice's script systemd.sh)")
-    execute(name, "sh", "-s", "start", stdin=script, check="systemd couldn't be started.",
+    execute(name, "sh", "-s", "start", stdin=script, check="Couldn't start systemd",
             why="Start systemd for the agents' services (input: krabice's script systemd.sh)")
 
 
@@ -966,14 +965,14 @@ def _set_idle(name: str, values: settings.Settings) -> None:
     rules = {"seconds": settings.idle_seconds(values["idle"]), "ports": [entry["krabice"] for entry in values["ports"]]}
     execute(name, "sh", "-c", "cat > /run/krabice/idle.new && mv /run/krabice/idle.new /run/krabice/idle", stdin=json.dumps(rules),
             root=True,
-            why=f"Set when “{name}” stops by itself (input: idle time and open ports)", check="The idle time couldn't be set.")
+            why=f"Set when “{name}” stops by itself (input: idle time and open ports)", check="Couldn't set the idle time")
 
 
 def _set_memory(name: str, values: settings.Settings) -> None:
     """Without extra swap space, because a computer that swaps gets very slow."""
     limit = settings.memory_bytes(values["memory"])
     run("podman", "update", "--memory", limit, "--memory-swap", limit, container(name),
-        why=f"Set the memory limit of “{name}”: {settings.memory_text(values['memory'])}", check="The memory limit couldn't be set.")
+        why=f"Set the memory limit of “{name}”: {settings.memory_text(values['memory'])}", check="Couldn't set the memory limit")
 
 
 def _wait_for_t3(name: str, port: int, process: int) -> None:
@@ -991,7 +990,7 @@ def _wait_for_t3(name: str, port: int, process: int) -> None:
         time.sleep(0.25)
         if not Path(f"/proc/{process}").exists():
             break
-    raise KrabiceError(f"T3 didn't start.{_last_errors(name)}\n  Try again, and look inside the krabice with: krabice {name} shell")
+    raise KrabiceError(f"T3 didn't start.{_last_errors(name)}\n  Try again or look inside with: krabice {name} shell")
 
 
 def _last_errors(name: str) -> str:
@@ -1027,7 +1026,7 @@ def _pairing(name: str) -> str:
     result = execute(name, "t3", "pair", why="Create a one-time sign-in link for T3")
     found = re.search(r"/pair#token=[\w-]+", result.stdout)
     if not found:
-        raise KrabiceError(f"T3 is running, but gave no sign-in link. Try again with: krabice {name} open --sign-in")
+        raise KrabiceError(f"No sign-in link from T3. Try again with: krabice {name} open --sign-in")
     return found[0]
 
 
@@ -1069,8 +1068,8 @@ def _newly_closed(name: str, values: settings.Settings) -> list[str]:
     if not (new := {key: sites for key, sites in closed.items() if set(sites) - known}):
         return []
     sites = dict.fromkeys(site for found in new.values() for site in found if site not in known)
-    return [f"The internet is off for “{name}”, so {listed([bundles.load(key).short_name for key in new])} can't reach {listed(list(sites))}. "
-            f"Allow that with: krabice {name} net allowed add {' '.join(new)}"]
+    return [f"Internet off for “{name}”, blocked sites of {listed([bundles.load(key).short_name for key in new])}: {listed(list(sites))}. "
+            f"Allow with: krabice {name} net allowed add {' '.join(new)}"]
 
 
 def newly_closed(name: str) -> list[str]:
@@ -1124,18 +1123,18 @@ def _sync(name: str, values: settings.Settings, info: dict, ports_too: bool = Fa
     installed = state(name).get("installed", {})
     gone = any(set(installed.get(kind, [])) - set(items) for kind, items in tools.wanted(values).items())
     if gone or running_note(name).get("started") != needs_restart(name, values):
-        problems.append(AfterRestart(f"Some changes need a restart. They apply after: krabice {name} restart"))
+        problems.append(AfterRestart(f"Restart needed for some changes: krabice {name} restart"))
     elif limit_later:
-        problems.append(AfterRestart(f"“{name}” uses more memory than that right now. The limit applies after: krabice {name} restart"))
+        problems.append(AfterRestart(f"“{name}” uses more memory than the new limit. Apply with: krabice {name} restart"))
     now, running = _access(values), running_note(name)
     less = less_access(running.get("folders", {}), now)
     # Those outside the home are still as they were at the start, whatever the settings said since.
     if fixed := [path for path in less_access(running.get("first_folders", {}), now) if path in less and not in_home(path)]:
-        problems.append(AfterRestart(f"Folders outside your home change only with a new container. Until then, all programs keep their old access to "
-                                     f"{listed([short(path) for path in fixed])}. To end it, run: krabice {name} restart"))
+        problems.append(AfterRestart(f"Old access to {listed([short(path) for path in fixed])} stays until a restart (outside your home). "
+                                     f"Restart with: krabice {name} restart"))
     if less := [path for path in less if in_home(path)]:
-        problems.append(AfterRestart(f"Programs and containers that already use {listed([short(path) for path in less])} keep their old access until they end. "
-                                     f"To be sure, run: krabice {name} restart"))
+        problems.append(AfterRestart(f"Running programs and containers keep their old access to {listed([short(path) for path in less])}. "
+                                     f"End them with: krabice {name} restart"))
     problems += _newly_closed(name, values)
     _remember_running(name, applied=applied, folders=now)  # last: if a step fails, the next command still tells all this
     return problems
@@ -1245,14 +1244,14 @@ def _sync_ports(name: str, values: settings.Settings, process: int) -> list[str]
     """Start and stop port forwarders, so exactly the wanted ports are open. They also end by themselves with the krabice."""
     wanted, present, problems = _port_services(name, values, process), _running_services(name), []
     if old := [unit for unit, command in present.items() if unit not in wanted or command != " ".join(wanted[unit][0])]:
-        run("systemctl", "--user", "stop", *old, why=f"Close removed or changed ports of “{name}”", check="A port couldn't be closed.")
+        run("systemctl", "--user", "stop", *old, why=f"Close removed or changed ports of “{name}”", check="Couldn't close a port")
     t3_pages = t3_ports()
     for unit, (command, description) in wanted.items():
         if unit in present and unit not in old:
             continue
         kind, port = unit.removesuffix(".service").split("-")[-2:]
         if kind == "host" and int(port) in t3_pages:
-            problems.append(f"Port {port} is the page of T3 of one of your krabice, so “{name}” can't use it.")
+            problems.append(f"Port {port} not open to “{name}”: used by a T3 page")
             continue
         result = run("systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}", f"--description={description}", "--property=Type=notify",
                      *command, why=f"Start a port forwarder: {description.partition(': ')[2]}")
@@ -1263,12 +1262,12 @@ def _sync_ports(name: str, values: settings.Settings, process: int) -> list[str]
 
 def _port_problem(name: str, kind: str, command: list[str], reason: str) -> str:
     if kind == "host":
-        return f"Port {command[-1]} of this computer couldn't be connected. Probably a program in “{name}” uses the same number already."
+        return f"Couldn't connect port {command[-1]} of this computer. Probably already used in “{name}”."
     _, inside, computer, *_ = command[command.index("krabice-to-host") + 1:]
     if not port_is_free(int(computer)):
-        return (f"Port {inside} couldn't be opened, because {who_uses(int(computer))} on your computer uses {computer}. "
-                f"Choose another number with: krabice {name} port add {inside} --as <number>")
-    return f"Port {inside} couldn't be opened: {(reason.strip().splitlines() or ['no reason was given'])[0]}"
+        return (f"Couldn't open port {inside}: {computer} is used by {who_uses(int(computer))} on your computer. "
+                f"Choose another with: krabice {name} port add {inside} --as <port>")
+    return f"Couldn't open port {inside}: {(reason.strip().splitlines() or ['no reason was given'])[0]}"
 
 
 def add_folder(name: str, path: Path, readonly: bool) -> str:
@@ -1279,7 +1278,7 @@ def add_folder(name: str, path: Path, readonly: bool) -> str:
         for entry in document.get("folders", []):
             if expand(entry["path"]) == real:
                 if entry.get("access", "write") == access:
-                    raise KrabiceError(f"{short(real)} is already in the krabice.")
+                    raise KrabiceError(f"Already added: {short(real)}")
                 entry["access"] = access
                 return
         settings.add_entry(document, "folders", {"path": short(real), "access": access})
@@ -1296,7 +1295,7 @@ def remove_folder(name: str, path: Path) -> str:
         return expand(entry["path"]) in wanted
 
     if not any(matches(entry) for entry in settings.load(name)["folders"]):
-        raise KrabiceError(f"{short(Path(os.path.abspath(path.expanduser())))} isn't in this krabice. See its folders with: krabice {name}")
+        raise KrabiceError(f"Not in this krabice: {short(Path(os.path.abspath(path.expanduser())))}. List folders with: krabice {name} folder")
     settings.change(name, lambda document: settings.remove_entry(document, "folders", matches))
     return short(sorted(wanted)[0])
 
@@ -1309,13 +1308,13 @@ def suggest_port(name: str, port: int) -> int:
 def add_port(name: str, port: int, computer: int) -> None:
     """Open a port, or give an opened one another number on the computer."""
     if port == network.T3_PORT:
-        raise KrabiceError(f"{port} is T3's own page. Open it with: krabice {name} open")
+        raise KrabiceError(f"Port {port} is T3's own page. Open with: krabice {name} open")
     values = settings.load(name)
     before = next((entry["computer"] for entry in values["ports"] if entry["krabice"] == port), None)
     if computer == before:
         return
     if computer in ports_in_use() or not port_is_free(computer):
-        raise KrabiceError(f"Port {computer} is already used on your computer. {suggest_port(name, computer)} is free.")
+        raise KrabiceError(f"Port {computer} already used on your computer. Free port: {suggest_port(name, computer)}")
 
     def edit(document):
         for entry in document.get("ports", []):
@@ -1341,23 +1340,23 @@ def shared_ports(name: str) -> list[int]:
 
 def add_host_port(name: str, port: int) -> None:
     if port in t3_ports():
-        raise KrabiceError(f"{port} is the page of T3 of one of your krabice, so no krabice can use it.")
+        raise KrabiceError(f"Port {port} reserved for a T3 page")
     ports = settings.load(name)["network"]["host_ports"]
     if port in ports:
-        raise KrabiceError(f"“{name}” can already use port {port} of your computer.")
+        raise KrabiceError(f"Port {port} already open to “{name}”")
     set_option(name, "network.host_ports", [*ports, port])
 
 
 def remove_host_port(name: str, port: int) -> None:
     ports = settings.load(name)["network"]["host_ports"]
     if port not in ports:
-        raise KrabiceError(f"“{name}” doesn't use port {port} of your computer.")
+        raise KrabiceError(f"Port {port} not open to “{name}”")
     set_option(name, "network.host_ports", [other for other in ports if other != port])
 
 
 def remove_port(name: str, port: int) -> None:
     if not any(entry["krabice"] == port for entry in settings.load(name)["ports"]):
-        raise KrabiceError(f"Port {port} isn't open in this krabice.")
+        raise KrabiceError(f"Port {port} not open in this krabice")
     settings.change(name, lambda document: settings.remove_entry(document, "ports", lambda e: e["krabice"] == port))
 
 
@@ -1404,7 +1403,7 @@ def install_software(name: str, packages: list[str], scripts: list[str], confirm
 def check_packages(packages: list[str]) -> None:
     for package in packages:
         if not PACKAGE.fullmatch(package):
-            raise KrabiceError(f"“{package}” isn't a Debian package name. For example: gnuplot")
+            raise KrabiceError(f"Invalid Debian package name “{package}”. Example: gnuplot")
 
 
 def add_packages(name: str, packages: list[str], confirm, allow) -> bool:
@@ -1412,7 +1411,7 @@ def add_packages(name: str, packages: list[str], confirm, allow) -> bool:
     check_packages(packages)
     before = settings.load(name)["software"]["apt"]
     if there := [package for package in packages if package in before]:
-        raise KrabiceError(f"{listed(there)} {'is' if len(there) == 1 else 'are'} already installed in “{name}”.")
+        raise KrabiceError(f"Already installed in “{name}”: {listed(there)}")
     return install_software(name, packages, [], confirm, allow, lambda: _change_list(name, "software.apt", add=packages))
 
 
@@ -1451,7 +1450,7 @@ def add_bundle(name: str, key: str, confirm, allow, place: str = "") -> bool:
     if bundle.agent:
         raise KrabiceError(f"{bundle.name} is an agent. Add it with: krabice {name} agent add {key}")
     if key in settings.load(name)["software"]["bundles"]:
-        raise KrabiceError(f"{bundle.name} is already in “{name}”.")
+        raise KrabiceError(f"Already installed in “{name}”: {bundle.name}")
     tools.fill(bundle)
 
     def save():
@@ -1470,7 +1469,7 @@ def remove_software(name: str, kind: str, items: list[str]) -> None:
     """Remove all of them, or none."""
     before = settings.load(name)["software"][kind]
     if missing := [item for item in items if item not in before]:
-        raise KrabiceError(f"{listed(missing)} {'is' if len(missing) == 1 else 'are'}n't installed in “{name}”. See what is with: krabice {name} {'apt' if kind == 'apt' else 'bundle'}")
+        raise KrabiceError(f"Not installed in “{name}”: {listed(missing)}. List with: krabice {name} {'apt' if kind == 'apt' else 'bundle'}")
     _change_list(name, f"software.{kind}", remove=items)
     _forget_rules(name)
 
@@ -1480,14 +1479,14 @@ def add_agent(name: str, key: str) -> None:
     if not bundle.agent:
         raise KrabiceError(f"{bundle.name} isn't an agent. Install it with: krabice {name} bundle install {key}")
     if key in settings.load(name)["agents"]:
-        raise KrabiceError(f"“{name}” may already use {bundle.name}.")
+        raise KrabiceError(f"Already added to “{name}”: {bundle.name}")
     tools.fill(bundle)
     _change_list(name, "agents", add=[key])
 
 
 def remove_agent(name: str, key: str) -> None:
     if key not in settings.load(name)["agents"]:
-        raise KrabiceError(f"“{name}” doesn't use {key}. See its agents with: krabice {name}")
+        raise KrabiceError(f"Not an agent of “{name}”: {key}. List with: krabice {name} agent")
     _change_list(name, "agents", remove=[key])
     _forget_rules(name)
 
@@ -1517,7 +1516,7 @@ def used_by(key: str) -> list[str]:
 def _stop(name: str, info: dict | None = None) -> None:
     info = info or podman.inspect(name)
     if info and info["State"]["Running"]:
-        run("podman", "stop", "--time", "10", container(name), why=f"Stop “{name}”", check="The krabice couldn't be stopped.")
+        run("podman", "stop", "--time", "10", container(name), why=f"Stop “{name}”", check="Couldn't stop the krabice")
     _forget_running(name)
 
 
@@ -1547,11 +1546,11 @@ def branches(name: str, remove: dict[str, list[str]] | None = None, measure: boo
         "email": agent(name, values)[1], "remove": remove or {}, "measure": measure or bool(remove),
     }
     result = execute(name, "python3", "-I", "-", json.dumps(request), stdin=(HERE / "worktrees.py").read_text(),
-                     why=f"List the agents' branches in “{name}” (input: krabice's program worktrees.py)", check="Git didn't answer.", timeout=300)
+                     why=f"List the agents' branches in “{name}” (input: krabice's program worktrees.py)", check="No answer from Git", timeout=300)
     try:
         return json.loads(result.stdout)
     except ValueError:
-        raise KrabiceError("The agents' branches couldn't be checked.") from None
+        raise KrabiceError("Couldn't check the agents' branches") from None
 
 
 def clean(name: str, choose) -> dict:
@@ -1601,28 +1600,28 @@ def delete(name: str) -> None:
     with lock(name):
         _stop(name)
         if podman.inspect(name):
-            run("podman", "rm", container(name), why=f"Remove the container of “{name}”", check="The container couldn't be removed.")
+            run("podman", "rm", container(name), why=f"Remove the container of “{name}”", check="Couldn't remove the container")
         for half in ("old", "new"):  # left by an interrupted command
             if leftover(name, half, f"Check for a leftover container of “{name}”"):
-                run("podman", "rm", "--force", "--time", "0", container(f"{name}.{half}"), why=f"Remove the leftover container of “{name}”", check="An old container couldn't be removed.")
+                run("podman", "rm", "--force", "--time", "0", container(f"{name}.{half}"), why=f"Remove the leftover container of “{name}”", check="Couldn't remove an old container")
         # The real project folders are mounted below this folder. Nothing is deleted while one is left.
         left = podman.in_podman(HERE / "mounts.py", {"clear": str(data)}, f"Disconnect all folders from “{name}”")
         points = [line.split()[4] for line in Path("/proc/self/mountinfo").read_text().splitlines()]
         left += [point for point in points if (point + "/").startswith(f"{data}/")]
         if left:
             raise KrabiceError(
-                "Nothing was deleted, because these folders are still connected:\n  " + "\n  ".join(left)
+                "Nothing deleted, folders still connected:\n  " + "\n  ".join(left)
                 + "\n  Restart the computer and delete the krabice again."
             )
         if data.is_symlink() or data.parent != DATA / "krabice":
-            raise KrabiceError(f"Nothing was deleted, because {short(data)} isn't an ordinary folder.")
+            raise KrabiceError(f"Nothing deleted, not an ordinary folder: {short(data)}")
         if data.exists():
             # A fresh namespace that starts from the computer's normal view, where no project is mounted
             # below this folder. Never do this inside `podman unshare`.
             run("unshare", "--user", "--map-auto", "--map-root-user", "--mount",
                 "rm", "-rf", "--one-file-system", "--", data, timeout=600,
                 why=f"Delete the data of “{name}”",
-                check="The krabice's data couldn't be removed completely. Delete the krabice again.")
+                check="Couldn't delete all data of the krabice. Delete the krabice again.")
         tools.remove_gradle_folder(name)
         tools.delete_t3_backups(name)
         # The last step, so that after any problem before it the krabice can be deleted again.

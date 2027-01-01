@@ -5,7 +5,7 @@ script = "install.sh"
 # Gradle runs on Java 25 only from version 9.1, so Android projects start with 21, also next to Java 25.
 path = ["/usr/lib/jvm/temurin-21-jdk-amd64/bin"]
 shared = "write"
-agree = "Gradle downloads the Android SDK, so you need to accept its licence: https://developer.android.com/studio/terms"
+agree = "Android SDK licence: https://developer.android.com/studio/terms"
 sites = ["dl.google.com", "maven.google.com", "repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org", "services.gradle.org", "downloads.gradle.org", "github.com", "release-assets.githubusercontent.com"]
 
 [env]

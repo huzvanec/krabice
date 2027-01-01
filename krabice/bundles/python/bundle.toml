@@ -4,4 +4,4 @@ script = "install.sh"
 shared = "read"
 path = ["{shared}/bin"]
 sites = ["pypi.org", "files.pythonhosted.org"]
-warning = "Agents use Python every day. Plain python3 stays, but uv goes, which installs libraries quickly and stores them only once."
+warning = "Removes uv, the fast installer for Python libraries. Plain python3 stays."

@@ -93,7 +93,7 @@ def test_a_port_that_gets_taken(world, name):
     with socket.create_server(("127.0.0.1", port)):
         path.write_text(good + f"\n[[ports]]\nkrabice = {port}\ncomputer = {port}\n")
         text = world.krabice("list").text
-        assert "another program on your computer uses" in text and f"port add {port} --as" in text
+        assert "is used by another program on your computer" in text and f"port add {port} --as" in text
     path.write_text(good)
     world.krabice("list")
 
@@ -133,7 +133,7 @@ def test_a_server_that_listens_only_on_the_computer(world, name):
         world.krabice(name, "host-port", "remove", str(port))
         assert inside() == ""
         # a number that a program inside uses already
-        assert "uses the same number already" in world.krabice(name, "host-port", "add", str(base(world)), "--yes").text
+        assert "Probably already used in" in world.krabice(name, "host-port", "add", str(base(world)), "--yes").text
         world.krabice(name, "host-port", "remove", str(base(world)))
         server.shutdown(socket.SHUT_RDWR)
 
@@ -148,7 +148,7 @@ def test_for_the_phone(world, name):
 
     assert get(port) == "from the krabice" and phone(port) == "nothing"
     text = world.krabice(name, "port", "add", str(port), "--network").text
-    assert re.search(rf"http://[\d.]+:{port}", text) and "Everyone in that network" in text and "https" in text
+    assert re.search(rf"http://[\d.]+:{port}", text) and "Open to everyone there" in text and "https" in text
     assert phone(port) == "got: from the krabice" and get(port) == "from the krabice"
     assert services(name)[f"krabice-{name}-port-{port}.service"].endswith("for your whole network")
     world.krabice(name, "idle", "3h")
@@ -158,7 +158,7 @@ def test_for_the_phone(world, name):
     assert phone(port) == "nothing" and get(port) == "from the krabice"
     world.krabice(name, "port", "add", str(port), "--network")
     world.krabice(name, "stop")
-    assert "while" in world.krabice(name, "port", "add", str(port), "--network", ok=False).text
+    assert "--network needs a running krabice" in world.krabice(name, "port", "add", str(port), "--network", ok=False).text
     world.krabice(name, "open")
     world.agent(name, f"cd {world.work}/alpha" + SERVER.format("127.0.0.1", port))
     assert wait_until(lambda: get(port) == "from the krabice") and phone(port) == "nothing"
@@ -222,7 +222,7 @@ def test_host_port_never_becomes_the_page_of_t3(world, name):
     assert got > port  # a new krabice doesn't take that number
     path.write_text(path.read_text().replace(f"port = {got}", f"port = {port}"))  # and by hand it doesn't work
     refused = world.krabice(late, "open", ok=False).text
-    assert f"Port {port} is a host port of “{name}”" in refused and not world.running(late)
+    assert f"T3's port {port} is also a host port of “{name}”" in refused and not world.running(late)
     assert world.agent(name, page).stdout == ""
     world.krabice(name, "host-port", "remove", str(port))
     world.krabice(late, "open")  # now nobody else may use it

@@ -103,10 +103,10 @@ def load(key: str) -> Bundle:
     """An agent or a bundle. They can't share a name, because each has one folder for all krabice."""
     found = _files().get(key, [])
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", key) or key == "skills" or not found:
-        raise KrabiceError(f"There is no agent or bundle called “{key}”. The agents are: {', '.join(keys('agents'))}. "
-                           f"The bundles are: {', '.join(keys('bundles'))}")
+        raise KrabiceError(f"Unknown agent or bundle “{key}”. Agents: {', '.join(keys('agents'))}. "
+                           f"Bundles: {', '.join(keys('bundles'))}")
     if len({file.name for file in found}) > 1:
-        raise KrabiceError(f"“{key}” is the name of an agent and of a bundle. Rename one of them: {' or '.join(short(file.parent) for file in found)}")
+        raise KrabiceError(f"Name “{key}” used by an agent and a bundle. Rename one: {' or '.join(short(file.parent) for file in found)}")
     source, where = found[0].parent, short(found[0])
 
     def wrong(option, problem):
@@ -115,42 +115,42 @@ def load(key: str) -> Bundle:
     try:
         values = tomllib.loads(found[0].read_text())
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
-        raise KrabiceError(f"{where} isn't valid: {error}") from None
+        raise KrabiceError(f"Invalid file {where}: {error}") from None
     for option, value in values.items():
         if option not in KINDS:
-            wrong(option, "it is unknown.")
+            wrong(option, "unknown option")
         if not isinstance(value, KINDS[option]):
-            wrong(option, f"this must be {settings.KINDS[KINDS[option]]}.")
+            wrong(option, f"must be {settings.KINDS[KINDS[option]]}")
         if KINDS[option] is list and not all(isinstance(item, str) for item in value):
-            wrong(option, "this must be a list of texts.")
+            wrong(option, "must be a list of texts")
     if bool(values.get("login")) != (found[0].name == FILES["agents"]):
-        wrong("login", "an agent needs a sign-in, and only agents have one. Agents are in the folder “agents”, everything else in “bundles”.")
+        wrong("login", "required for agents (folder “agents”), not allowed for bundles (folder “bundles”)")
     if values.get("shared", "") not in ("", "read", "write"):
-        wrong("shared", "choose “read” or “write”.")
+        wrong("shared", "must be “read” or “write”")
     if values.get("shared") and values.get("mount_nvidia_driver"):
-        wrong("mount_nvidia_driver", "this needs the folder of the bundle for itself, so leave out “shared”.")
+        wrong("mount_nvidia_driver", "can't be combined with “shared”")
     for package in values.get("packages", []):
         if not PACKAGE.fullmatch(package):
-            wrong("packages", f"“{package}” isn't a Debian package name.")
+            wrong("packages", f"invalid Debian package name “{package}”")
     if apt := values.get("source"):
         if set(apt) != {"url", "suite", "key"} or not all(isinstance(value, str) and value.isprintable() for value in apt.values()):
-            wrong("source", "it needs “url”, “suite” and “key”, all as texts.")
+            wrong("source", "must have “url”, “suite” and “key” as texts")
         if not apt["url"].startswith("https://") or not (source / apt["key"]).is_file():
-            wrong("source", "the url must start with https://, and the key must be a file next to this one.")
+            wrong("source", "“url” must start with https://, “key” must be a file next to this one")
     for variable, value in values.get("env", {}).items():
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", variable) or not isinstance(value, str):
-            wrong("env", f"“{variable}” isn't a variable with a text.")
+            wrong("env", f"invalid variable “{variable}” or value")
     for rule, value in values.get("container", {}).items():
         if rule not in RULES:
-            wrong("container", f"“{rule}” is unknown. These exist: {', '.join(RULES)}.")
+            wrong("container", f"unknown rule “{rule}”. Available: {', '.join(RULES)}")
         if not isinstance(value, bool):
-            wrong(f"container.{rule}", "this must be true or false.")
+            wrong(f"container.{rule}", "must be true or false")
     for file in [values.get("script", ""), *(v for v in values.get("home", {}).values() if v not in ("skills", "about"))]:
         if file and not (source / file).is_file():
-            wrong("script or home", f"the file “{file}” is missing.")
+            wrong("script or home", f"missing file “{file}”")
     for name in values.get("home", {}):
         if name.startswith("/") or ".." in Path(name).parts:
-            wrong("home", f"“{name}” must be a path inside the home folder.")
+            wrong("home", f"“{name}” must be a path inside the home folder")
     try:
         values["sites"] = [parse_site(site)[0] for site in values.get("sites", [])]
     except KrabiceError as error:

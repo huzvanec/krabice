@@ -84,8 +84,8 @@ def closed_sites(values) -> dict[str, list[str]]:
 def owner_folder(bundle: Bundle, values) -> Path:
     path = values["software"]["folders"].get(bundle.key, "")
     if not path:
-        raise KrabiceError(f"The bundle “{bundle.key}” needs a folder. {bundle.folder.get('help', '')}\n"
-                       f"  Remove the bundle and install it again, or set it under [software.folders].")
+        raise KrabiceError(f"Missing folder for the bundle “{bundle.key}”. {bundle.folder.get('help', '')}\n"
+                       f"  Reinstall the bundle or set it under [software.folders].")
     return folders.check_folder(expand(path), system_too=True)
 
 
@@ -155,7 +155,7 @@ def variables(name: str, values) -> tuple[dict, list[str]]:
         found |= {key: bundle.fill(value, places) for key, value in bundle.env.items()}
         programs += [bundle.fill(path, places) for path in bundle.path]
         if bundle.login and not bundle.secret.exists():
-            warnings.append(f"{bundle.name} isn't signed in. Sign in with: krabice agents sign-in {bundle.key}")
+            warnings.append(f"Not signed in to {bundle.name}. Sign in with: krabice agents sign-in {bundle.key}")
         elif bundle.login:
             found[bundle.login["variable"]] = bundle.secret.read_text().strip()
     found["PATH"] = ":".join([*programs, "/usr/local/bin:/usr/bin:/bin"])
@@ -190,11 +190,11 @@ def set_network(name: str, rules: dict, extra: list[str] = (), why: str = "") ->
     listing = run(*nft, "-j", "list", "sets", why=f"List the known addresses of allowed sites of “{name}”").stdout
     text = network.firewall(rules, network.computer_addresses(), list(extra), network.known_addresses(listing))
     run(*nft, "-f", "-", stdin=text,
-        why=f"{why or f'Limit the network of “{name}”'} (input: network rules)", check="The network rules couldn't be set.")
+        why=f"{why or f'Limit the network of “{name}”'} (input: network rules)", check="Couldn't set the network rules")
     # With “allow_systemd”, the agent can stop everything in its own control groups, so the name server isn't in one.
     execute(name, "sh", "-c", "{ echo $$ > /sys/fs/cgroup/root/cgroup.procs; } 2>/dev/null; exec krabice-dns", stdin=network.resolver(rules, list(extra)), network=True,
             why=f"Start the DNS server of “{name}” (input: allowed and blocked sites)",
-            check="The krabice's DNS server couldn't be started.")
+            check="Couldn't start the krabice's DNS server")
 
 
 def started(process: int) -> str:
@@ -226,7 +226,7 @@ def workshop(mounts: list[tuple[Path, Path, bool]], environment: dict, why: str)
         "--network=pasta", "--dns=127.0.0.1", "--tmpfs", "/run/krabice:rw,mode=0755", "--env", "HOME=/tmp",
         "--workdir", "/tmp", *options, podman.base_image(), "sleep", "infinity",
         why=f"Start a temporary container to {why}",
-        check="A container for the installation couldn't be started.")
+        check="Couldn't start a container for the installation")
     try:
         set_network(name, network.PUBLIC_ONLY)
         yield name
@@ -274,7 +274,7 @@ def _fill(bundle: Bundle, agreed: bool, renew: bool = False) -> None:
         return
     if code:
         shutil.rmtree(staging)
-        raise KrabiceError(f"{bundle.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
+        raise KrabiceError(f"Couldn't install {bundle.name}:\n  {(output.splitlines() or ['no reason given'])[-1]}")
     write_file(staging / ".script", script, f"Save the checksum of the installer of {bundle.name}")
     old = SHARED / f".{bundle.key}.old"
     if old.exists():
@@ -312,7 +312,7 @@ def _with_sources(name: str, packages: list[str]):
     """Let apt know other package sources, only while it needs them."""
     text, file = "\n".join(_sources(packages)), "/etc/apt/sources.list.d/krabice.sources"
     if text:
-        run(*admin(name), "sh", "-c", f"cat > {file}", stdin=text, check="The package source couldn't be added.",
+        run(*admin(name), "sh", "-c", f"cat > {file}", stdin=text, check="Couldn't add the package source",
             why=f"Add the package source {', '.join(sorted(set(_sources(packages).values())))} (input: source and key)")
     try:
         yield
@@ -327,9 +327,9 @@ def package_size(name: str, packages: list[str]) -> str:
         result = run(*admin(name), "krabice-install", "--size", *packages, timeout=180,
                      why=f"Get the size of {', '.join(packages)}")
     if errors := [line[3:] for line in result.stdout.splitlines() if line.startswith("E: ") and "Abort" not in line]:
-        raise KrabiceError(f"Debian can't install this: {'; '.join(dict.fromkeys(errors))}")
+        raise KrabiceError(f"Not installable from Debian: {'; '.join(dict.fromkeys(errors))}")
     if result.returncode:
-        raise KrabiceError(f"Debian's package list couldn't be loaded:\n  {result.stderr.strip()[-300:]}")
+        raise KrabiceError(f"Couldn't load Debian's package list:\n  {result.stderr.strip()[-300:]}")
     found = re.search(r"([\d.,]+) (\w?)B of additional disk space", result.stdout)
     return size(round(float(found[1].replace(",", "")) * {"k": 1e3, "M": 1e6, "G": 1e9}.get(found[2], 1))) if found else "no extra space"
 
@@ -342,7 +342,7 @@ def install(name: str, what: dict, values) -> None:
                                         [*admin(name), "krabice-install", *what["packages"]], f"Install packages in “{name}”")
         if code:
             errors = [line for line in output.splitlines() if line.startswith("E:")] or output.splitlines()[-1:]
-            raise KrabiceError("The packages couldn't be installed:\n  " + "\n  ".join(errors))
+            raise KrabiceError("Couldn't install the packages:\n  " + "\n  ".join(errors))
     for key in what["scripts"]:
         bundle = bundles.load(key)
         exports = "".join(f"export {k}='{v}'\n" for k, v in bundle.env.items() if "'" not in v)
@@ -350,7 +350,7 @@ def install(name: str, what: dict, values) -> None:
                                     f"Install {bundle.name} (input: {short(bundle.place / bundle.script)})",
                                     stdin=exports + bundle.script_text)
         if code:
-            raise KrabiceError(f"{bundle.name} couldn't be installed:\n  {(output.splitlines() or ['no reason given'])[-1]}")
+            raise KrabiceError(f"Couldn't install {bundle.name}:\n  {(output.splitlines() or ['no reason given'])[-1]}")
 
 
 # ---------------------------------------------------------------- signing in
@@ -366,7 +366,7 @@ def sign_in(bundle: Bundle) -> None:
         podman.show_command(command, f"Sign in to {bundle.name}")
         secret = _read_secret(command, bundle.login["pattern"])
     if not secret:
-        raise KrabiceError(f"{bundle.name} wasn't signed in. Try again with: krabice agents sign-in {bundle.key}")
+        raise KrabiceError(f"Sign-in to {bundle.name} not completed. Try again with: krabice agents sign-in {bundle.key}")
     make(bundle.secret.parent, "Create the folder for sign-ins")
     write_file(bundle.secret, secret, f"Save the token of {bundle.name}")
 
@@ -392,7 +392,7 @@ def _read_secret(command: list[str], pattern: str) -> str:
     text = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", seen.decode(errors="replace"))
     if found := re.findall(pattern, text):
         return found[-1]
-    typed = getpass.getpass("krabice didn't recognise the token. Paste it here (it stays hidden), or press Enter to stop: ")
+    typed = getpass.getpass("Token not recognised. Paste it here (hidden), or press Enter to cancel: ")
     found = re.search(pattern, re.sub(r"\s", "", typed))
     return found[0] if found else ""
 
@@ -448,7 +448,7 @@ def back_up(name: str, values, notes: dict) -> tuple[dict, list[str]]:
                 result = subprocess.run(command, stdout=output, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, cwd=podman.START_FOLDER)
             if result.returncode:
                 unfinished.unlink()
-                warnings.append(f"The Git data of {short(project)} couldn't be backed up.")
+                warnings.append(f"Couldn't back up the Git data of {short(project)}")
                 continue
             unfinished.rename(file)
             done[str(project)] = state
@@ -482,7 +482,7 @@ def back_up_t3(name: str, folder: Path) -> Path:
     target = make(BACKUPS / name, f"Create the backup folder of “{name}”")
     file, unfinished = target / f"t3-{time.strftime('%Y%m%d-%H%M%S')}.tar.gz", target / "t3.part"
     run("tar", "--create", "--gzip", "--file", unfinished, "--directory", folder, *(f"--exclude=./{path}" for path in NOT_IN_BACKUP), ".",
-        why=f"Back up T3's conversations and settings of “{name}”", timeout=900, check="T3's data couldn't be backed up.")
+        why=f"Back up T3's conversations and settings of “{name}”", timeout=900, check="Couldn't back up T3's data")
     unfinished.chmod(0o600)
     with open(unfinished) as written:
         os.fsync(written.fileno())  # a new T3 may convert the data right after this
@@ -504,7 +504,7 @@ def delete_t3_backups(name: str) -> None:
             folder.rmdir()
             show(f"Delete the empty backup folder of “{name}”", f"> delete {short(folder)}")
     except OSError as error:
-        raise KrabiceError(f"The saved conversations in {short(folder)} couldn't be deleted: {error.strerror}. Delete the krabice again.") from None
+        raise KrabiceError(f"Couldn't delete the saved conversations in {short(folder)}: {error.strerror}. Delete the krabice again.") from None
 
 
 def restore_t3(file: Path, folder: Path) -> None:
@@ -514,7 +514,7 @@ def restore_t3(file: Path, folder: Path) -> None:
     _discard(fresh, "Delete the leftovers of an interrupted restore")
     make(fresh, "Create a temporary folder for the backup")
     run("tar", "--extract", "--gzip", "--file", file, "--directory", fresh, timeout=900, why="Unpack the backup of T3's conversations and settings",
-        check=f"T3's data couldn't be restored from {short(file)}. Make sure that there is free disk space, and try again.")
+        check=f"Couldn't restore T3's data from {short(file)}. Check the free disk space and try again.")
     os.sync()
     _discard(aside, "Delete the leftovers of an interrupted restore")
     make(aside, "Replace T3's present data with the backup")
@@ -535,7 +535,7 @@ def _discard(folder: Path, why: str) -> None:
     """Delete something in a krabice's own data. Its administrator may have made files there that only root may delete."""
     if os.path.lexists(folder):
         run("unshare", "--user", "--map-auto", "--map-root-user", "--mount", "rm", "-rf", "--one-file-system", "--", folder,
-            timeout=600, why=why, check=f"{short(folder)} couldn't be deleted.")
+            timeout=600, why=why, check=f"Couldn't delete {short(folder)}")
 
 
 def remove_gradle_folder(name: str) -> None:

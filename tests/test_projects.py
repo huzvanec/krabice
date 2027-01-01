@@ -45,7 +45,7 @@ def test_git_still_works(world, name):
 
 def test_backup(world, name):
     backups = world.root / "data/krabice/backups" / name
-    assert not backups.exists() and "are off" in world.krabice(name, "backup").text  # nobody asked for them
+    assert not backups.exists() and "”: off" in world.krabice(name, "backup").text  # nobody asked for them
     world.krabice(name, "backup", "on")
     before = set(backups.glob("*.bundle"))
     assert len(before) == 2  # made at once: the project and the one inside
@@ -65,12 +65,12 @@ def test_backup(world, name):
     assert world.agent(name, f"ls {backups}; ls {backups.parent}").stdout == ""
     assert not list(backups.glob("*.part"))
     shown = world.krabice(name, "backup").text
-    assert "are on, the last 5" in shown and shown.count(".bundle") == len(after) and "work/alpha\n" in shown
+    assert "”: on, last 5 per project" in shown and shown.count(".bundle") == len(after) and "work/alpha\n" in shown
     world.krabice(name, "backup", "keep", "1", ok=False)  # asks first, because it deletes some
     assert set(backups.glob("*.bundle")) == after
     world.krabice(name, "backup", "keep", "1", "--yes")
     left = set(backups.glob("*.bundle"))
-    assert len(left) == 2 and newest in left and "the last 1 of" in world.krabice(name, "backup").text
+    assert len(left) == 2 and newest in left and "on, last 1 per project" in world.krabice(name, "backup").text
 
 
 def test_backups_settings_and_other_krabice_are_invisible(world, name):

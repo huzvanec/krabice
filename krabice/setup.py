@@ -19,7 +19,7 @@ def problems() -> list[str]:
     }
     missing = sorted({package for program, package in needed.items() if not shutil.which(program, path=path)})
     if missing:
-        found.append(f"Some programs are missing. Install them with: sudo apt install {' '.join(missing)}")
+        found.append(f"Missing programs. Install with: sudo apt install {' '.join(missing)}")
     user = getpass.getuser()
     for file in ("/etc/subuid", "/etc/subgid"):
         try:
@@ -28,24 +28,24 @@ def problems() -> list[str]:
             lines = []
         if not any(line[0] in (user, str(os.getuid())) for line in lines):
             found.append(
-                f"Your user has no ID range in {file}, which rootless Podman needs. Add it with: "
+                f"Missing ID range in {file} for rootless Podman. Add with: "
                 f"sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 {user}"
             )
             break
     session = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
     if not session.is_dir():
-        found.append("There is no login session for your user. Log in normally, not with su or sudo.")
+        found.append("No login session. Log in normally, not with su or sudo.")
     elif not Path("/usr/lib/systemd/user/dbus.socket").exists():
-        found.append("Your login session can't start services. Install what is missing with: sudo apt install dbus-user-session")
+        found.append("Missing D-Bus session services. Install with: sudo apt install dbus-user-session")
     elif not (session / "bus").exists():  # it starts with the session, so not right after the installation
-        found.append("Your login session doesn't have its D-Bus connection yet, which Podman needs. Start it with: systemctl --user start dbus.socket")
+        found.append("No D-Bus connection for Podman yet. Start with: systemctl --user start dbus.socket")
     if not missing:
         version = podman.run("podman", "version", "--format", "{{.Client.Version}}", why="Check the version of Podman")
         if version.returncode:
-            found.append(f"Podman doesn't work yet:\n  {version.stderr.strip()}")
+            found.append(f"Podman failed:\n  {version.stderr.strip()}")
         elif int(version.stdout.split(".")[0]) < 5:
-            found.append(f"Podman {version.stdout.strip()} is too old. krabice needs version 5 or newer, as in Debian 13.")
+            found.append(f"Podman {version.stdout.strip()} too old. Version 5 or newer needed.")
     free = shutil.disk_usage(DATA if DATA.exists() else Path.home()).free
     if free < 4 * 10**9:
-        found.append(f"Only {free / 1e9:.1f} GB of disk space is free. The first krabice needs about 4 GB.")
+        found.append(f"Only {free / 1e9:.1f} GB of free disk space. About 4 GB needed.")
     return found

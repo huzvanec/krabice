@@ -68,9 +68,9 @@ def follow(title: str, command: list, environment: dict, timeout: int, stdin: st
         while reader.is_alive():
             reader.join(0.1)
             if cancelled.is_set():
-                raise KrabiceError(f"{title}: cancelled.")
+                raise KrabiceError(f"{title}: cancelled")
             if time.monotonic() - started > timeout:
-                raise KrabiceError(f"{title}: it took longer than {timeout // 60} minutes, so krabice stopped it.")
+                raise KrabiceError(f"{title}: stopped after {timeout // 60} minutes")
             if live:
                 width = shutil.get_terminal_size().columns - 1
                 head = f"{SPINNER[turn % len(SPINNER)]} {title}…  {clock(time.monotonic() - started)}"

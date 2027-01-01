@@ -12,7 +12,7 @@ UP, DOWN = ("\x1b[A", "\x1bOA", "k"), ("\x1b[B", "\x1bOB", "j")
 def tick(question: str, options: list[str]) -> list[int]:
     """Several options at once: Space ticks one, Enter continues. Returns the numbers of the ticked ones."""
     ticked: set[int] = set()
-    pick(f"{question}\n\033[2m  Space ticks one, Enter continues\033[0m", options, ticked=ticked)
+    pick(f"{question}\n\033[2m  Space select   Enter continue\033[0m", options, ticked=ticked)
     return sorted(ticked)
 
 

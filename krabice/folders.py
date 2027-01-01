@@ -36,29 +36,29 @@ def check_folder(path: Path, system_too: bool = False) -> Path:
     try:
         real = path.expanduser().resolve(strict=True)
     except (OSError, RuntimeError):
-        raise KrabiceError(f"The folder {short(path)} doesn't exist. Check the spelling or create it first.") from None
-    shown = short(real) if real == path else f"{short(path)}, which leads to {short(real)},"
+        raise KrabiceError(f"Folder not found: {short(path)}") from None
+    shown = short(real) if real == path else f"{short(path)} (leads to {short(real)})"
     if not real.is_dir():
-        raise KrabiceError(f"{shown} isn't a folder. Add the folder that contains it.")
+        raise KrabiceError(f"Not a folder: {shown}. Add the folder that contains it.")
     if HOME.is_relative_to(real):
         raise KrabiceError(
-            f"{'Your home folder' if real == HOME else shown} would show the krabice all your files. "
+            f"Too broad, exposes all your files: {'your home folder' if real == HOME else shown}. "
             "Add only the project folder."
         )
     if ".git" in real.parts:
-        raise KrabiceError(f"{shown} can't be added, because Git runs scripts from there on your computer.")
+        raise KrabiceError(f"Not allowed: {shown}. Git runs scripts from there on your computer.")
     for private in PRIVATE:
         place = private.resolve()
         if real == place:
-            raise KrabiceError(f"{shown} holds private data. Pick a different folder.")
+            raise KrabiceError(f"Private data: {shown}. Pick another folder.")
         if place.is_relative_to(real):
-            raise KrabiceError(f"{shown} contains private data ({short(private)}). Pick a more specific folder.")
+            raise KrabiceError(f"Private data in {shown}: {short(private)}. Pick a more specific folder.")
         if real.is_relative_to(place):
-            where = f"krabice's own data ({short(private)})." if private in (CONFIG, DATA) else f"{short(private)}, which holds private data."
-            raise KrabiceError(f"{shown} is inside {where} Pick a different folder.")
+            what = "Krabice's own data" if private in (CONFIG, DATA) else "Private data"
+            raise KrabiceError(f"{what}: {shown} is inside {short(private)}. Pick another folder.")
     for system in [] if system_too else SYSTEM:
         if overlaps(real, system):
-            raise KrabiceError(f"{shown} can't be added, because {system} belongs to the system.")
+            raise KrabiceError(f"Not allowed: {shown}. {system} belongs to the system.")
     return real
 
 

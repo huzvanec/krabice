@@ -38,14 +38,14 @@ def database(world, name):
 
 def test_stops_when_idle_and_says_why(world, name):
     assert "idle for" in world.krabice("list").stdout or wait_until(lambda: "idle for" in world.krabice("list").stdout, 10)
-    assert "now stops after 10 minutes" in world.krabice(name, "idle", "10m").text
+    assert f"Idle limit of “{name}”: 10 minutes" in world.krabice(name, "idle", "10m").text
     assert "stops in 10 min" in world.krabice("list").stdout or wait_until(lambda: "stops in 10 min" in world.krabice("list").stdout, 8)
     rules(name, 3)
     assert wait_until(lambda: not world.running(name), 25)
     text = world.krabice(name, "open").text
-    assert "stopped by itself" in text and "nobody used it" in text
+    assert "Stopped when idle" in text and f"krabice {name} idle <time>" in text
     world.krabice(name, "stop")
-    assert "stopped by itself" not in world.krabice(name, "open").text
+    assert "Stopped when idle" not in world.krabice(name, "open").text
 
 
 def stays(world, name, why, seconds=3):
@@ -96,7 +96,7 @@ def test_agents_and_tasks_keep_it_running(world, name):
     stays(world, name, "agent")
     put(subagents, status="running", child_thread_id="two")
     assert "2 agents busy" in world.krabice("list").stdout
-    assert "2 agents are working or waiting" in world.krabice(name, "stop", ok=False).text and world.running(name)
+    assert "2 agents working or waiting" in world.krabice(name, "stop", ok=False).text and world.running(name)
     clear(run_table)
     stays(world, name, "agent")  # only the agent that another agent started
     clear(subagents)
@@ -110,7 +110,7 @@ def test_agents_and_tasks_keep_it_running(world, name):
         put(providers, thread_id="one", payload_json=json.dumps({"pendingBackgroundTasks": [{"taskId": "a", "kind": "command"}, {"taskId": "b", **task}]}))
         assert "1 agent busy" in world.krabice("list").stdout, task
     stays(world, name, "agent")
-    assert "1 agent is working or waiting" in world.krabice(name, "stop", ok=False).text and world.running(name)
+    assert "1 agent working or waiting" in world.krabice(name, "stop", ok=False).text and world.running(name)
     put(threads, thread_id="one", deleted_at="2026-12-27")  # T3 never clears the work of a deleted conversation
     assert "busy" not in world.krabice("list").stdout
     clear(threads)
@@ -144,13 +144,13 @@ def test_memory_limit(world, name):
 
     before = run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout
     assert limit() == settings.memory_bytes(settings.DEFAULTS["memory"])
-    assert f"The memory limit of “{name}” is 1 GB." in world.krabice(name, "memory", "1g").text and limit() == 2**30
+    assert f"Memory limit of “{name}”: 1 GB" in world.krabice(name, "memory", "1g").text and limit() == 2**30
     assert use(1500).returncode == 137 and world.running(name)
-    assert "has no memory limit" in world.krabice(name, "memory", "unlimited").text
+    assert f"Memory limit of “{name}”: unlimited" in world.krabice(name, "memory", "unlimited").text
     assert limit() > 2**50 and use(1500).returncode == 0
     run("podman", "exec", "-d", f"krabice-{name}", "python3", "-c", "import time; x = bytearray(1300 * 2**20); time.sleep(300)")
     assert wait_until(lambda: re.search(r"Now: 1\.\d GB", world.krabice(name, "memory").text))
-    assert f"applies after: krabice {name} restart" in world.krabice(name, "memory", "1g").text and limit() > 2**50
+    assert f"Apply with: krabice {name} restart" in world.krabice(name, "memory", "1g").text and limit() > 2**50
     world.krabice(name, "restart", "--yes")
     assert limit() == 2**30 and run("podman", "container", "inspect", "-f", "{{.Id}}", f"krabice-{name}").stdout == before
     assert not (world.work / "oom").exists()  # Podman leaves it where `krabice` runs, if krabice doesn't prevent it

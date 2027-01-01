@@ -16,20 +16,20 @@ def parse_site(text: str) -> tuple[str, str]:
     typed = text.strip()
     entry = typed.lower()
     if not entry:
-        raise KrabiceError("The site is empty. For example: github.com")
+        raise KrabiceError("Empty site. Example: github.com")
     if "://" in entry:
         try:
             entry = urlsplit(entry).hostname or ""
         except ValueError:
             entry = ""
     elif address := _address(entry):
-        return address, "" if address == entry else f"Saved as {address}."
+        return address, "" if address == entry else f"Saved as {address}"
     else:
         entry = re.sub(r"[/?#].*", "", entry)
         entry = re.sub(r":\d+$", "", entry)
     entry = entry.removeprefix("*.").strip(".")
     if address := _address(entry):
-        return address, f"Saved as {address}."
+        return address, f"Saved as {address}"
 
     try:
         entry = entry.encode("idna").decode() if not entry.isascii() else entry
@@ -38,27 +38,27 @@ def parse_site(text: str) -> tuple[str, str]:
     labels = entry.split(".")
     if entry in ("", "*") or (len(labels) == 1 and LABEL.fullmatch(entry)):
         raise KrabiceError(
-            f"“{typed}” is far too broad or incomplete. Name one site, for example github.com"
+            f"Too broad or incomplete: “{typed}”. Example: github.com"
         )
     if len(entry) > 253 or not all(LABEL.fullmatch(part) for part in labels) or labels[-1].isdigit():
-        raise KrabiceError(f"“{typed}” isn't a valid site or IPv4 address. For example: github.com or 203.0.113.7")
+        raise KrabiceError(f"Invalid site or IPv4 address “{typed}”. Examples: github.com, 203.0.113.7")
     if len(labels) == 2 and len(labels[1]) == 2 and labels[0] in SHARED_SECOND:
-        raise KrabiceError(f"“{typed}” is far too broad, it covers everything under .{entry}. Name one site.")
-    note = "" if entry == typed else f"Saved as {entry}. It covers the site and all its subdomains."
+        raise KrabiceError(f"Too broad: “{typed}” covers everything under .{entry}. Name one site.")
+    note = "" if entry == typed else f"Saved as {entry}, with all subdomains"
     return entry, note
 
 
 def _address(entry: str) -> str:
     if re.fullmatch(r"\[?[0-9a-f:.]*:[0-9a-f:.]*:[0-9a-f:.]*\]?(/\d+)?", entry):
-        raise KrabiceError("Lists work with IPv4 addresses only. Use the name of the site instead.")
+        raise KrabiceError("IPv4 addresses only. Use the site's name instead.")
     if not re.fullmatch(r"[\d.]+(/\d+)?", entry):
         return ""
     try:
         network = ipaddress.IPv4Network(entry, strict=False)
     except ValueError:
-        raise KrabiceError(f"“{entry}” isn't a valid IPv4 address or range. For example: 203.0.113.0/24") from None
+        raise KrabiceError(f"Invalid IPv4 address or range “{entry}”. Example: 203.0.113.0/24") from None
     if network.prefixlen < 8:
-        raise KrabiceError(f"“{entry}” is far too broad. A range can't be larger than /8.")
+        raise KrabiceError(f"Range too broad: “{entry}”. Maximum /8.")
     return str(network.network_address) if network.prefixlen == 32 else str(network)
 
 

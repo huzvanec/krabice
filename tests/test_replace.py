@@ -89,7 +89,7 @@ def test_new_recipe_whose_t3_does_not_start(world, name, base):
     base(old_tag(world), f"test-{world.id}", DAMAGED)
     for _ in range(3):
         done = python(world, new_recipe(world) + OPEN.format(name=name))
-        assert "T3 didn't start." in done.stdout and "install the previous version of krabice" in done.stdout, done.stdout + done.stderr
+        assert "T3 didn't start." in done.stdout and "install the previous version" in done.stdout, done.stdout + done.stderr
         assert kept(world, name) == before and nothing_left(world, name)
     backups = list((world.root / f"data/krabice/backups/{name}").glob("t3-*.tar.gz"))
     assert len(backups) == 2
@@ -110,7 +110,7 @@ def changed(database):
     (containers.t3_data({name!r}) / "userdata/settings.json").write_text("converted")
     raise sqlite3.OperationalError("no such column: status")
 containers.krabice_idle.check = changed""" + OPEN.format(name=name))
-    assert "can't read yet: no such column" in done.stdout and "previous version" in done.stdout, done.stdout + done.stderr
+    assert "Unsupported data format of the new T3: no such column" in done.stdout and "previous version" in done.stdout, done.stdout + done.stderr
     assert kept(world, name) == before and nothing_left(world, name)
 
 
@@ -154,7 +154,7 @@ def test_changed_setting_whose_start_fails(world, name):
     backups = set((world.root / f"data/krabice/backups/{name}").iterdir())
     change_port(world, name)
     done = python(world, T3_NEVER_ANSWERS + OPEN.format(name=name))
-    assert done.stdout.count("The old container is kept. Undo the last change") == 1, done.stdout + done.stderr
+    assert done.stdout.count("Old container kept. Undo the last change") == 1, done.stdout + done.stderr
     assert kept(world, name) == before and nothing_left(world, name)
     assert set((world.root / f"data/krabice/backups/{name}").iterdir()) == backups  # it is the same T3
     world.krabice(name, "open")
