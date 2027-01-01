@@ -36,7 +36,7 @@ def test_only_enter(app, created, tmp_path):
             seen.append(text(app))
             await press("enter")
         assert created == [usual(tmp_path)]
-        for number, part in enumerate(["Which folder", "Use ", "called?", "Which agents", "Sign in now?", "Which software", "reach in the network?", "stop by itself?", "name in Git", "email in Git"]):
+        for number, part in enumerate(["Project folder", "Use ", "│ Name ", "│ Agents ", "Sign in to Claude Code", "│ Software ", "Reachable networks", "Stop when idle", "Agent's Git name", "Agent's Git email"]):
             assert part in seen[number], seen[number]
         assert "New krabice, 1 of 8" in seen[0] and "New krabice, 8 of 8" in seen[-1]
         assert "Always included: bash" in seen[5]
@@ -76,7 +76,7 @@ def test_folders_like_a_tree(app, created, tmp_path):
         await press("enter", "enter")
         assert app.screen.query_one("Input").value == "bluetooth"
         await press("home", *["delete"] * 9, *"exams", "enter")
-        assert "exists already" in text(app)
+        assert "already exists" in text(app)
         await press("escape")  # one step back
         assert isinstance(app.screen, Folder) and rows()[0][0].endswith("bluetooth")
         await press("end", "enter")
@@ -127,7 +127,7 @@ def test_other_answers(app, created):
         assert "Always allowed: github.com" in text(app) and "Always blocked: bad.example" in text(app)
         await press("up", "enter")
         await press(*"api.github.com", "enter")
-        assert "already always allowed" in text(app)
+        assert "already in the list" in text(app)
         await press("escape", "up", "enter")
         await press("end", "enter", *"30m", "enter")  # an own time
         await press("enter", "enter")
@@ -148,7 +148,7 @@ def test_looser_rules_warn_as_soon_as_they_are_ticked(app, created, monkeypatch,
         await press("n", *["enter"] * 5)
         await press(*["down"] * [bundle.key for bundle in bundles.software()].index(key), "space")
         said = " ".join(text(app).replace("│", " ").split())  # without the frame, because the lines are wrapped
-        assert f"The bundle {bundles.load(key).name} loosens the restrictions" in said and f"less protected against {danger}." in said
+        assert f"The bundle {bundles.load(key).name} loosens the restrictions" in said and f"Less protection against {danger}." in said
         assert "Cancel" in text(app) and "Add anyway" in text(app)
         await press("enter")  # Cancel comes first
         assert not ticked()
@@ -171,7 +171,7 @@ def test_no_tick_without_a_graphics_card(app, created, monkeypatch, tmp_path):
     async def steps(press, pilot):
         await press("n", *["enter"] * 5)
         await press(*["down"] * [bundle.key for bundle in bundles.software()].index("nvidia"), "space")
-        assert isinstance(app.screen, screen.Message) and "NVIDIA's own driver doesn't run on this computer" in text(app)
+        assert isinstance(app.screen, screen.Message) and "No running NVIDIA driver" in text(app)
         await press("enter")
         assert isinstance(app.screen, Several) and app.screen.query_one("SelectionList").selected == ["python"]
         await press(*["enter"] * 6)
@@ -208,7 +208,7 @@ def test_sign_in_right_there(app, created, monkeypatch):
 
     async def steps(press, pilot):
         await press("n", "enter", "enter", "enter", "enter")
-        assert isinstance(app.screen, Choose) and "Once is enough for all your krabice" in text(app)
+        assert isinstance(app.screen, Choose) and "Once for all krabice" in text(app)
         await press("down", "enter")
         assert signed == ["claude"] and isinstance(app.screen, Several)
     drive(app, steps)
@@ -226,10 +226,10 @@ def test_own_bundles_and_agents_are_marked(app, created, tmp_path, monkeypatch):
             return [str(menu.get_option_at_index(number).prompt) for number in range(menu.option_count)]
 
         await press("n", "enter", "enter", "enter")
-        assert choices() == ["Claude Code", "My agents  added by you"] and "You can add your own agents in" in " ".join(text(app).replace("│", "").split())
+        assert choices() == ["Claude Code", "My agents  added by you"] and "Your own agents: " in " ".join(text(app).replace("│", "").split())
         await press("enter", "enter")
         assert choices()[-1].split("  ")[0] == "My bundles" and choices()[-1].endswith("  added by you") and not any("added by you" in label for label in choices()[:-1])
-        assert "You can add your own bundles in" in " ".join(text(app).replace("│", "").split())
+        assert "Your own bundles: " in " ".join(text(app).replace("│", "").split())
     drive(app, steps, size=(120, 40))  # the help shows the path of the test's folder, which can be long
 
 
@@ -240,7 +240,7 @@ def test_a_typed_folder(app, created, tmp_path, monkeypatch):
         await press("n")
         await press("slash")
         await press("end", *"nothing", "enter")
-        assert "spelling" in text(app)
+        assert "Folder not found" in text(app)
         await press(*["backspace"] * 7, *"code/bluetooth", "enter")
         assert "New krabice, 2 of 8" in text(app) and app.screen.query_one("Input").value == "bluetooth"
     drive(app, steps)

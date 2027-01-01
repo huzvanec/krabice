@@ -56,25 +56,25 @@ def test_clean(world, name):
     text = world.krabice(name, "clean", ok=False).text
     assert "4 merged project copies" in text and len(left()) == 6
     # In a terminal: choose two of four, and keep the one that would lose files.
-    text = clean_by_hand(world, name, ("agent/two", "\x1b[A \x1b[A \r"), ("Delete it", "\r"))  # the last two in the list
-    assert "last used" in text and "Deleted T3's copy “agent/two”" in text and "agent/secret" in text
+    text = clean_by_hand(world, name, ("agent/two", "\x1b[A \x1b[A \r"), ("❯ Keep", "\r"))  # the last two in the list
+    assert "last used" in text and "Deleted project copy “agent/two”" in text and "agent/secret" in text
     assert "secret" in left() and "two" not in left() and "one" in left()
     world.agent(name, f"cd {project} && git worktree add -q {copies}/two agent/two")
     # --yes deletes only what loses nothing. The .env that is the same in the project counts as nothing.
     text = world.krabice(name, "clean", "--yes").text
     for branch in ("merged", "one", "two"):
-        assert f"Deleted T3's copy “agent/{branch}”" in text
-    assert "“agent/open”, because 1 commit isn't merged" in text and "aren't committed" in text
+        assert f"Deleted project copy “agent/{branch}”" in text
+    assert "“agent/open”: 1 unmerged commit" in text and "uncommitted changes" in text
     assert re.search(r"  \.env +6 bytes", text) and re.search(r"  made/ +300 files", text) and "a b.db" not in text
     assert left() == ["open", "secret", "unsaved"]
     world.krabice(name, "stop")
     text = world.krabice(name, "delete", ok=False).text
-    assert "agent/open: not merged" in text and "changes that aren't committed will be lost" in text and "made/" in text
+    assert "agent/open: unmerged" in text and "uncommitted changes will be lost" in text and "made/" in text
     # A single one, also for a stopped krabice. Keeping it is the first answer.
-    text = clean_by_hand(world, name, ("Delete it", "\r"))
-    assert "Deleted" not in text and "you chose to keep it" in text and "secret" in left()
-    text = clean_by_hand(world, name, ("Delete it", "\x1b[B\r"))
-    assert "Deleted T3's copy “agent/secret”" in text and "secret" not in left() and not world.running(name)
+    text = clean_by_hand(world, name, ("❯ Keep", "\r"))
+    assert "Deleted" not in text and "your choice" in text and "secret" in left()
+    text = clean_by_hand(world, name, ("❯ Keep", "\x1b[B\r"))
+    assert "Deleted project copy “agent/secret”" in text and "secret" not in left() and not world.running(name)
     assert "agent/secret" in run("git", "-C", project, "branch").stdout
 
 
@@ -89,8 +89,8 @@ def test_copy_with_background_work_is_kept(world, name):
     with sqlite3.connect(world.data(name) / "t3/userdata/statev2.sqlite", timeout=10) as opened:
         put_row(opened, threads, thread_id="one", payload_json=json.dumps({"worktreePath": str(copies / "job")}))
         put_row(opened, providers, thread_id="one", payload_json=json.dumps({"pendingBackgroundTasks": [{"taskId": "a", "kind": "command", "awaited": True}]}))
-    assert "because an agent uses it" in world.krabice(name, "clean", "--yes").text and (copies / "job").is_dir()
+    assert "used by an agent" in world.krabice(name, "clean", "--yes").text and (copies / "job").is_dir()
     with sqlite3.connect(world.data(name) / "t3/userdata/statev2.sqlite", timeout=10) as opened:
         opened.execute(f"DELETE FROM {providers}")
         opened.execute(f"DELETE FROM {threads}")
-    assert "Deleted T3's copy “agent/job”" in world.krabice(name, "clean", "--yes").text
+    assert "Deleted project copy “agent/job”" in world.krabice(name, "clean", "--yes").text

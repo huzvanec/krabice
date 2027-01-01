@@ -64,10 +64,10 @@ def idle_seconds(text: str) -> int:
         return 0
     found = typed and (re.fullmatch(r"(?:(\d{1,3})h)?(?:(\d{1,4})m)?", typed) or re.fullmatch(r"(\d{1,3}):([0-5]\d)", typed))
     if not found:
-        raise KrabiceError(f"“{text}” isn't a time. Write it like 45m, 2h, 1h30m or 1:30, or write never.")
+        raise KrabiceError(f"Invalid time “{text}”. Use 45m, 2h, 1h30m, 1:30 or never.")
     seconds = int(found[1] or 0) * 3600 + int(found[2] or 0) * 60
     if seconds < SHORTEST_IDLE:
-        raise KrabiceError(f"“{text}” is too short. The shortest time is {SHORTEST_IDLE // 60} minutes.")
+        raise KrabiceError(f"Time too short: “{text}”. Minimum {SHORTEST_IDLE // 60} minutes.")
     return seconds
 
 
@@ -87,10 +87,10 @@ def _memory(text: str) -> tuple[float, str]:
         return 0, ""
     found = re.fullmatch(r"(\d{1,5}(?:\.\d)?)([gm])b?", typed)
     if not found:
-        raise KrabiceError(f"“{text}” isn't an amount of memory. Write it like 4g, 1.5g or 1500m, or write unlimited.")
+        raise KrabiceError(f"Invalid memory limit “{text}”. Use 4g, 1.5g, 1500m or unlimited.")
     number, unit = float(found[1]), found[2]
     if number * (GB if unit == "g" else 2**20) < GB:
-        raise KrabiceError(f"“{text}” is too little. T3 and an agent need at least 1 GB.")
+        raise KrabiceError(f"Memory limit too low: “{text}”. Minimum 1 GB.")
     return (number / 1024, "g") if unit == "m" and number % 1024 == 0 else (number, unit)
 
 
@@ -136,11 +136,11 @@ def check(document, where: str) -> tuple[dict, list[str]]:
     def value(option, given_value, default):
         kind = type(default)
         if type(given_value) is not kind:
-            fail(option, f"this must be {KINDS[kind]}.")
+            fail(option, f"must be {KINDS[kind]}")
         if option in CHOICES and given_value not in CHOICES[option]:
-            fail(option, f"“{given_value}” isn't possible. Choose one of: {', '.join(CHOICES[option])}.")
+            fail(option, f"invalid value “{given_value}”. Allowed: {', '.join(CHOICES[option])}")
         if kind is str and any(ord(letter) < 32 or ord(letter) == 127 for letter in given_value):
-            fail(option, "line breaks and control characters aren't allowed.")
+            fail(option, "no line breaks or control characters allowed")
         if kind is list:
             for item in given_value:
                 value(option, item, 0 if option in NUMBERS else "")
@@ -151,18 +151,18 @@ def check(document, where: str) -> tuple[dict, list[str]]:
         for key, given_value in given_section.items():
             option = f"{prefix}{key}"
             if key not in defaults:
-                warnings.append(f"{where}: the option “{option}” is unknown and has no effect.")
+                warnings.append(f"{where}: unknown option “{option}”, ignored")
             elif option in ENTRIES:
                 if not isinstance(given_value, list) or not all(isinstance(e, dict) for e in given_value):
                     fail(option, f"write each entry as its own [[{option}]] section.")
                 result[key] = [section(f"{option}.", entry, ENTRIES[option]) for entry in given_value]
             elif option == "software.folders":  # any bundle may have an entry here
                 if not isinstance(given_value, dict):
-                    fail(option, "this must be a section.")
+                    fail(option, "must be a section")
                 result[key] = {name: value(option, path, "") for name, path in given_value.items()}
             elif isinstance(defaults[key], dict):
                 if not isinstance(given_value, dict):
-                    fail(option, "this must be a section.")
+                    fail(option, "must be a section")
                 result[key] = section(f"{option}.", given_value, defaults[key])
             else:
                 result[key] = value(option, given_value, defaults[key])
@@ -170,7 +170,7 @@ def check(document, where: str) -> tuple[dict, list[str]]:
 
     result = section("", given, DEFAULTS)
     if result["version"] > VERSION:
-        fail("version", "this file was made by a newer version of krabice. Update krabice first.")
+        fail("version", "made by a newer krabice. Update krabice first.")
 
     for option, read_value in (("idle", idle_seconds), ("memory", memory_bytes)):
         try:
@@ -179,7 +179,7 @@ def check(document, where: str) -> tuple[dict, list[str]]:
             fail(option, str(error))
 
     if not 1 <= result["backup_keep"] <= MOST_BACKUPS:
-        fail("backup_keep", f"this must be a number from 1 to {MOST_BACKUPS}.")
+        fail("backup_keep", f"must be a number from 1 to {MOST_BACKUPS}")
 
     for option in ("allowed", "blocked"):
         entries = []
@@ -194,7 +194,7 @@ def check(document, where: str) -> tuple[dict, list[str]]:
 
     for package in result["software"]["apt"]:
         if not PACKAGE.fullmatch(package):
-            fail("software.apt", f"“{package}” isn't a Debian package name.")
+            fail("software.apt", f"invalid Debian package name “{package}”")
 
     paths = set()
     for entry in result["folders"]:
@@ -202,35 +202,35 @@ def check(document, where: str) -> tuple[dict, list[str]]:
         if not path.is_absolute() or ".." in path.parts:
             fail("folders.path", f"“{entry['path']}” must start with / or ~/ and can't contain “..”.")
         if path in paths:
-            fail("folders.path", f"“{entry['path']}” is listed twice.")
+            fail("folders.path", f"duplicate entry “{entry['path']}”")
         paths.add(path)
 
     for port in result["network"]["host_ports"]:
         if not 1 <= port <= 65535:
-            fail("network.host_ports", f"{port} isn't a port number from 1 to 65535.")
+            fail("network.host_ports", f"invalid port {port}, use 1 to 65535")
         if port == result["t3"]["port"]:
-            fail("network.host_ports", f"{port} is the port of T3's own page, which agents must not reach.")
+            fail("network.host_ports", f"port {port} reserved for T3's own page")
     result["network"]["host_ports"] = list(dict.fromkeys(result["network"]["host_ports"]))
 
     computer, inside = set(), set()
     for entry in result["ports"]:
         for side in ("krabice", "computer"):
             if not 1 <= entry[side] <= 65535:
-                fail(f"ports.{side}", "this must be a port number from 1 to 65535.")
+                fail(f"ports.{side}", "must be a port number from 1 to 65535")
         if entry["krabice"] == T3_PORT:
-            fail("ports.krabice", f"{T3_PORT} is T3's own page, which is open already.")
+            fail("ports.krabice", f"port {T3_PORT} reserved for T3's own page")
         if entry["krabice"] in inside:
-            fail("ports.krabice", f"port {entry['krabice']} is listed twice.")
+            fail("ports.krabice", f"duplicate port {entry['krabice']}")
         inside.add(entry["krabice"])
         if entry["computer"] < 1024:
-            fail("ports.computer", "ports below 1024 are reserved. Use 1024 or higher.")
+            fail("ports.computer", "reserved port, use 1024 or higher")
         if entry["computer"] in computer:
-            fail("ports.computer", f"port {entry['computer']} is listed twice.")
+            fail("ports.computer", f"duplicate port {entry['computer']}")
         computer.add(entry["computer"])
     if result["t3"]["port"] and not 1024 <= result["t3"]["port"] <= 65535:
-        fail("t3.port", "this must be a port number from 1024 to 65535.")
+        fail("t3.port", "must be a port number from 1024 to 65535")
     if result["t3"]["port"] in computer:
-        fail("ports.computer", f"port {result['t3']['port']} is already used by this krabice's T3 page.")
+        fail("ports.computer", f"port {result['t3']['port']} already used by this krabice's T3 page")
     return result, warnings
 
 
@@ -238,14 +238,14 @@ def parse(text: str, where: str):
     try:
         return tomlkit.parse(text)
     except TOMLKitError as error:
-        raise KrabiceError(f"{where} isn't valid: {error}") from None
+        raise KrabiceError(f"Invalid file {where}: {error}") from None
 
 
 def read(path: Path):
     try:
         return parse(path.read_text(), short(path))
     except UnicodeDecodeError:
-        raise KrabiceError(f"{short(path)} isn't a text file.") from None
+        raise KrabiceError(f"Not a text file: {short(path)}") from None
 
 
 def names() -> list[str]:
@@ -258,7 +258,7 @@ def load(name: str) -> Settings:
     path = settings_file(name)
     values, warnings = check(read(path), short(path))
     if not values["t3"]["port"]:
-        raise KrabiceError(f"{short(path)}, option “t3.port”: it is missing. Krabice use ports from 4101 up.")
+        raise KrabiceError(f"{short(path)}, option “t3.port”: missing. Use a port from 4101 up.")
     values["t3"]["name"] = values["t3"]["name"] or name
     return Settings(name, values, warnings)
 
@@ -274,7 +274,7 @@ def remember(name: str) -> None:
 
 def still_working(name: str, error: Exception) -> str:
     """The same words everywhere, so the owner doesn't read them twice."""
-    return f"{error}\n  The last working settings stay in use. Change them with: krabice {name} edit"
+    return f"{error}\n  Last working settings still in use. Edit with: krabice {name} edit"
 
 
 def load_working(name: str) -> Settings:

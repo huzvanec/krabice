@@ -16,21 +16,21 @@ def update(tell, keep_old: bool = False) -> bool:
     base = podman.new_base(tell)
     for bundle in programs():
         tools.renew(bundle)
-        tell(f"{bundle.name} is up to date.")
+        tell(f"{bundle.name} up to date")
     good = True
     for name in settings.names():
         try:
             changed = update_one(name, base)
-            tell(f"“{name}” is updated." if changed else f"“{name}” was never opened. It starts with the new version.")
+            tell(f"Updated “{name}”" if changed else f"“{name}” never opened, will start with the new version")
             for problem in containers.newly_closed(name) if changed else []:
                 tell(f"Note: {problem}")
         except KrabiceError as error:
             good = False
-            tell(f"“{name}” couldn't be updated and keeps its old version:\n  {error}")
+            tell(f"Couldn't update “{name}”, old version kept:\n  {error}")
     if keep_old:
-        tell("The old base is kept, as you asked.")
+        tell("Kept the old base")
     elif left := podman.remove_old_bases():
-        tell(f"The old base stays, because a krabice still uses it: {', '.join(left)}")
+        tell(f"Kept the old base, still in use: {', '.join(left)}")
     return good
 
 
@@ -47,7 +47,7 @@ def update_one(name: str, image: str) -> bool:
             containers.start(name, values, image)
         except KrabiceError as error:
             if was_open:
-                raise KrabiceError(f"{error}\n  It is stopped now. Start it with: krabice {name} start") from None
+                raise KrabiceError(f"{error}\n  Stopped. Start with: krabice {name} start") from None
             raise
         if not was_open:
             containers._stop(name)

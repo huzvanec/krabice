@@ -90,7 +90,7 @@ def test_admin_shell(world, name):
     result = world.admin(name, "id -u; apt-get update -qq && apt-get install -y -qq hello >/dev/null 2>&1; hello; "
                                "mount -t tmpfs x /mnt && echo MOUNTED; grep CapEff /proc/self/status")
     assert f"Opening a root shell in “{name}”" in result.stdout
-    assert "as root may be lost" in result.stdout.splitlines()[1]
+    assert "Changes made here may be lost" in result.stdout.splitlines()[1]
     assert result.stdout.splitlines()[2] == "0" and "Hello, world!" in result.stdout
     assert "MOUNTED" not in result.stdout
 
@@ -133,7 +133,7 @@ def test_edited_file_is_noticed(world, name):
     assert world.agent(name, f"cat {docs}/file").stdout == "docs"  # nothing changed
     world.krabice(name, "port", "add", "5000", ok=False)
     world.krabice(name, "stop")
-    assert "last working settings" in world.krabice(name, "open").text
+    assert "Last working settings" in world.krabice(name, "open").text
     path.write_text(good)
     world.krabice("list")
     assert world.agent(name, f"cat {docs}/file").returncode != 0
@@ -168,7 +168,7 @@ def test_unfinished_work_is_listed(world, name):
     bait = world.root / "ran-on-the-computer"
     run("git", "-C", project, "config", "core.fsmonitor", f"touch {bait}; false")
     result = world.krabice(name, "delete", ok=False)
-    assert "unmerged: not merged" in result.text and "unsaved: changes" in result.text
+    assert "unmerged: unmerged" in result.text and "unsaved: uncommitted changes" in result.text
     assert ", merged:" not in result.text and not bait.exists()
 
 
@@ -177,7 +177,7 @@ def test_foreign_container_is_left_alone(world, name):
     image = run("podman", "container", "inspect", "-f", "{{.Image}}", f"krabice-{name}").stdout.strip()
     run("podman", "create", "--name", f"krabice-{foreign}", "--label", "krabice.test=1", image)
     try:
-        assert "didn't create it" in world.krabice("new", foreign, world.work / "alpha", ok=False).text
+        assert "not created by krabice" in world.krabice("new", foreign, world.work / "alpha", ok=False).text
     finally:
         run("podman", "rm", f"krabice-{foreign}")
 
@@ -232,7 +232,7 @@ def test_restart_says_when_it_needs_a_new_container(world, name):
     port = int(re.search(r"port = (\d+)", path.read_text())[1])
     path.write_text(path.read_text().replace(f"port = {port}", f"port = {port + 7}"))
     refused = world.krabice(name, "restart", ok=False).text
-    assert "needs a new container" in refused and "root shell is lost" in refused and container_id(name) == before
+    assert "needs a new container" in refused and "root shell are lost" in refused and container_id(name) == before
     world.krabice(name, "restart", "--yes")
     assert container_id(name) != before and t3(world, name) == "200"
     assert "needs a new container" not in world.krabice(name, "restart", ok=False).text

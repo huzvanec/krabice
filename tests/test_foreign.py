@@ -55,7 +55,7 @@ def test_a_foreign_container_took_the_port_of_t3(world, foreign, ports):
     with server(foreign, "127.0.0.1", port) as other:
         assert answers(other, port)
         text = world.krabice(name, "open", ok=False).text
-        assert f"Port {port} is used by the container “{other}”" in text and not world.running(name)
+        assert f"Port {port} already used by the container “{other}”" in text and not world.running(name)
         assert get(port) == "theirs\n"
     world.krabice(name, "open")
 
@@ -73,7 +73,7 @@ def test_a_foreign_container_uses_the_number(world, foreign, ports, address):
         good = path.read_text()
         path.write_text(good + f"\n[[ports]]\nkrabice = {port}\ncomputer = {port}\n")  # it took the port later
         if address != "[::1]":
-            assert f"the container “{other}” on your computer uses {port}" in world.krabice("list").text
+            assert f"{port} is used by the container “{other}” on your computer" in world.krabice("list").text
         path.write_text(good)
         world.krabice("list")
         run("podman", "stop", other)

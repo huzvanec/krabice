@@ -201,12 +201,12 @@ def test_unknown_option_is_kept(file):
 
 
 @pytest.mark.parametrize("wrong, told", [
-    ("idle = '4m'", "too short"), ("idle = 'soon'", "idle"), ("idle = 3", "idle"), ("memory = '500m'", "too little"), ("memory = 'lots'", "memory"), ("memory = 4", "memory"), ("version = 9", "newer"), ("version = true", "version"),
+    ("idle = '4m'", "too short"), ("idle = 'soon'", "idle"), ("idle = 3", "idle"), ("memory = '500m'", "too low"), ("memory = 'lots'", "memory"), ("memory = 4", "memory"), ("version = 9", "newer"), ("version = true", "version"),
     ("idle = ", "line 1"), ("folders = [{ path = 'code' }]", "folders.path"), ("folders = 'x'", "folders"),
     ("folders = [{ path = '~/../bob' }]", "folders.path"), ("folders = [{ path = '~/a', access = 'all' }]", "folders.access"),
     ("ports = [{ krabice = 0, computer = 5000 }]", "ports.krabice"), ("ports = [{ krabice = 80, computer = 80 }]", "1024"),
     ("ports = [{ krabice = 1, computer = 4101 }]", "4101"), ("ports = [{ krabice = 3773, computer = 5000 }]", "T3"),
-    ("ports = [{ krabice = 1, computer = 5000 }, { krabice = 1, computer = 5001 }]", "twice"),
+    ("ports = [{ krabice = 1, computer = 5000 }, { krabice = 1, computer = 5001 }]", "duplicate port 1"),
     ("network = { host_ports = [4101] }", "T3"), ("network = { host_ports = ['x'] }", "whole number"), ("network = 3\nidle='1h'", "network"),
     ("git = { name = \"a\\nb\" }", "git.name"), ("network = { allowed = ['*'] }", "network.allowed"), ("network = { local = 'yes' }", "true or false"),
 ])
@@ -228,7 +228,7 @@ def test_last_working_settings(file):
     settings.remember("touchpad")
     file("broken = ")
     values = settings.load_working("touchpad")
-    assert values["t3"]["port"] == 4101 and "last working" in values.warnings[0]
+    assert values["t3"]["port"] == 4101 and "Last working settings" in values.warnings[0]
 
 
 def test_new_file_is_valid():
@@ -264,13 +264,13 @@ def test_refused_folders(own_home, path):
 
 
 @pytest.mark.parametrize("path, message", [
-    (".local/share", "~/.local/share contains private data (~/.local/share/krabice). Pick a more specific folder."),
-    (".ssh/keys", "~/.ssh/keys is inside ~/.ssh, which holds private data. Pick a different folder."),
-    (".ssh", "~/.ssh holds private data. Pick a different folder."),
-    ("sneaky", "~/sneaky, which leads to ~/.ssh/keys, is inside ~/.ssh, which holds private data. Pick a different folder."),
-    (".local/share/krabice", "~/.local/share/krabice holds private data. Pick a different folder."),
-    (".local/share/krabice/web/t3", "~/.local/share/krabice/web/t3 is inside krabice's own data (~/.local/share/krabice). Pick a different folder."),
-    (".config/krabice/skills", "~/.config/krabice/skills is inside krabice's own data (~/.config/krabice). Pick a different folder."),
+    (".local/share", "Private data in ~/.local/share: ~/.local/share/krabice. Pick a more specific folder."),
+    (".ssh/keys", "Private data: ~/.ssh/keys is inside ~/.ssh. Pick another folder."),
+    (".ssh", "Private data: ~/.ssh. Pick another folder."),
+    ("sneaky", "Private data: ~/sneaky (leads to ~/.ssh/keys) is inside ~/.ssh. Pick another folder."),
+    (".local/share/krabice", "Private data: ~/.local/share/krabice. Pick another folder."),
+    (".local/share/krabice/web/t3", "Krabice's own data: ~/.local/share/krabice/web/t3 is inside ~/.local/share/krabice. Pick another folder."),
+    (".config/krabice/skills", "Krabice's own data: ~/.config/krabice/skills is inside ~/.config/krabice. Pick another folder."),
 ])
 def test_why_a_private_folder_is_refused(own_home, path, message):
     for folder in (".ssh/keys", ".local/share/krabice/web/t3", ".config/krabice/skills"):
@@ -357,7 +357,7 @@ def test_damaged_backup_changes_nothing(saved):
     folder, backup, _ = saved
     present = files(folder)
     backup.write_bytes(backup.read_bytes()[:100])
-    with pytest.raises(KrabiceError, match="couldn't be restored"):
+    with pytest.raises(KrabiceError, match="Couldn't restore"):
         tools.restore_t3(backup, folder)
     assert {path: text for path, text in files(folder).items() if not path.startswith("userdata.restored")} == present
 
@@ -435,15 +435,15 @@ def test_mistakes_in_commands(monkeypatch):
     monkeypatch.setattr(settings, "names", lambda: ["touchpad"])
     for words, told in [
         (["touchpda"], "touchpad"), (["touchpad", "opne"], "open"), (["open", "touchpad"], "krabice touchpad open"),
-        (["touchpad", "stop", "now"], "now"), (["touchpad", "port", "add", "x"], "isn't a port"),
+        (["touchpad", "stop", "now"], "now"), (["touchpad", "port", "add", "x"], "Invalid port “x”"),
         (["touchpad", "port", "add"], r"^Usage: krabice touchpad port add <port> \[--as <port>\] \[--network\]$"),
         (["touchpad", "bundles"], "Did you mean “bundle”"), (["touchpad", "folders", "add"], "Did you mean “folder”"),
         (["touchpad", "bundle", "instal", "latex"], "Did you mean “install”"), (["touchpad", "bundle", "install", "latx"], "Did you mean “latex”"),
-        (["touchpad", "apt", "install", "a;b"], "isn't a Debian package"),
-        (["touchpad", "apt", "install", "gnuplot", "a;b"], "“a;b” isn't a Debian package"), (["touchpad", "apt", "install", "gnuplot", "curl-"], "“curl-” isn't a Debian package"),
+        (["touchpad", "apt", "install", "a;b"], "Invalid Debian package name “a;b”"),
+        (["touchpad", "apt", "install", "gnuplot", "a;b"], "Invalid Debian package name “a;b”"), (["touchpad", "apt", "install", "gnuplot", "curl-"], "Invalid Debian package name “curl-”"),
         (["touchpad", "apt", "install"], r"^Usage: krabice touchpad apt install <package>\.\.\.$"), (["touchpad", "net", "local"], "Usage: krabice touchpad net local on"),
         (["touchpad", "agent", "add", "claud"], "Did you mean “claude”"), (["touchpad", "backup", "yes"], "backup on\nUsage: krabice touchpad backup off"),
-        (["agents", "sign-in"], "^Usage: krabice agents sign-in <agent>$"), (["touchpad", "host-port", "add", "0"], "isn't a port"),
+        (["agents", "sign-in"], "^Usage: krabice agents sign-in <agent>$"), (["touchpad", "host-port", "add", "0"], "Invalid port “0”"),
         (["touchpad", "folder", "add", "/missing-folder"], "missing-folder"),
     ]:
         # A mistake in the typed words is found before anything runs.
@@ -477,25 +477,25 @@ def test_several_packages(monkeypatch, file, capsys):
     monkeypatch.setattr(cli.containers, "install_software", install)
     # What is already there, and what was typed twice, is left out.
     shown = apt("install", "sl", "jq", "hello", "sl", "cowsay")
-    assert "jq is already installed" in shown and "sl, hello and cowsay are installed" in shown
-    assert installed == [["sl", "hello", "cowsay"]] and asked == ["sl, hello and cowsay need 5 MB. Install them?"]
+    assert "Already installed in “touchpad”: jq\n" in shown and "Installed sl, hello and cowsay in “touchpad”" in shown
+    assert installed == [["sl", "hello", "cowsay"]] and asked == ["Install sl, hello and cowsay (5 MB)?"]
     assert now() == ["gnuplot", "jq", "figlet", "sl", "hello", "cowsay"]
-    assert "tree is installed" in apt("install", "tree") and asked[-1] == "tree needs 5 MB. Install it?"
-    with pytest.raises(KrabiceError, match="^jq and sl are already installed"):
+    assert "Installed tree in" in apt("install", "tree") and asked[-1] == "Install tree (5 MB)?"
+    with pytest.raises(KrabiceError, match="^Already installed in “touchpad”: jq and sl$"):
         apt("install", "jq", "sl")
     agree = False
     with pytest.raises(cli.Declined):
         apt("install", "less", "more")
     # One that isn't there keeps the others too.
     before = now()
-    with pytest.raises(KrabiceError, match="^nope and nada aren't installed"):
+    with pytest.raises(KrabiceError, match="^Not installed in “touchpad”: nope and nada\\. "):
         apt("remove", "jq", "nope", "nada")
-    with pytest.raises(KrabiceError, match="^nope isn't installed"):
+    with pytest.raises(KrabiceError, match="^Not installed in “touchpad”: nope\\. "):
         apt("remove", "nope")
     assert now() == before
     shown = apt("remove", "jq", "sl", "jq", "hello", "cowsay", "tree")
-    assert "jq, sl, hello, cowsay and tree are removed" in shown and now() == ["gnuplot", "figlet"]
-    assert "figlet is removed from" in apt("remove", "figlet") and now() == ["gnuplot"]
+    assert "Removed jq, sl, hello, cowsay and tree from" in shown and now() == ["gnuplot", "figlet"]
+    assert "Removed figlet from" in apt("remove", "figlet") and now() == ["gnuplot"]
 
 
 def test_nouns_show_their_state(monkeypatch, file, capsys, tmp_path):
@@ -509,9 +509,9 @@ def test_nouns_show_their_state(monkeypatch, file, capsys, tmp_path):
     (tmp_path / "touchpad").mkdir()
     (tmp_path / "touchpad" / f"{tools._label('/srv/site')}-20261227-101500.bundle").write_text("x")
     monkeypatch.setattr(cli.containers, "state", lambda name: {"backups": {"/srv/site": "x"}})
-    for noun, told in (("net", ["[x] internet", "100.64.0.0/10", "github.com"]), ("bundle", ["temurin-21-jdk", "Others that you can install", "libreoffice"]),
+    for noun, told in (("net", ["[x] internet", "100.64.0.0/10", "github.com"]), ("bundle", ["temurin-21-jdk", "Available bundles", "libreoffice"]),
                        ("apt", ["gnuplot"]), ("host-port", ["localhost:5432"]), ("port", ["none"]), ("folder", ["none", "Internal folders of “touchpad”", "shared/cache"]),
-                       ("agent", ["Claude Code"]), ("idle", ["without use", "stopped"]), ("memory", [f"is {settings.memory_text(settings.DEFAULTS['memory'])}", "stopped"]), ("backup", ["are off", "/srv/site", "-20261227-101500.bundle", "git clone"])):
+                       ("agent", ["Claude Code"]), ("idle", ["Idle limit of “touchpad”: 1 hour", "stopped"]), ("memory", [f"Memory limit of “touchpad”: {settings.memory_text(settings.DEFAULTS['memory'])}", "stopped"]), ("backup", ["“touchpad”: off", "/srv/site", "-20261227-101500.bundle", "git clone"])):
         cli.dispatch(["touchpad", noun])
         shown = capsys.readouterr().out
         assert all(part in shown for part in told), shown
@@ -672,40 +672,40 @@ def test_internet_off_is_really_off(net):
     values = settings.load("touchpad")
     assert "@site_" not in network.firewall(values["network"], []) and "server=" not in network.resolver(values["network"])
     shown = net("net", "internet", "off")
-    assert "can now reach: nothing." in shown and "net allowed add claude python java21 java25" in shown and "Still allowed" not in shown
+    assert "Reachable from “touchpad”: nothing\n" in shown and "net allowed add claude python java21 java25" in shown and "Still allowed" not in shown
     shown = net("net")
     assert "Always allowed: none" in shown and re.search(r"claude +Claude Code +api\.anthropic\.com\n +claude\.ai", shown) and "github.com" in shown
     assert "latex" not in shown  # it needs no sites
-    assert net("net", "allowed", "add", "claude") == "Claude Code's sites are now always allowed in “touchpad”.\n" and net.allowed() == CLAUDE
+    assert net("net", "allowed", "add", "claude") == "Always allowed in “touchpad”: Claude Code's sites\n" and net.allowed() == CLAUDE
     values = settings.load("touchpad")
     assert network.firewall(values["network"], []).count("@site_") == 4 and tools.closed_sites(values).keys() == {"python", "java21", "java25"}
     shown = net("net", "internet", "off")
-    assert "only 4 allowed sites." in shown and "Still allowed: api.anthropic.com, " in shown
+    assert "only 4 allowed sites\n" in shown and "Still allowed: api.anthropic.com, " in shown
     assert "for Claude Code" in net("net")
     shown = net("net", "internet", "on")
-    assert "can now reach: Internet." in shown and "Needed by" not in net("net") and net.allowed() == CLAUDE
+    assert "Reachable from “touchpad”: Internet\n" in shown and "Needed sites" not in net("net") and net.allowed() == CLAUDE
 
 
 def test_allowed_sites_by_name_of_a_bundle(net):
-    assert "Python's sites and example.com are now" in net("net", "allowed", "add", "python", "example.com")
+    assert "Always allowed in “touchpad”: Python's sites and example.com" in net("net", "allowed", "add", "python", "example.com")
     assert net.allowed() == ["pypi.org", "files.pythonhosted.org", "example.com"]
-    for words, told in ((["add", "python"], "Python's sites are already"), (["add", "latex"], "needs no sites"), (["add", "new.example", "example.com"], "already always allowed"),
-                        (["remove", "claude"], "Claude Code's sites aren't in the list"), (["remove", "example.com", "x.example"], "x.example isn't in the list"),
-                        (["remove", "www.example.com"], "example.com covers it, so remove that instead"), (["add", "nothing"], "too broad or incomplete")):
+    for words, told in ((["add", "python"], "Already always allowed: Python's sites"), (["add", "latex"], "No sites needed by LaTeX"), (["add", "new.example", "example.com"], "Already always allowed: example.com"),
+                        (["remove", "claude"], "Not in the allowed list: Claude Code's sites"), (["remove", "example.com", "x.example"], "Not in the allowed list: x.example"),
+                        (["remove", "www.example.com"], "Covered by example.com, remove that instead"), (["add", "nothing"], "Too broad or incomplete")):
         with pytest.raises(KrabiceError, match=told):
             net("net", "allowed", *words)
         assert net.allowed() == ["pypi.org", "files.pythonhosted.org", "example.com"]  # all or nothing
-    assert "pypi.org is no longer always allowed" in net("net", "allowed", "remove", "pypi.org")
+    assert "No longer always allowed in “touchpad”: pypi.org" in net("net", "allowed", "remove", "pypi.org")
     net("net", "allowed", "remove", "python", "example.com")
     assert net.allowed() == []
     # A wider entry keeps them open.
     net("net", "allowed", "add", "anthropic.com", "claude.ai")
-    assert "api.anthropic.com stays allowed, because anthropic.com covers it." in net("net", "allowed", "remove", "claude") and net.allowed() == ["anthropic.com"]
-    with pytest.raises(KrabiceError, match="anthropic.com covers them, so remove that instead"):
+    assert "Still allowed through anthropic.com: api.anthropic.com" in net("net", "allowed", "remove", "claude") and net.allowed() == ["anthropic.com"]
+    with pytest.raises(KrabiceError, match="Covered by anthropic.com, remove that instead"):
         net("net", "allowed", "remove", "claude")
     net("net", "blocked", "add", "claude.ai")
-    assert "claude.ai is also in the list of what is always blocked" in net("net", "allowed", "add", "claude")
-    with pytest.raises(KrabiceError, match="too broad"):
+    assert "Also in the blocked list, which wins: claude.ai" in net("net", "allowed", "add", "claude")
+    with pytest.raises(KrabiceError, match="Too broad"):
         net("net", "blocked", "add", "claude")
 
 
@@ -713,7 +713,7 @@ def test_blocked_name_and_open_connections(net):
     """The firewall doesn't know the addresses of a site that is only blocked by its name."""
     assert "restart" not in net("net", "blocked", "add", "a.example")  # off, so an open connection to it ends anyway
     net("net", "internet", "on")
-    assert "already connected to b.example stay connected" in net("net", "blocked", "add", "b.example", "1.2.3.4")
+    assert "Existing connections to b.example stay open" in net("net", "blocked", "add", "b.example", "1.2.3.4")
     assert "restart" not in net("net", "blocked", "add", "1.2.3.5")
 
 
@@ -723,7 +723,7 @@ def test_new_software_asks_for_its_sites(net, monkeypatch):
     shown = net("agent", "remove", "claude")
     assert "Still" not in shown
     shown = net("agent", "add", "claude", "--yes")
-    assert "can't reach api.anthropic.com" in shown and "net allowed add claude" in shown and net.allowed() == []
+    assert "blocked sites of Claude Code: api.anthropic.com" in shown and "net allowed add claude" in shown and net.allowed() == []
     monkeypatch.setattr(cli.Input, "interactive", True)
     monkeypatch.setattr(cli, "offer_sign_in", lambda *_: None)
     monkeypatch.setattr(cli.Input, "confirm", lambda given, question, *_: asked.append(question) or answer[0])
@@ -735,14 +735,14 @@ def test_new_software_asks_for_its_sites(net, monkeypatch):
     net("agent", "add", "claude")
     assert net.allowed() == CLAUDE
     net("agent", "remove", "claude")
-    assert asked[-1].startswith("Remove Claude Code's sites too?\nSites allowed in “touchpad” that are no longer needed: api.") and net.allowed() == []
+    assert asked[-1].startswith("Remove Claude Code's sites too?\nNo longer needed: api.") and net.allowed() == []
     # Java 25 still needs those of Java 21, so nobody asks.
     net("net", "allowed", "add", "java21")
     before = len(asked)
     net("bundle", "remove", "java21")
     assert len(asked) == before and "github.com" in net.allowed()
     monkeypatch.setattr(cli.Input, "tick", lambda given, question, options: [options.index("Python")])
-    assert "Needed by agents" in net("net", "internet", "off") and "pypi.org" in net.allowed()
+    assert "Needed sites, blocked" in net("net", "internet", "off") and "pypi.org" in net.allowed()
 
 
 def test_closed_sites_are_told_once(net, monkeypatch):
@@ -751,7 +751,7 @@ def test_closed_sites_are_told_once(net, monkeypatch):
         return containers.newly_closed("touchpad")
 
     first = told()
-    assert len(first) == 1 and "Claude Code, Python, Java 21 and Java 25 can't reach api.anthropic.com" in first[0] and told() == []
+    assert len(first) == 1 and "blocked sites of Claude Code, Python, Java 21 and Java 25: api.anthropic.com" in first[0] and told() == []
     load = bundles.load
 
     def newer(key):
@@ -759,7 +759,7 @@ def test_closed_sites_are_told_once(net, monkeypatch):
         return dataclasses.replace(bundle, sites=[*bundle.sites, "new.example"]) if key == "python" else bundle
 
     monkeypatch.setattr(bundles, "load", newer)
-    assert told() == ["The internet is off for “touchpad”, so Python can't reach new.example. Allow that with: krabice touchpad net allowed add python"] and told() == []
+    assert told() == ["Internet off for “touchpad”, blocked sites of Python: new.example. Allow with: krabice touchpad net allowed add python"] and told() == []
     net("net", "internet", "on")
     net.path.write_text(net.path.read_text().replace("internet = true", "internet = false"))
     assert len(told()) == 1
@@ -828,7 +828,7 @@ def test_the_folder_decides_what_is_an_agent(tmp_path, monkeypatch):
     write("agents", "no-login", "")
     write("bundles", "with-login", login)
     write("bundles", "claude", "packages = ['hello']")
-    for name, text in (("no-login", "needs a sign-in"), ("with-login", "needs a sign-in"), ("claude", "Rename one"), ("nothing", "The agents are")):
+    for name, text in (("no-login", "required for agents"), ("with-login", "required for agents"), ("claude", "Rename one"), ("nothing", "Unknown agent or bundle “nothing”")):
         with pytest.raises(KrabiceError, match=text):
             bundles.load(name)
 
@@ -853,7 +853,7 @@ def test_number_of_backups(tmp_path, monkeypatch):
     assert sorted(file.name for file in (tmp_path / "a").iterdir()) == [
         "one-aaaaaa-20261203-120000.bundle", "one-aaaaaa-20261204-120000.bundle", "t3-20261201-120000.tar.gz", "two-bbbbbb-20261201-120000.bundle"]
     for typed in ("0", "51", "x", "-1", ""):
-        with pytest.raises(KrabiceError, match="from 1 to 50"):
+        with pytest.raises(KrabiceError, match="Use 1 to 50"):
             cli.backup_count(typed)
     with pytest.raises(KrabiceError, match="backup_keep.*from 1 to 50"):
         settings.check({"backup_keep": 0}, "here")
@@ -872,12 +872,12 @@ def test_a_krabice_called_like_a_command(monkeypatch, capsys):
     assert ran == ["agents"] * 2 + ["website"] * 4
     with pytest.raises(KrabiceError, match="krabice agents sign-in"):
         cli.dispatch(["agents", "stop"])  # without the two dashes it is the command
-    with pytest.raises(KrabiceError, match="no krabice called “help”"):
+    with pytest.raises(KrabiceError, match="Unknown krabice “help”"):
         cli.dispatch(["--", "help", "stop"])
     cli.dispatch(["--", "agents", "stop", "--help"])
     assert capsys.readouterr().out.startswith("krabice <name> stop")
     common.data_folder("agents")  # its data can still be found
-    with pytest.raises(KrabiceError, match="is a command"):
+    with pytest.raises(KrabiceError, match="Reserved name"):
         cli.new_name("agents")
 
 
@@ -954,7 +954,7 @@ def test_rules_of_own_bundles(tmp_path, monkeypatch):
     assert [option for option in options("vpn") if option not in options()] == ["--device=/dev/net/tun", "/run/user:rw,mode=1777,size=64m"] and set(STRICT) < set(options("vpn"))
     file.write_text("[container]\nallow_systemd = true\n")  # without the other rules, it opens only the control groups
     assert [option for option in options("vpn") if option not in options()] == ["--security-opt=unmask=/sys/fs/cgroup", *SESSION[1::2], "/run/user:rw,mode=1777,size=64m"]
-    for text, told in (("privileged = true", "“privileged” is unknown"), ("add_tun_device = 'yes'", "true or false")):
+    for text, told in (("privileged = true", "unknown rule “privileged”"), ("add_tun_device = 'yes'", "true or false")):
         file.write_text(f"[container]\n{text}\n")
         with pytest.raises(KrabiceError, match=told):
             bundles.load("vpn")
@@ -1019,18 +1019,18 @@ def test_only_cudas_device_is_missing(computer):
 
 
 def test_nvidia_does_not_work(computer, monkeypatch):
-    with pytest.raises(KrabiceError, match="own driver doesn't run"):
+    with pytest.raises(KrabiceError, match="No running NVIDIA driver"):
         nvidia.prepare_devices()
     assert computer.ran == []
     computer(helper=False)
-    with pytest.raises(KrabiceError, match="nvidia-uvm is missing.*sudo apt install nvidia-modprobe"):
+    with pytest.raises(KrabiceError, match="Missing .*nvidia-uvm and.*sudo apt install nvidia-modprobe"):
         nvidia.prepare_devices()
     computer.place.joinpath("dev/nvidia-uvm").touch()
     nvidia.prepare_devices()  # without the helper, but it isn't needed
     computer.place.joinpath("dev/nvidia-uvm").unlink()
     computer(cards=())
     monkeypatch.setattr(nvidia.podman, "run", lambda *command, why: None)
-    with pytest.raises(KrabiceError, match="couldn't create .*nvidia-uvm. Restart"):
+    with pytest.raises(KrabiceError, match="Couldn't create .*nvidia-uvm. Restart"):
         nvidia.prepare_devices()
 
 
@@ -1073,13 +1073,13 @@ def test_files_of_the_nvidia_driver(computer, folder):
 
 
 def test_nvidia_driver_without_its_files(computer):
-    with pytest.raises(KrabiceError, match="own driver doesn't run"):
+    with pytest.raises(KrabiceError, match="No running NVIDIA driver"):
         nvidia.driver_files()
     computer()
-    with pytest.raises(KrabiceError, match="library for CUDA isn't installed.*libcuda1"):
+    with pytest.raises(KrabiceError, match="Missing CUDA library.*libcuda1"):
         nvidia.driver_files()
     computer(cards=(), libraries=[("libcuda.so.1", "libc6,x86-64", LIB, "libcuda.so.600.1")])
-    with pytest.raises(KrabiceError, match="595.104.02 runs, but .* another version.*restart of the computer"):
+    with pytest.raises(KrabiceError, match="CUDA library doesn't match .* 595.104.02.*Restart the computer"):
         nvidia.driver_files()
 
 
@@ -1120,8 +1120,8 @@ def test_nvidia_driver_in_a_krabice(computer, cuda, monkeypatch, tmp_path):
     assert asked[-1] == [folder for folder in asked[0] if folder not in libraries]
     with monkeypatch.context() as patch:  # the bundle is new in the settings, so there is nothing to keep, and the owner hears why
         patch.setattr(containers, "state", lambda name: {"driver_places": ["other/libcuda.so.1"]})
-        assert "restart of the computer" in containers.connect_folders("touchpad", cuda)[0] and kept[-1] == []
-    with pytest.raises(KrabiceError, match="restart of the computer.*\n  To use “touchpad” without the graphics card: krabice touchpad bundle remove cuda"):
+        assert "Restart the computer" in containers.connect_folders("touchpad", cuda)[0] and kept[-1] == []
+    with pytest.raises(KrabiceError, match="Restart the computer.*\n  Without the graphics card: krabice touchpad bundle remove cuda"):
         containers._prepare_nvidia("touchpad", cuda)
     # the options never depend on the driver's files, so an update needs no new container
     assert not any("libcuda" in option for option in containers.container_options("touchpad", cuda))
@@ -1163,7 +1163,7 @@ def test_old_places_of_the_nvidia_driver_go(places):
 def test_nothing_is_deleted_while_something_is_mounted(places, monkeypatch, seen_by):
     with monkeypatch.context() as patch:
         patch.setattr(containers.mounts, "mounted", lambda below: [{"path": f"{below}/android"}] * (seen_by == "computer"))
-        assert places(still_mounted=["x couldn't be disconnected."] * (seen_by == "podman")) == places.before
+        assert places(still_mounted=["Couldn't disconnect x"] * (seen_by == "podman")) == places.before
     assert containers.state("touchpad")["driver_places"] == ["cuda/libcuda.so.1", "cuda/old.so.1"]  # the next start tries again
     assert places() == places.before - {"cuda/old.so.1", "cuda/libcuda.so.1"}
 
@@ -1181,7 +1181,7 @@ def test_only_empty_files_and_no_links_are_deleted(places):
 
 def test_the_nvidia_driver_needs_its_own_folder(cuda):
     cuda.file.write_text("mount_nvidia_driver = true\nshared = 'read'\n")
-    with pytest.raises(KrabiceError, match="leave out “shared”"):
+    with pytest.raises(KrabiceError, match="can't be combined with “shared”"):
         bundles.load("cuda")
     cuda.file.write_text("mount_nvidia_driver = 'yes'\n")
     with pytest.raises(KrabiceError, match="true or false"):
@@ -1189,19 +1189,19 @@ def test_the_nvidia_driver_needs_its_own_folder(cuda):
 
 
 @pytest.mark.parametrize("rules, told", [
-    ({"add_nvidia_devices"}, "less protected against vulnerabilities in NVIDIA's driver.\n"),
-    ({"add_tun_device"}, "less protected against kernel vulnerabilities.\n"),
+    ({"add_nvidia_devices"}, "Less protection against vulnerabilities in NVIDIA's driver.\n"),
+    ({"add_tun_device"}, "Less protection against kernel vulnerabilities.\n"),
     ({"add_tun_device", "add_nvidia_devices"}, "against kernel vulnerabilities and vulnerabilities in NVIDIA's driver.\n"),
 ])
 def test_the_question_names_the_danger(rules, told):
     bundle = bundles.Bundle("x", Path("/x/bundles/x"), "X", container=dict.fromkeys(rules, True))
-    with pytest.raises(KrabiceError, match="The bundle X loosens .*\\nThe krabice remains safe") as asked:
+    with pytest.raises(KrabiceError, match="The bundle X loosens .*\\nLess protection against") as asked:
         cli.allow_rules([bundle], cli.Input([]), "Install it?")
     assert told in str(asked.value)
 
 
 def test_a_missing_graphics_card_is_told_before_any_question(computer):
-    with pytest.raises(KrabiceError, match="^NVIDIA's own driver doesn't run"):
+    with pytest.raises(KrabiceError, match="^No running NVIDIA driver"):
         cli.allow_bundle(bundles.load("nvidia"), cli.Input([]))
 
 
@@ -1240,7 +1240,7 @@ def test_rules_need_an_agreement(monkeypatch, file, tmp_path):
     monkeypatch.setattr(containers, "sync_all", lambda: [])
     monkeypatch.setattr(containers.podman, "inspect", lambda name: None)
     monkeypatch.setattr(containers, "open_krabice", lambda name, sign_in=False, link=True: ("", []))
-    with pytest.raises(KrabiceError, match="less protected against kernel vulnerabilities"):
+    with pytest.raises(KrabiceError, match="Less protection against kernel vulnerabilities"):
         cli.dispatch(["touchpad", "bundle", "install", "podman"])
     assert "podman" not in settings.load("touchpad")["software"]["bundles"] and not containers.new_rules("touchpad")
     cli.dispatch(["touchpad", "bundle", "install", "podman", "--yes"])
@@ -1249,9 +1249,9 @@ def test_rules_need_an_agreement(monkeypatch, file, tmp_path):
     assert not containers.state("touchpad").get("container_rules")
     # now the settings file is edited by hand
     containers.set_option("touchpad", "software.bundles", ["podman"])
-    with pytest.raises(KrabiceError, match="haven't agreed"):
+    with pytest.raises(KrabiceError, match="not confirmed yet"):
         containers.prepare("touchpad", settings.load("touchpad"))
-    with pytest.raises(KrabiceError, match="haven't agreed"):
+    with pytest.raises(KrabiceError, match="Allow it for “touchpad”"):
         cli.dispatch(["touchpad", "start"])
     cli.dispatch(["touchpad", "start", "--yes"])
     assert containers.new_rules("touchpad") == set()
@@ -1335,7 +1335,7 @@ def test_time_zone_that_a_krabice_does_not_know(monkeypatch):
     monkeypatch.setattr(containers, "execute", lambda *_, **__: subprocess.CompletedProcess([], code))
     assert containers._zone_variable("touchpad", "Asia/Tokyo") == ("export TZ=Asia/Tokyo\n", [])
     code = 1
-    for zone, told in (("Asia/Tokyo", "doesn't know"), ("", "isn't clear")):
+    for zone, told in (("Asia/Tokyo", "Unknown time zone Asia/Tokyo"), ("", "Unknown time zone of this computer")):
         variable, warnings = containers._zone_variable("touchpad", zone)
         assert not variable and told in warnings[0] and "UTC" in warnings[0]
 
@@ -1353,7 +1353,7 @@ def test_flight_while_a_krabice_runs(tmp_path, monkeypatch):
     assert not containers.sync_all()
     zone = "Asia/Tokyo"
     assert not containers.sync_all(ends="touchpad")  # it restarts now, and if not, the next command says it
-    assert "Asia/Tokyo now" in containers.sync_all()[0]
+    assert "Time zone changed to Asia/Tokyo" in containers.sync_all()[0]
     assert not containers.sync_all()  # once is enough
     zone = "Europe/Prague"
     assert not containers.sync_all()  # back home
@@ -1421,9 +1421,9 @@ def test_copy_with_a_closed_folder_stays_whole(copies, parent, mode, capsys):
     before = sorted(copies.rglob("*"))
     cli.dispatch(["touchpad", "clean", "--yes"])
     shown = capsys.readouterr().out
-    assert "Kept T3's copy “agent”" in shown and "Deleted" not in shown
+    assert "Kept project copy “agent”" in shown and "Deleted" not in shown
     if (parent, mode) == (".", 0o555):
-        assert "aren't committed" in shown  # Git itself sees that one
+        assert "uncommitted changes" in shown  # Git itself sees that one
     else:
         assert "pgdata/" in shown and f"  chmod -R u+rwX {data}\n" in shown and "podman unshare" not in shown
         subprocess.run(["chmod", "-R", "u+rwX", data], check=True)  # what it says helps
@@ -1432,7 +1432,7 @@ def test_copy_with_a_closed_folder_stays_whole(copies, parent, mode, capsys):
     # also if the owner agreed to lose everything
     left = containers.branches("touchpad", {str(copies): ["ignored/", "pgdata/"]})
     assert not left["removed"] and sorted(copies.rglob("*")) == before and (copies / "file").exists()
-    with pytest.raises(KrabiceError, match="(?s)Delete the krabice.*will be lost.*pgdata/.*Nothing was changed"):
+    with pytest.raises(KrabiceError, match="(?s)Delete “touchpad”.*will be lost.*pgdata/.*Nothing changed"):
         cli.dispatch(["touchpad", "delete"])  # nobody is there to answer
 
 
@@ -1442,7 +1442,7 @@ def test_copy_without_closed_folders_is_deleted(copies, capsys):
     assert containers.branches("touchpad")["left"][0]["closed"] == []
     (copies / "ignored/link").unlink()
     cli.dispatch(["touchpad", "clean", "--yes"])
-    assert "Deleted T3's copy “agent”" in capsys.readouterr().out and not copies.exists()
+    assert "Deleted project copy “agent”" in capsys.readouterr().out and not copies.exists()
 
 
 def test_command_for_a_folder_of_a_container():
@@ -1460,7 +1460,7 @@ def test_half_deleted_copy_is_not_called_kept(copies, tmp_path, monkeypatch, cap
     monkeypatch.setattr(containers, "HERE", tmp_path)
     cli.dispatch(["touchpad", "clean", "--yes"])
     shown = capsys.readouterr().out
-    assert "only a part of T3's copy" in shown and "Kept" not in shown
+    assert "Only partly deleted project copy" in shown and "Kept" not in shown
 
 
 @pytest.mark.parametrize("before, now, less", [
@@ -1480,7 +1480,7 @@ def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, o
 
     def idle(*_):
         if broken:
-            raise KrabiceError("The idle time couldn't be set.")
+            raise KrabiceError("Couldn't set the idle time")
 
     monkeypatch.setattr(containers, "HOME", own_home)
     for name, value in {"running_note": lambda name: note, "_remember_running": lambda name, **new: note.update(new), "connect_folders": lambda *_: [],
@@ -1494,7 +1494,7 @@ def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, o
         return " ".join(containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}}))
 
     assert not told(("code", "write"))
-    assert "already use ~/code/touchpad keep their old access" in told(("code", "write"), ("code/touchpad", "read"))
+    assert "keep their old access to ~/code/touchpad" in told(("code", "write"), ("code/touchpad", "read"))
     assert not told(("code", "write"), ("code/touchpad", "read"))  # once
     worked = note["applied"]
     broken.append(True)
@@ -1502,7 +1502,7 @@ def test_less_access_to_a_folder_needs_a_restart_to_be_sure(monkeypatch, file, o
         told()
     assert note["applied"] not in ("", worked)  # so also going back to the old settings applies them again
     broken.clear()
-    assert "~/code and ~/code/touchpad keep" in told()  # not lost with the error
+    assert "keep their old access to ~/code and ~/code/touchpad" in told()  # not lost with the error
     assert not told()
 
 
@@ -1518,14 +1518,16 @@ def test_folder_outside_the_home_changes_with_a_restart(one, file, tmp_path, run
         cli.dispatch(["touchpad", "folder", *map(str, words)])
         return capsys.readouterr().out
 
-    assert ("will be in “touchpad”, read-only, after a restart" in told("add", place, "--read-only")) == running
-    assert "is no longer in “touchpad”" in told("remove", place)  # it never was in there
+    assert ("to “touchpad” (read-only), active after a restart" in told("add", place, "--read-only")) == running
+    assert "from “touchpad”\n" in told("remove", place)  # it never was in there
     monkeypatch.setattr(containers, "running_note", lambda name: {"first_folders": {str(place): False}})
     told("add", place)
-    assert ("That applies after a restart" in told("remove", place)) == running
-    assert "is now in “touchpad”, writable." in told("add", place)  # it still is
+    assert ("active after a restart" in told("remove", place)) == running
+    assert "to “touchpad” (writable)\n" in told("add", place)  # it still is
     told("remove", place)
-    assert "is now in “touchpad”, writable." in told("add", own_home / "code") and "is no longer in" in told("remove", own_home / "code")
+    assert told("add", own_home / "code") == "Added ~/code to “touchpad” (writable)\n"
+    assert told("add", own_home / "code", "--read-only") == "Made ~/code read-only in “touchpad”\n"
+    assert told("remove", own_home / "code") == "Removed ~/code from “touchpad”\n"
     note = {"applied": "x", "folders": {str(place): False, str(own_home / "code"): False}, "first_folders": {str(place): False}}
     for name, value in {"running_note": lambda name: note, "_remember_running": lambda name, **new: None, "connect_folders": lambda *_: [],
                         "_set_idle": lambda *_: None, "_memory": lambda info: 0, "_set_memory": lambda *_: None, "_sync_ports": lambda *_: [],
@@ -1533,8 +1535,8 @@ def test_folder_outside_the_home_changes_with_a_restart(one, file, tmp_path, run
         monkeypatch.setattr(containers, name, value)
     monkeypatch.setattr(tools, "set_network", lambda *_: None)
     fixed, others = containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}})
-    assert "all programs keep" in fixed and str(place) in fixed and "~/code" not in fixed
-    assert "that already use ~/code keep" in others and str(place) not in others
+    assert "stays until a restart" in fixed and str(place) in fixed and "~/code" not in fixed
+    assert "keep their old access to ~/code." in others and str(place) not in others
     note["first_folders"] = {}  # added and removed again without a restart
     assert str(place) not in " ".join(containers._sync("touchpad", settings.load("touchpad"), {"State": {"Pid": 1}}))
 
@@ -1646,7 +1648,7 @@ def test_warning_after_a_blocked_name(monkeypatch, file, capsys):
     for words, warned in ((["blocked", "add", "example.com"], True), (["blocked", "add", "1.1.1.0/24"], False),
                           (["blocked", "remove", "example.com"], False), (["allowed", "add", "example.org"], False)):
         cli.dispatch(["touchpad", "net", *words])
-        assert ("This block may be bypassed" in capsys.readouterr().out) == warned, words
+        assert ("Blocks by name can be bypassed" in capsys.readouterr().out) == warned, words
 
 
 def test_warning_after_signing_out(monkeypatch, tmp_path, capsys):
@@ -1657,7 +1659,7 @@ def test_warning_after_signing_out(monkeypatch, tmp_path, capsys):
     token.write_text("x")
     cli.dispatch(["agents", "sign-out", "claude", "--yes"])
     shown = capsys.readouterr().out
-    assert "has forgotten the sign-in" in shown and "The token isn't revoked" in shown and not token.exists()
+    assert "Signed out of " in shown and "The token is still valid" in shown and not token.exists()
 
 
 VISIT = cli.Input.visit  # the real one, because `one` replaces it
@@ -1700,7 +1702,7 @@ def test_a_running_krabice_always_opens(one, text, monkeypatch, capsys):
     if text is not None:
         one.bundle(text)
     cli.dispatch(["touchpad", "open"])
-    assert one.done == ["page"] and ("stay in use" in capsys.readouterr().out) == (text is None or "unknown" in text)
+    assert one.done == ["page"] and ("still in use" in capsys.readouterr().out) == (text is None or "unknown" in text)
 
 
 def test_only_a_plain_open_starts_the_browser(one, monkeypatch, capsys):
@@ -1721,21 +1723,21 @@ def test_looser_rules_are_asked_for_when_it_has_to_start(one, monkeypatch):
     one.running = False
     monkeypatch.setattr(containers, "start", lambda name, values: one.done.append("start"))
     for command in ("open", "start", "restart"):
-        with pytest.raises(KrabiceError, match="You haven't agreed"):
+        with pytest.raises(KrabiceError, match="Allow it for “touchpad”"):
             cli.dispatch(["touchpad", command])
     assert not one.done
     cli.dispatch(["touchpad", "open", "--yes"])
     assert one.done == ["start", "page"]
     one.running, one.done = True, []
     one.bundle("[container]\nunmask_proc_and_sys = true\n")
-    with pytest.raises(KrabiceError, match="You haven't agreed"):
+    with pytest.raises(KrabiceError, match="Allow it for “touchpad”"):
         cli.dispatch(["touchpad", "restart"])  # this one makes a new container
     assert not one.done
 
 
 @pytest.mark.parametrize("text, told", [
-    ("[container]\nadd_tun_device = true\n", "haven't agreed"), ("nonsense = 1\n", "nonsense"), (None, "no agent or bundle"),
-    ("[folder]\nplaces = []\n", "needs a folder"), ("", ""),
+    ("[container]\nadd_tun_device = true\n", "not confirmed yet"), ("nonsense = 1\n", "nonsense"), (None, "Unknown agent or bundle"),
+    ("[folder]\nplaces = []\n", "Missing folder"), ("", ""),
 ])
 @pytest.mark.parametrize("running", [True, False])
 def test_update_checks_before_it_stops(one, text, told, running, monkeypatch):
@@ -1750,7 +1752,7 @@ def test_update_checks_before_it_stops(one, text, told, running, monkeypatch):
         return
     with pytest.raises(KrabiceError, match=told) as error:
         update.update_one("touchpad", "base")
-    assert not one.done and "stopped now" not in str(error.value)
+    assert not one.done and "Stopped. Start with" not in str(error.value)
 
 
 @pytest.mark.parametrize("command", ["update", "restart"])
@@ -1762,7 +1764,7 @@ def test_the_nvidia_driver_is_checked_before_a_krabice_stops(one, computer, monk
         monkeypatch.setattr(containers, name, value)
     one.bundle("mount_nvidia_driver = true\n[container]\nadd_nvidia_devices = true\n")
     computer(libraries=[("libcuda.so.1", "libc6,x86-64", LIB, "libcuda.so.600.1")])
-    with pytest.raises(KrabiceError, match="restart of the computer.*\\n.*krabice touchpad bundle remove vpn"):
+    with pytest.raises(KrabiceError, match="Restart the computer.*\\n.*krabice touchpad bundle remove vpn"):
         update.update_one("touchpad", "base") if command == "update" else cli.dispatch(["touchpad", "restart", "--yes"])
     assert not one.done
 
@@ -1777,7 +1779,7 @@ def test_failed_update_says_that_the_krabice_is_off(one, running, monkeypatch):
     one.bundle("")
     with pytest.raises(KrabiceError, match="T3 didn't start") as error:
         update.update_one("touchpad", "base")
-    assert ("It is stopped now. Start it with: krabice touchpad start" in str(error.value)) == running
+    assert ("Stopped. Start with: krabice touchpad start" in str(error.value)) == running
 
 
 @pytest.mark.parametrize("more", ["", "packages = ['hello']\n"])
@@ -1870,8 +1872,8 @@ def test_question_after_an_update_that_loosens_more(one, monkeypatch):
 
 @pytest.mark.parametrize("printed, told", [
     ("STEP 12\nT3 Code 2.0.0 didn't start properly. It ended by itself.\nport 1 is in use\nT3 Code 2.0.0 couldn't be installed.\nError: building at STEP\n",
-     "The base couldn't be built:\n  T3 Code 2.0.0 didn't start properly. It ended by itself.\n  port 1 is in use\n  Details: "),
-    ("STEP 1\nError: no route\n", "The base couldn't be built:\n  Error: no route\n  Often it is the internet connection. Details: "),
+     "Couldn't build the base:\n  T3 Code 2.0.0 didn't start properly. It ended by itself.\n  port 1 is in use\n  Details: "),
+    ("STEP 1\nError: no route\n", "Couldn't build the base:\n  Error: no route\n  Check the internet connection. Details: "),
 ])
 def test_why_the_base_could_not_be_built(printed, told, tmp_path, monkeypatch):
     for name, value in {"DATA": tmp_path, "_bases": lambda label: [], "_known_t3": lambda bases: [], "watch": lambda *_, **__: (1, printed)}.items():
@@ -1931,17 +1933,17 @@ def test_restart_checks_before_it_stops(one, monkeypatch):
     problems = {}
 
     def fails(*_, **__):
-        raise KrabiceError("The base couldn't be built.")
+        raise KrabiceError("Couldn't build the base")
 
     with monkeypatch.context() as patch:  # the first restart after an update of krabice, without the internet
         patch.setattr(containers.podman, "base_image", fails)
-        with pytest.raises(KrabiceError, match="base couldn't be built"):
+        with pytest.raises(KrabiceError, match="Couldn't build the base"):
             cli.dispatch(["touchpad", "restart", "--yes"])
         assert not one.done
     cli.dispatch(["touchpad", "restart", "--yes"])
     assert one.done == ["stop", "open"]
     monkeypatch.setattr(containers, "open_krabice", fails)
-    with pytest.raises(KrabiceError, match="is stopped now. Start it with: krabice touchpad start"):
+    with pytest.raises(KrabiceError, match="is stopped. Start with: krabice touchpad start"):
         cli.dispatch(["touchpad", "restart", "--yes"])
 
 
@@ -1968,7 +1970,7 @@ def test_broken_settings_are_told_once(one, file, tmp_path, monkeypatch, capsys)
     file(good.replace("internet = true", 'internet = "yes"'))
     cli.dispatch(["touchpad", "open"])
     told = capsys.readouterr().out
-    assert told.count("true or false") == 1 and told.count("last working settings stay in use") == 1 and one.done == ["page"]
+    assert told.count("true or false") == 1 and told.count("Last working settings still in use") == 1 and one.done == ["page"]
 
 
 def test_notes_that_a_restart_takes_care_of(monkeypatch, tmp_path):

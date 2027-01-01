@@ -132,7 +132,7 @@ def changed(database): raise sqlite3.OperationalError("no such column: status")
 containers.krabice_idle.check = changed
 try: update.update_one({name!r}, podman.base_image())
 except containers.KrabiceError as error: print(error)""")
-    assert "can't read yet: no such column" in done.stdout, done.stdout + done.stderr
+    assert "Unsupported data format of the new T3: no such column" in done.stdout, done.stdout + done.stderr
     assert json.loads(run("podman", "container", "inspect", f"krabice-{name}").stdout)[0]["Id"] == before
     world.krabice(name, "open")
     assert answers(world, name)
@@ -162,8 +162,8 @@ def test_update(world, name, foreign):
     world.krabice("update", ok=False)  # asks first, because a krabice runs
     text = run("python3", "-B", world.source / "bin/krabice", "update", "--yes", env=world.env, timeout=170)
     assert text.returncode == 0, text.stdout + text.stderr
-    assert re.search(r"^T3 Code \d+\.\d+\.\d+ is installed\.$", text.stdout, re.M)
-    assert f"“{name}” is updated." in text.stdout and f"“{never}” was never opened" in text.stdout
+    assert re.search(r"^Installed T3 Code \d+\.\d+\.\d+$", text.stdout, re.M)
+    assert f"Updated “{name}”" in text.stdout and f"“{never}” never opened" in text.stdout
     assert image(name) != old and answers(world, name)
     assert world.agent(name, "cat /opt/krabice/agent/version").stdout == "second\n"
     assert foreign.state() == before

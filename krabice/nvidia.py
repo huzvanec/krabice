@@ -15,8 +15,7 @@ LIBRARIES = Path("/etc/ld.so.cache")  # the system's list of libraries
 CONTROL = 255  # the number of nvidiactl
 # Libraries for pictures on a screen. A krabice has no screen.
 GRAPHICS = re.compile(r"GL|-(egl|gl|tls|rtcore|ngx|wayland|vulkan|present|gtk|fbc|vksc|xcfg)|vdpau|optix")
-NOT_RUNNING = ("NVIDIA's own driver doesn't run on this computer, or it finds no graphics card. The driver “nouveau” "
-               "isn't enough. Check it with: nvidia-smi")
+NOT_RUNNING = ("No running NVIDIA driver or no graphics card. “nouveau” isn't supported. Check with: nvidia-smi")
 
 
 def _cards() -> list[int]:
@@ -46,9 +45,9 @@ def prepare_devices() -> None:
         podman.run("nvidia-modprobe", "-u", "-c", "0", why="Load the CUDA part of the NVIDIA driver and create its device")
     if left := missing():
         if not helper:
-            raise KrabiceError(f"{listed(left)} {'is' if len(left) == 1 else 'are'} missing, and so is the program that creates "
-                               "such devices. Install it with: sudo apt install nvidia-modprobe\n  It is in Debian's section “contrib”.")
-        raise KrabiceError(f"NVIDIA's helper couldn't create {listed(left)}. Restart the computer and try again.")
+            raise KrabiceError(f"Missing {listed(left)} and the program that creates such devices. "
+                               "Install from Debian's section “contrib” with: sudo apt install nvidia-modprobe")
+        raise KrabiceError(f"Couldn't create {listed(left)}. Restart the computer and try again.")
 
 
 def driver_files() -> dict[str, Path]:
@@ -58,7 +57,7 @@ def driver_files() -> dict[str, Path]:
         raise KrabiceError(NOT_RUNNING)
     version, found, other = VERSION.read_text().strip(), {}, False
     known = podman.run("ldconfig", "-p", why=f"Find the libraries of the NVIDIA driver {version}",
-                       check="The system's list of libraries couldn't be read.").stdout
+                       check="Couldn't read the system's list of libraries").stdout
     for name, kind, path in re.findall(r"^\s*(\S+) \(([^)]*)\) => (.+)$", known, re.M):
         if "x86-64" not in kind or name.endswith(".so") or GRAPHICS.search(name):
             continue
@@ -69,9 +68,8 @@ def driver_files() -> dict[str, Path]:
             other = True
     if "libcuda.so.1" not in found:
         if other:
-            raise KrabiceError(f"NVIDIA's driver {version} runs, but its library for CUDA has another version. Usually the driver "
-                               "was updated, and works again after a restart of the computer.")
-        raise KrabiceError("NVIDIA's driver runs, but its library for CUDA isn't installed. In Debian it is the package libcuda1.")
+            raise KrabiceError(f"CUDA library doesn't match the running NVIDIA driver {version}, usually after an update. Restart the computer.")
+        raise KrabiceError("Missing CUDA library of the NVIDIA driver. Debian package: libcuda1")
     found["libcuda.so"] = found["libcuda.so.1"]  # meant for compilers, but many programs ask for this name
     if program := shutil.which("nvidia-smi", path=podman.PATH):
         found["nvidia-smi"] = Path(program).resolve()

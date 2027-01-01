@@ -39,12 +39,12 @@ def run(*command, why: str, stdin: str | None = None, check: str | None = None, 
             timeout=timeout, env=environment, cwd=START_FOLDER,
         )
     except FileNotFoundError:
-        raise KrabiceError(f"The program “{command[0]}” is missing. Run “krabice setup” to see what to install.") from None
+        raise KrabiceError(f"Missing program “{command[0]}”. Check with: krabice setup") from None
     except subprocess.TimeoutExpired:
-        raise KrabiceError(f"{check or 'A command'} It took longer than {timeout} seconds.") from None
+        raise KrabiceError(f"{(check or 'Command failed').rstrip('.')}. Timed out after {timeout} seconds.") from None
     if check and result.returncode:
         lines = [line for line in result.stderr.strip().splitlines() if line.strip()]
-        raise KrabiceError(f"{check}\n  {lines[-1] if lines else 'No reason was given.'}")
+        raise KrabiceError(f"{check}\n  {lines[-1] if lines else 'No reason given'}")
     return result
 
 
@@ -64,19 +64,19 @@ def inspect(name: str, why: str = "") -> dict | None:
     if result.returncode:
         if "no such container" in result.stderr.lower():
             return None
-        raise KrabiceError(f"Podman doesn't answer:\n  {result.stderr.strip()}\n  Run “krabice setup” to check it.")
+        raise KrabiceError(f"No answer from Podman:\n  {result.stderr.strip()}\n  Check with: krabice setup")
     found = json.loads(result.stdout)[0]
     if found["Config"]["Labels"].get("krabice.name") != name:
         raise KrabiceError(
-            f"A container called {container(name)} exists already, but krabice didn't create it. "
-            "Rename or remove it, or choose another name for the krabice."
+            f"Container {container(name)} already exists, not created by krabice. "
+            "Rename or remove it, or choose another name."
         )
     return found
 
 
 def inspect_any(name: str) -> dict:
     return json.loads(run("podman", "container", "inspect", container(name), why=f"Find the network of “{name}”",
-                          check="The container is gone.").stdout)[0]
+                          check="Container not found").stdout)[0]
 
 
 def leftover(name: str, half: str, why: str) -> bool:
@@ -106,7 +106,7 @@ def execute(name: str, *command, why: str, stdin: str | None = None, root: bool 
 def in_podman(program: Path, request: dict, why: str):
     """Run one of krabice's helper files where Podman keeps its mounts."""
     result = run("podman", "unshare", sys.executable, "-I", program, stdin=json.dumps(request),
-                 why=f"{why} (input: list of folders)", check="The krabice's folders couldn't be changed.")
+                 why=f"{why} (input: list of folders)", check="Couldn't change the krabice's folders")
     answer = json.loads(result.stdout)
     for line in answer["done"]:
         show("", f"> {line}")
@@ -131,7 +131,7 @@ def base_image() -> str:
 def _bases(label: str) -> list[str]:
     """The bases with this label, oldest first."""
     result = run("podman", "images", "--filter", f"label={label}", "--format", "json",
-                 why="List the bases for krabice", check="Podman can't list its images.")
+                 why="List the bases for krabice", check="Couldn't list Podman's images")
     return sorted((tag for image in json.loads(result.stdout or "[]") for tag in image.get("Names") or []
                    if tag.startswith("localhost/krabice:")), key=_age)
 
@@ -177,7 +177,7 @@ def remove_old_bases() -> list[str]:
 
 def _build_base(*options: str, tell=None) -> str:
     if shutil.disk_usage(DATA if DATA.exists() else Path.home()).free < 4 * 10**9:
-        raise KrabiceError("Building the base needs about 4 GB of free disk space. Free some space and try again.")
+        raise KrabiceError("Not enough disk space for the base. About 4 GB needed.")
     bases = _bases("krabice.recipe")
     tag = _next_tag(f"localhost/krabice:{date.today():%Y%m%d}", bases)
     code, output = watch("Building the shared Debian base", [
@@ -188,11 +188,13 @@ def _build_base(*options: str, tell=None) -> str:
         write_file(log, output, "Save the output of the build")
         # install-t3 says why T3 doesn't work, up to the error of Podman itself
         if told := re.search(r"^T3 Code [\d.]+ didn't start properly.*?(?=\nT3 Code |\nError: |\Z)", output, re.M | re.S):
-            raise KrabiceError("The base couldn't be built:\n  " + told[0].replace("\n", "\n  ") + f"\n  Details: {short(log)}")
-        last = (output.splitlines() or ["No reason was given."])[-1]
-        raise KrabiceError(f"The base couldn't be built:\n  {last}\n  Often it is the internet connection. Details: {short(log)}")
-    if tell and (about := [line for line in output.splitlines() if re.match(r"T3 Code [\d.]+ (is installed|doesn't work)", line)]):
-        tell(about[-1])
+            raise KrabiceError("Couldn't build the base:\n  " + told[0].replace("\n", "\n  ") + f"\n  Details: {short(log)}")
+        last = (output.splitlines() or ["No reason given"])[-1]
+        raise KrabiceError(f"Couldn't build the base:\n  {last}\n  Check the internet connection. Details: {short(log)}")
+    # The words of install-t3. They stay as they are, because every change in the image folder gives all krabice a new container.
+    if tell and (about := re.findall(r"^T3 Code ([\d.]+) (?:is installed|doesn't work with this krabice yet, so ([\d.]+) stays)\.$", output, re.M)):
+        newest, kept = about[-1]
+        tell(f"T3 Code {newest} not supported yet, kept {kept}" if kept else f"Installed T3 Code {newest}")
     remove_old_bases()
     return tag
 

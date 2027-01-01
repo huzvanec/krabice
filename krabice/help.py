@@ -39,77 +39,76 @@ About one command:       krabice help <command>
 Yes to every question:   --yes"""
 
 GENERAL = {
-    "": Command([""], "Opens the screen with all krabice."),
+    "": Command([""], "Open the screen with all krabice."),
     "new": Command(
-        ["new [name] [folder]"], "Creates a krabice. It asks for what is missing, and every question has a suggestion.",
+        ["new [name] [folder]"], "Create a krabice. Asks for missing values, with suggestions.",
         [("new website ~/code/website", "")]),
-    "list": Command(["list"], "Shows all krabice with their status, memory, disk space and address."),
+    "list": Command(["list"], "List all krabice with status, memory, disk space and address."),
     "update": Command(
         ["update [--keep-old]"],
-        "Gets the newest Debian packages, agents and tools, and recreates every krabice with them. Conversations and home folders "
-        "stay. Changes made in a root shell are lost. With --keep-old, the old version stays on the disk."),
-    "setup": Command(["setup"], "Checks whether this computer has everything krabice needs, and signs in to agents."),
+        "Update Debian packages, agents and tools, and recreate every krabice. Conversations and home folders stay, changes from a "
+        "root shell are lost. --keep-old keeps the old version on the disk."),
+    "setup": Command(["setup"], "Check the requirements of krabice and sign in to agents."),
     "agents": Command(
-        ["agents", "agents sign-in <agent>", "agents sign-out <agent>"], "Your sign-ins, which count for all krabice.",
+        ["agents", "agents sign-in <agent>", "agents sign-out <agent>"], "List or change sign-ins. Shared by all krabice.",
         [("agents sign-in claude", "")]),
-    "help": Command(["help [command]"], "Shows all commands, or explains one. --help after a command does the same."),
+    "help": Command(["help [command]"], "Show all commands, or help for one. Same as --help after a command."),
 }
 
 ONE = {
-    "": Command(["<name>"], "Opens the screen for one krabice."),
+    "": Command(["<name>"], "Open the screen of one krabice."),
     "open": Command(
         ["<name> open [--sign-in]"],
-        "Starts the krabice if needed, and opens T3 in your browser. --sign-in opens no browser, and gives a new sign-in link for one of your choice."),
-    "start": Command(["<name> start"], "Starts it without opening a browser."),
-    "stop": Command(["<name> stop"], "Stops it and frees its memory. Conversations and files stay."),
+        "Start if needed and open T3 in your browser. --sign-in gives a sign-in link for another browser instead."),
+    "start": Command(["<name> start"], "Start without opening a browser."),
+    "stop": Command(["<name> stop"], "Stop and free the memory. Conversations and files stay."),
     "restart": Command(
-        ["<name> restart"], "Stops and starts it. If a changed setting needs a new container, it says so and asks first."),
-    "shell": Command(["<name> shell"], "Opens a root shell inside. What you install there is lost when the krabice is recreated."),
-    "edit": Command(["<name> edit"], "Opens its settings file in $EDITOR, then checks and applies your changes."),
+        ["<name> restart"], "Stop and start again. Asks before creating a new container."),
+    "shell": Command(["<name> shell"], "Open a root shell inside. Software installed there is lost when the krabice is recreated."),
+    "edit": Command(["<name> edit"], "Edit the settings file in $EDITOR, then check and apply it."),
     "clean": Command(
-        ["<name> clean"], "Deletes T3's copies of your project whose work is merged. Copies with uncommitted changes always stay."),
-    "delete": Command(["<name> delete"], "Deletes the krabice and its conversations. Your project folders and Git backups stay."),
+        ["<name> clean"], "Delete T3's merged project copies. Copies with uncommitted changes stay."),
+    "delete": Command(["<name> delete"], "Delete the krabice and its conversations. Project folders and Git backups stay."),
     "idle": Command(
         ["<name> idle", "<name> idle <time>"],
-        "How long it may be unused before it stops by itself. A working agent or an open T3 page counts as use.",
+        "Show or set the idle time before it stops. A working agent or an open T3 page counts as use.",
         [("<name> idle 1h30m", ""), ("<name> idle never", "")]),
     "memory": Command(
         ["<name> memory", "<name> memory <limit>"],
-        "How much memory it may use. At the limit, a program in it is ended, and your computer keeps working.",
+        "Show or set the memory limit. At the limit, a program inside is ended.",
         [("<name> memory 4g", ""), ("<name> memory unlimited", "")]),
     "folder": Command(
         ["<name> folder", "<name> folder add <folder> [--read-only]", "<name> folder remove <folder>"],
-        "The folders of your computer that the agents see. Removing one here doesn't delete it."),
+        "List, add or remove mounted folders. Removing one doesn't delete it."),
     "agent": Command(
-        ["<name> agent", "<name> agent add <agent>", "<name> agent remove <agent>"], "The agents this krabice may use.",
+        ["<name> agent", "<name> agent add <agent>", "<name> agent remove <agent>"], "List, add or remove agents.",
         [("<name> agent add claude", "")]),
     "bundle": Command(
         ["<name> bundle", "<name> bundle install <bundle>", "<name> bundle remove <bundle>"],
-        "Ready-made sets of software. Without more words you see all of them.",
+        "List, install or remove ready-made sets of software.",
         [("<name> bundle install latex", "")]),
     "apt": Command(
-        ["<name> apt", "<name> apt install <package>...", "<name> apt remove <package>..."], "Single packages from Debian.",
+        ["<name> apt", "<name> apt install <package>...", "<name> apt remove <package>..."], "List, install or remove Debian packages.",
         [("<name> apt install gnuplot figlet", "")]),
     "net": Command(
         ["<name> net", "<name> net internet|computer|local on|off", "<name> net allowed|blocked add|remove <site>..."],
-        "What networks are reachable. “blocked” always wins. Both lists take sites and IPv4 ranges. "
-        "With the internet off, agents and bundles work only if you allow them.",
+        "Show or change reachable networks. Lists take sites and IPv4 ranges, “blocked” always wins. "
+        "With the internet off, allow the sites of agents and bundles.",
         [("<name> net allowed add claude", "all sites that Claude Code needs"),
          ("<name> net allowed add 192.168.1.20", "only this device")]),
     "port": Command(
         ["<name> port", "<name> port add <port> [--as <port>] [--network]", "<name> port remove <port>"],
-        "Opens a web server in the krabice on your computer.",
+        "List, open or close ports of web servers in the krabice.",
         [("<name> port add 5173", "at http://localhost:5173"),
          ("<name> port add 5173 --as 8080", "at http://localhost:8080"),
          ("<name> port add 5173 --network", "also for your phone, until the krabice stops")]),
     "host-port": Command(
         ["<name> host-port", "<name> host-port add <port>", "<name> host-port remove <port>"],
-        "Lets it use a service on your computer that listens only on 127.0.0.1, such as a database.",
+        "List, add or remove access to services on your computer that listen only on 127.0.0.1, such as databases.",
         [("<name> host-port add 5432", "")]),
     "backup": Command(
         ["<name> backup", "<name> backup on|off", "<name> backup keep <number>"],
-        "Saves all commits of your projects at every start, and keeps the last five or the number you choose. "
-        "Without more words it lists them."),
+        "List or change Git backups. Saves all commits at every start and keeps the last five, or the number you choose."),
 }
 
 

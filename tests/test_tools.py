@@ -60,7 +60,7 @@ def name(world):
 def test_package(world, name):
     assert world.agent(name, "sl --version; figlet x").returncode != 0
     refused = world.krabice(name, "apt", "install", "figlet", ok=False)  # nobody there to agree
-    assert re.search(r"figlet needs [\d.]+ (kB|MB)", refused.text)
+    assert re.search(r"Install figlet \([\d.]+ (kB|MB)\)", refused.text)
     world.krabice(name, "apt", "install", "figlet", "--yes")
     assert world.agent(name, "figlet x").returncode == 0
     assert "figlet" in world.settings(name).read_text()
@@ -73,7 +73,7 @@ def test_package(world, name):
 
 def test_several_packages(world, name):
     text = world.krabice(name, "apt", "install", "figlet", "sl", "cowsay", "--yes").text
-    assert "figlet is already installed" in text and "sl and cowsay are installed" in text
+    assert f"Already installed in “{name}”: figlet" in text and f"Installed sl and cowsay in “{name}”" in text
     assert world.agent(name, "test -x /usr/games/sl -a -x /usr/games/cowsay").returncode == 0
     world.krabice(name, "apt", "remove", "sl", "no-such-package-x", ok=False)
     assert "sl" in world.krabice(name, "apt").text
@@ -194,7 +194,7 @@ def test_agent_bundle_and_login(world, name):
     assert secret.read_text() == TOKEN and secret.stat().st_mode & 0o77 == 0
     world.krabice(name, "stop")
     result = world.krabice(name, "open")
-    assert "isn't signed in" not in result.text
+    assert "Not signed in" not in result.text
     info = run("podman", "container", "inspect", f"krabice-{name}").stdout
     assert TOKEN not in result.text + info
     assert TOKEN not in world.settings(name).read_text()

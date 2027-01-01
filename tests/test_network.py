@@ -120,7 +120,7 @@ def test_ticks_as_commands(world, name, server):
     """Internet is on at first, the other two are off."""
     assert reaches(world, name, "github.com") and world.agent(name, fetch("169.254.1.2", server)).stdout == ""
     text = world.krabice(name, "net", "computer", "on").text
-    assert "Internet, This computer." in text and "this computer has the address 169.254.1.2." in text and "\nServices that listen" in text
+    assert "Internet, This computer\n" in text and f"Address of this computer in “{name}”: 169.254.1.2\n" in text and "\nFor services that listen" in text
     shown = world.krabice(name, "net").stdout
     assert "169.254.1.2" in shown and not any(address in shown for address in computer_addresses())
     assert world.agent(name, fetch("169.254.1.2", server)).stdout == "computer"
@@ -130,7 +130,7 @@ def test_ticks_as_commands(world, name, server):
     assert world.agent(name, fetch("169.254.1.2", server)).stdout == ""
     world.krabice(name, "net", "blocked", "remove", "169.254.1.2")
     world.krabice(name, "net", "computer", "off")
-    assert "can now reach: nothing." in world.krabice(name, "net", "internet", "off").text
+    assert f"Reachable from “{name}”: nothing" in world.krabice(name, "net", "internet", "off").text
     world.krabice(name, "net", "internet", "on")
     assert reaches(world, name, "github.com")
 
@@ -175,11 +175,11 @@ def test_open_page_of_t3_stays(world, name):
 def test_lists_as_commands(world, name):
     world.krabice(name, "net", "blocked", "add", "https://example.com/some/page")
     assert not reaches(world, name, "example.com") and not reaches(world, name, "www.example.com")
-    assert "blocking always wins" in world.krabice(name, "net", "allowed", "add", "www.example.com").text
+    assert "Also in the blocked list, which wins" in world.krabice(name, "net", "allowed", "add", "www.example.com").text
     assert not reaches(world, name, "www.example.com")
     world.krabice(name, "net", "blocked", "add", "1.1.1.0/24")
     assert not reaches(world, name, "1.1.1.1") and reaches(world, name, "1.0.0.1")
-    assert "1.1.1.0/24 covers it" in world.krabice(name, "net", "blocked", "add", "1.1.1.1", ok=False).text
+    assert "covered by 1.1.1.0/24" in world.krabice(name, "net", "blocked", "add", "1.1.1.1", ok=False).text
     for site in ("example.com", "1.1.1.0/24"):
         world.krabice(name, "net", "blocked", "remove", site)
     assert reaches(world, name, "1.1.1.1") and reaches(world, name, "example.com")
@@ -203,7 +203,7 @@ def test_only_allowed_sites(world, name):
     folder = world.root / "config/krabice/bundles/agent"
     folder.mkdir(parents=True)
     (folder / "bundle.toml").write_text('sites = ["registry.npmjs.org"]\n')
-    assert "can't reach registry.npmjs.org" in world.krabice("list").text and "can't reach" not in world.krabice("list").text
+    assert "blocked sites of agent: registry.npmjs.org" in world.krabice("list").text and "blocked sites" not in world.krabice("list").text
     assert not reaches(world, name, "registry.npmjs.org") and "registry.npmjs.org" in world.krabice(name, "net").stdout
     world.krabice(name, "net", "allowed", "add", "agent")
     assert reaches(world, name, "registry.npmjs.org")

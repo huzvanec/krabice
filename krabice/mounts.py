@@ -147,10 +147,10 @@ def connect(hub: str, relative: str, source: str, readonly: bool, file: bool) ->
 
 def explain(error: OSError, path: str) -> str:
     if error.errno == errno.ELOOP:
-        return f"{path} is now a symbolic link or lies behind one, so it wasn't connected."
+        return f"Not connected, symbolic link in the path: {path}"
     if error.errno == errno.ENOENT:
-        return f"{path} doesn't exist any more."
-    return f"{path} couldn't be connected: {error.strerror}."
+        return f"No longer exists: {path}"
+    return f"Couldn't connect {path}: {error.strerror}"
 
 
 def apply(hub: str, seen_as: str, folders: list[dict], own: list[str] = (), keep: list[str] = ()) -> list[str]:
@@ -202,7 +202,7 @@ def apply(hub: str, seen_as: str, folders: list[dict], own: list[str] = (), keep
             except OSError:
                 pass  # it went away together with its parent
     left = [m["path"] for m in mounted(hub) if m["path"] in bad and m["path"] != hub]
-    problems += [f"{path} couldn't be disconnected." for path in left]
+    problems += [f"Couldn't disconnect {path}" for path in left]
 
     for path, (_, readonly, source, file) in sorted(wanted.items(), key=lambda item: item[0].split("/")):
         if path not in correct and path not in left:

@@ -84,9 +84,9 @@ def site_rows(rules: dict, needing: list[bundles.Bundle]) -> list[tuple[Text, st
         for site in bundle.sites:
             text = Text.assemble("    [", ("✓" if site in allowed else " ", "green"), "] ", site)
             if network.entry_for(rules, "blocked", site):
-                text.append("  but blocked, which wins", "yellow")
+                text.append("  overridden by the blocked list", "yellow")
             elif site in allowed and site not in rules["allowed"]:
-                text.append(f"  through {network.entry_for(rules, 'allowed', site)}", "dim")
+                text.append(f"  covered by {network.entry_for(rules, 'allowed', site)}", "dim")
             rows.append((text, site, site in allowed))
     return rows
 
@@ -98,7 +98,7 @@ def other_sites(rules: dict, needing: list[bundles.Bundle]) -> list[str]:
 
 
 def add_your_own(kind: str) -> str:
-    return f"You can add your own {kind} in {short(bundles.PLACES[0] / kind)}."
+    return f"Your own {kind}: {short(bundles.PLACES[0] / kind)}"
 
 
 class Dialog(ModalScreen):
@@ -173,7 +173,7 @@ class Message(Dialog):
     def tell_about_more(self) -> None:
         frame = self.query_one("#dialog")
         if frame.max_scroll_y > 0:
-            frame.border_subtitle = "↑↓ scroll, there is more below"
+            frame.border_subtitle = "↑↓ scroll for more"
 
     def action_scroll(self, lines: int) -> None:
         self.query_one("#dialog").scroll_relative(y=lines, animate=False)
@@ -217,13 +217,12 @@ class Limit(Choose):
     """The default, no limit at all, or an own value."""
 
     KINDS = {
-        "idle": ("When should it stop by itself?", settings.idle_text, "never", "After how much time?",
-                 "For example 45m, 1h30m or 1:30. The shortest time is 5 minutes.",
-                 "Only when no agent works or waits, T3 is closed, and nobody uses an opened port."),
-        "memory": ("How much memory may it use?", settings.memory_text, "unlimited", "How much memory at most?",
-                   "For example 4g, 1.5g or 1500m. The smallest limit is 1 GB.",
-                   f"This computer has {settings.COMPUTER_MEMORY / settings.GB:.1f} GB. At the limit, a program in the krabice is ended, "
-                   "and your computer keeps working."),
+        "idle": ("Stop when idle", settings.idle_text, "never", "Custom idle time",
+                 "Such as 45m, 1h30m or 1:30. Minimum 5 minutes.",
+                 "Idle: no agent works or waits, T3 is closed, no open port is in use."),
+        "memory": ("Memory limit", settings.memory_text, "unlimited", "Custom memory limit",
+                   "Such as 4g, 1.5g or 1500m. Minimum 1 GB.",
+                   f"This computer has {settings.COMPUTER_MEMORY / settings.GB:.1f} GB. At the limit, a program in the krabice is ended."),
     }
 
     def __init__(self, kind: str, now: str):
@@ -290,7 +289,7 @@ class Several(Dialog):
                 self.check(value)
             except KrabiceError as error:
                 menu.deselect(value)
-                self.app.push_screen(Message("This doesn't work on your computer yet", str(error)))
+                self.app.push_screen(Message("Not available on this computer", str(error)))
                 return
             if value in self.risky:
                 self.ask_about_risk(menu, value)
@@ -362,7 +361,7 @@ class Reach(Dialog):
         if kind == "offer":
             return self.offers[value][0]
         if kind == "add":
-            return Text("+ Always allow a site or address" if value == "allowed" else "+ Always block a site or address", "cyan")
+            return Text("+ Allow a site or address" if value == "allowed" else "+ Block a site or address", "cyan")
         return Text(f"{'Always allowed' if kind == 'allowed' else 'Always blocked'}: {value}")
 
     def action_change(self) -> None:
@@ -375,7 +374,7 @@ class Reach(Dialog):
             sites = next((bundle.sites for bundle in self.needing if bundle.key == what), [what])
             allowed = self.rules["allowed"]
             if ticked and not set(sites) & set(allowed):
-                self.wrong(f"{network.entry_for(self.rules, 'allowed', sites[0])} covers it, so remove that instead.")
+                self.wrong(f"Covered by {network.entry_for(self.rules, 'allowed', sites[0])}. Remove that instead.")
                 return
             self.rules["allowed"] = [site for site in allowed if site not in sites] if ticked else [
                 *allowed, *(site for site in sites if not network.entry_for(self.rules, "allowed", site))]
@@ -392,15 +391,15 @@ class Reach(Dialog):
         def check(typed):
             site, _ = parse_site(typed)
             if any(covers(entry, site) for entry in self.rules[kind]):
-                raise KrabiceError(f"{site} is already always {kind}.")
+                raise KrabiceError(f"{site} is already in the list")
             return site
 
         def use(site) -> None:
             self.rules[kind].append(site)
             self.fill()
 
-        self.answer_with(Write(f"What is always {kind}?", example="github.com", check=check,
-                               help="A site covers its subdomains. IPv4 addresses and ranges work too. What is blocked always wins."), use)
+        self.answer_with(Write("Allow a site or address" if kind == "allowed" else "Block a site or address", example="github.com", check=check,
+                               help="Site with its subdomains, IPv4 address or range. Blocked always wins."), use)
 
     def on_option_list_option_selected(self, event) -> None:
         kind, value = self.rows[event.option_index]
@@ -432,7 +431,7 @@ class Folder(Dialog):
                             key=lambda path: (path.name.startswith("."), path.name.lower()))  # hidden ones last
         except OSError as error:
             inside = []
-            self.wrong(f"{short(self.place)} can't be opened: {error.strerror}.")
+            self.wrong(f"Couldn't open {short(self.place)}: {error.strerror}")
         self.rows: list[Path | None] = [self.place, *inside]
         lines = [Text(short(self.place), "bold")]
         lines += [Text.assemble(("└── " if path == inside[-1] else "├── ", "dim"), path.name) for path in inside]
@@ -455,7 +454,7 @@ class Folder(Dialog):
             self.wrong(error)
             return
         if self.sure:
-            self.answer_with(Choose(f"Use {chosen}?", [(True, "Yes"), (False, "No, choose another one")], help=self.help),
+            self.answer_with(Choose(f"Use {chosen}?", [(True, "Yes"), (False, "No, choose another")], help=self.help),
                              lambda yes: self.dismiss(chosen) if yes else None)
         else:
             self.dismiss(chosen)
@@ -474,7 +473,7 @@ class Folder(Dialog):
         def check(typed):
             return short(folders.check_folder(Path(typed).expanduser()))
 
-        self.answer_with(Write("Type a path", f"{short(self.place)}/", check=check))
+        self.answer_with(Write("Folder path", f"{short(self.place)}/", check=check))
 
 
 ALWAYS = "Always included: bash, git, ripgrep, jq, curl, plain Python and other small tools."
@@ -485,9 +484,9 @@ async def sign_in_now(app, chosen: list[str], frame: str):
     for agent in [bundles.load(key) for key in chosen]:
         if agent.secret.exists():
             continue
-        ask = Choose(f"You aren't signed in to {agent.name} yet. Sign in now?",
-                     [("later", "Later", f"With “krabice agents sign-in {agent.key}”, or A on the first screen"), ("now", "Sign in now")],
-                     help="Once is enough for all your krabice.")
+        ask = Choose(f"Sign in to {agent.name}",
+                     [("later", "Later", f"krabice agents sign-in {agent.key}, or key A on the first screen"), ("now", "Sign in now")],
+                     help="Once for all krabice")
         ask.frame = frame
         answer = await app.push_screen_wait(ask)
         if answer in (BACK, DISCARD):
@@ -496,7 +495,7 @@ async def sign_in_now(app, chosen: list[str], frame: str):
             try:
                 app.leave_for(lambda: tools.sign_in(agent))
             except KrabiceError as error:
-                await app.push_screen_wait(Message("That didn't work", str(error)))
+                await app.push_screen_wait(Message("Error", str(error)))
     return chosen
 
 
@@ -508,28 +507,27 @@ async def new_krabice(app, answers: dict) -> dict | None:
         known = Path(answers["folder"]).expanduser()
         nothing = answers["folder"] == "none"
         start = Path.cwd() if nothing else known if known.is_dir() else known.parent
-        return Folder("Which folder should the agents work in?", start if start.is_dir() else HOME, none=nothing, sure=True,
-                      help="The krabice sees only this folder. You can add more later.")
+        return Folder("Project folder", start if start.is_dir() else HOME, none=nothing, sure=True,
+                      help="The only folder the krabice sees. More can be added later.")
 
     questions = [
         ("folder", folder),
-        ("name", lambda: Write("What is the krabice called?", answers["name"], check=cli.new_name,
-                               help="Lowercase letters, digits and hyphens. T3's address contains the name.")),
-        ("agents", lambda: Several("Which agents may it use?", [(agent.key, shown_name(agent)) for agent in bundles.agents()], answers["agents"],
-                                   help="You sign in once for all krabice. A tick only means that this one may use the agent. "
-                                        + add_your_own("agents"))),
-        ("bundles", lambda: Several("Which software does it need?", with_contents(bundles.software()),
-                                    answers["bundles"], help=f"{ALWAYS} You can add and remove software at any time. {add_your_own('bundles')}",
+        ("name", lambda: Write("Name", answers["name"], check=cli.new_name,
+                               help="Lowercase letters, digits and hyphens. Part of T3's address.")),
+        ("agents", lambda: Several("Agents", [(agent.key, shown_name(agent)) for agent in bundles.agents()], answers["agents"],
+                                   help="Agents this krabice may use. One sign-in for all krabice. " + add_your_own("agents"))),
+        ("bundles", lambda: Several("Software", with_contents(bundles.software()),
+                                    answers["bundles"], help=f"{ALWAYS} Can be changed later. {add_your_own('bundles')}",
                                     careful={bundle.key: bundle.warning for bundle in bundles.software() if bundle.warning},
                                     risky={bundle.key: cli.rules_warning([bundle]) for bundle in bundles.software() if bundle.rules},
                                     agreed=answers["agreed"], check=lambda key: cli.check_computer(bundles.load(key)))),
-        ("network", lambda: Reach("What may it reach in the network?", answers["network"],
+        ("network", lambda: Reach("Reachable networks", answers["network"],
                                   [bundles.load(key) for key in (*answers["agents"], *answers["bundles"])])),
         ("idle", lambda: Limit("idle", answers["idle"])),
-        ("git_name", lambda: Write("The agent's name in Git", answers["git_name"] or f"{answers['name']} agent",
-                                   help="Its commits carry this name, so you can tell them from yours.")),
-        ("git_email", lambda: Write("The agent's email in Git", answers["git_email"] or f"agent@{answers['name']}.invalid",
-                                    help="An address that doesn't exist is fine.")),
+        ("git_name", lambda: Write("Agent's Git name", answers["git_name"] or f"{answers['name']} agent",
+                                   help="Author name of the agent's commits")),
+        ("git_email", lambda: Write("Agent's Git email", answers["git_email"] or f"agent@{answers['name']}.invalid",
+                                    help="Doesn't have to exist")),
     ]
     step = 0
     while step < len(questions):
@@ -553,4 +551,4 @@ async def new_krabice(app, answers: dict) -> dict | None:
     return answers
 
 
-ACCESS = [("read", "Read-only", "The agents can look at it"), ("write", "Writable", "The agents can change everything in it")]
+ACCESS = [("read", "Read-only", "Agents can only read"), ("write", "Writable", "Agents can change everything")]

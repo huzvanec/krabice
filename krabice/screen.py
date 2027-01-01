@@ -25,7 +25,7 @@ from krabice.questions import (
 
 DOTS = {"busy": ("●", "green"), "running": ("●", "cyan"), "idle": ("○", "yellow"), "stopped": (" ", "dim"), "problem": ("!", "red")}
 SMALLEST = (44, 16)  # columns and lines. Below that, a page shows too little to be of use
-THEMES = [("", "T3's own"), ("t3-chat", "T3 Chat"), ("grove", "Grove"), ("ocean", "Ocean"), ("ember", "Ember"), ("iris", "Iris")]
+THEMES = [("", "Default"), ("t3-chat", "T3 Chat"), ("grove", "Grove"), ("ocean", "Ocean"), ("ember", "Ember"), ("iris", "Iris")]
 
 STYLE = """
 Screen { background: $background; }
@@ -77,7 +77,7 @@ class Questions(cli.Input):
     def tick(self, question: str, options: list[str]) -> list[int]:
         answer = self.app.wait_for(Several(question, [(str(number), text) for number, text in enumerate(options)], []))
         if answer is BACK:
-            raise Declined("Nothing was deleted.")
+            raise Declined("Nothing deleted")
         return [int(number) for number in answer]
 
     def read(self, title: str, text: str) -> None:
@@ -100,24 +100,24 @@ class Questions(cli.Input):
 
     def visit(self, name: str, link: str) -> None:
         if cli.browse(link):
-            self.tell("T3 is open in your browser.")
+            self.tell("Opened T3 in your browser")
         else:
-            self.app.wait_for(Message(f"“{name}” is running", f"Open this address in your browser:\n\n{link}"))
+            self.app.wait_for(Message("Open T3 in your browser", link))
 
     def hand_over(self, name: str, link: str) -> None:
-        options = [("copy", "Copy the link"), ("open", "Open in my default browser"), ("close", "Close")]
+        options = [("copy", "Copy the link"), ("open", "Open in default browser"), ("close", "Close")]
         note, answer = "", None
         while True:  # the link stays in sight, because not every terminal lets a program copy
-            help = f"Open this address in the browser that you want to sign in. {cli.LINK_LIMITS}\n\n{link}" + (f"\n\n{note}" if note else "")
-            answer = self.app.wait_for(Choose(f"Sign in to “{name}” with another browser", options, answer, help))
+            help = f"Open this link in the other browser. {cli.LINK_LIMITS}\n\n{link}" + (f"\n\n{note}" if note else "")
+            answer = self.app.wait_for(Choose("Sign-in link for another browser", options, answer, help))
             if answer == "copy":
                 self.app.call_from_thread(self.app.copy_to_clipboard, link)
-                note = "Copied, if your terminal allows it. If not, select the link with the mouse. Many terminals need Shift for that."
+                note = "Copied, if your terminal supports it. Otherwise select it with the mouse, often with Shift."
             elif answer == "open":
                 if cli.browse(link):
-                    self.tell("T3 is open in your browser.")
+                    self.tell("Opened T3 in your browser")
                     return
-                note = "No browser could be opened."
+                note = "Couldn't open a browser"
             else:
                 return
 
@@ -135,7 +135,7 @@ class Activity(Static):
             spin = progress.SPINNER[int(time.monotonic() * 7) % len(progress.SPINNER)]
             lines.append(Text(f"{spin} {app.job}  {progress.clock(time.monotonic() - app.since)}", "bold"))
             if time.monotonic() < app.asked_to_wait + 4:
-                lines.append(Text("Wait until this is finished, or cancel it with Ctrl+C", "yellow"))
+                lines.append(Text("Still busy, Ctrl+C to cancel", "yellow"))
             lines += [Text(line, f"color({common.shade(line)})") for line in list(app.log_lines)[-4:]]
         elif app.result:
             lines += [Text(line, app.result_style) for line in app.result.splitlines()[-5:]]
@@ -235,7 +235,7 @@ class Home(Page):
         rows = self.app.krabice
         self.query_one("#head", Static).update(self.columns(Text("Krabice"), Text("Status"), "Memory", "Disk") if rows else "")
         if rows is None:
-            self.fill([(Text("Looking at your krabice…", "dim"), None)])
+            self.fill([(Text("Loading…", "dim"), None)])
         elif not rows:
             self.fill([(Text("Create your first krabice"), self.action_new)])
         else:
@@ -285,14 +285,14 @@ class Home(Page):
             return
         idle = [row["name"] for row in self.app.krabice or [] if row["kind"] == "idle"]
         if not idle:
-            self.app.say("No krabice is idle.")
+            self.app.say("No idle krabice")
             return
 
         def stop(given):
             for name in idle:
                 if name in {row["name"] for row in containers.overview(disk=False) if row["kind"] == "idle"}:  # still
                     containers.stop(name)
-                    given.tell(f"“{name}” is stopped.")
+                    given.tell(f"Stopped “{name}”")
 
         self.app.do("Stopping all idle krabice", stop)
 
@@ -324,11 +324,11 @@ class Agents(Page):
         width = widest([agent.name for agent, _ in shown]) + 1
         for agent, uses in shown:
             state = "signed in" if agent.secret.exists() else "not signed in"
-            note = f"{state.ljust(15)}used by {len(uses)} krabice" if uses else f"{state.ljust(15)}not used by any krabice"
+            note = f"{state.ljust(15)}used by {len(uses)} krabice" if uses else f"{state.ljust(15)}unused"
             rows.append((line(agent.name, note, width), lambda agent=agent: self.choose(agent)))
         if more := [agent for agent, _ in found if agent.key not in {one.key for one, _ in shown}]:
             rows.append((line("+ Add an agent", style="cyan"), lambda: self.app.push_screen(
-                Choose("Which agent do you want to sign in to?", [(agent.key, shown_name(agent)) for agent in more]),
+                Choose("Add an agent", [(agent.key, shown_name(agent)) for agent in more]),
                 lambda key: None if key is BACK else self.app.command("Signing in", "agents", "sign-in", key))))
         self.fill(rows + ([] if self.welcome else [(Text("\n" + add_your_own("agents"), "dim"), None)]))
 
@@ -338,10 +338,10 @@ class Agents(Page):
 
     def choose(self, agent) -> None:
         if agent.secret.exists():
-            options = [("sign-in", "Sign in again, or with another account"), ("sign-out", "Sign out", "No krabice can use it then")]
+            options = [("sign-in", "Sign in again or switch account"), ("sign-out", "Sign out", "For all krabice")]
         else:
             options = [("sign-in", "Sign in")]
-        self.app.push_screen(Choose(agent.name, options, help="This counts for all krabice that may use it."),
+        self.app.push_screen(Choose(agent.name, options, help="Shared by all krabice"),
                              lambda answer: None if answer is BACK else self.app.command("Signing in" if answer == "sign-in" else "Signing out", "agents", answer, agent.key))
 
     def action_new(self) -> None:
@@ -407,7 +407,7 @@ class One(Page):
         def change(given):
             containers.set_option(self.krabice, option, value)
             given.warn(containers.sync(self.krabice))
-            given.tell("Saved.")
+            given.tell("Saved")
 
         self.app.do(f"Changing “{self.krabice}”", change)
 
@@ -464,13 +464,13 @@ class One(Page):
                      self.pair("Restart", Text("R", KEY), lambda: self.run_command("restart"))]
         merged = sum(1 for copy in self.branches or [] if copy["path"] and copy["merged"])
         rows += [
-            self.pair("Delete T3's merged project copies", str(merged) if running and self.branches is not None else "", lambda: self.run_command("clean"), width=34),
+            self.pair("Delete merged project copies", str(merged) if running and self.branches is not None else "", lambda: self.run_command("clean"), width=34),
             self.heading("Unmerged agent branches"),
         ]
         if not running:
-            rows.append(self.pair(Text("Open the krabice to see them", "dim")))
+            rows.append(self.pair(Text("Shown while the krabice runs", "dim")))
         elif self.branches is None:
-            rows.append(self.pair("Looking…"))
+            rows.append(self.pair("Loading…"))
         elif not (open_work := [copy for copy in self.branches if copy["branch"] and not copy["merged"] or copy["unsaved"]]):
             rows.append(self.pair("None"))
         else:
@@ -483,11 +483,11 @@ class One(Page):
 
     def show_merge(self, copy: dict) -> None:
         command = f"git -C {short(copy['project'])} merge {copy['branch']}"
-        text = f"Look at the changes in T3 first. To merge them as yourself, run this on your computer:\n\n{command}"
+        text = f"Review the changes in T3, then merge on your computer:\n\n{command}"
         if copy["unsaved"]:
-            text += "\n\nThis working copy also has changes that aren't committed. Ask the agent to commit them first."
+            text += "\n\nUncommitted changes aren't included. Ask the agent to commit them first."
         if copy["merged"]:
-            self.app.push_screen(Message(copy["branch"] or "Working copy", "It has changes that aren't committed yet."))
+            self.app.push_screen(Message(copy["branch"] or "Working copy", "Uncommitted changes"))
             return
 
         self.offer_command(copy["branch"], command, text)
@@ -504,7 +504,7 @@ class One(Page):
 
     def edit_folder(self, folder: dict) -> None:
         path = folder["path"]
-        other = ("write", "Make it writable") if folder["readonly"] else ("read", "Make it read-only")
+        other = ("write", "Make writable") if folder["readonly"] else ("read", "Make read-only")
 
         def use(answer):
             if answer == "remove":
@@ -512,11 +512,11 @@ class One(Page):
             else:
                 self.run_command("folder", "add", path, *(["--read-only"] if answer == "read" else []))
 
-        self.ask(Choose(short(path), [other, ("remove", "Remove it from this krabice", "Nothing in the folder is deleted")]), use)
+        self.ask(Choose(short(path), [other, ("remove", "Remove from this krabice", "The folder itself stays")]), use)
 
     def add_folder(self) -> None:
         def access(path):
-            self.ask(Choose(f"May the agents change {path}?", ACCESS, "write"), lambda answer: self.run_command(
+            self.ask(Choose(f"Access to {path}", ACCESS, "write"), lambda answer: self.run_command(
                 "folder", "add", str(common.expand(path)), *(["--read-only"] if answer == "read" else [])))
 
         known = [folder["path"] for folder in self.values.folders]
@@ -527,12 +527,12 @@ class One(Page):
         rows = [self.heading("Agents")]
         for key in self.values["agents"]:
             state = "signed in" if key in known and known[key].secret.exists() else "not signed in"
-            rows.append(self.pair(self.name_of(key), state, lambda key=key: self.ask(yes_or_no(f"Should “{self.krabice}” stop using {self.name_of(key)}?"), (
+            rows.append(self.pair(self.name_of(key), state, lambda key=key: self.ask(yes_or_no(f"Remove {self.name_of(key)} from “{self.krabice}”?"), (
                 lambda yes: self.run_command("agent", "remove", key) if yes else None))))
         if more := [agent for agent in known.values() if agent.key not in self.values["agents"]]:
-            rows.append(self.pair("+ Add an agent", "", lambda: self.ask(Choose("Which agent may it use?", [(agent.key, shown_name(agent)) for agent in more], help=add_your_own("agents")), (
+            rows.append(self.pair("+ Add an agent", "", lambda: self.ask(Choose("Add an agent", [(agent.key, shown_name(agent)) for agent in more], help=add_your_own("agents")), (
                 lambda key: self.run_command("agent", "add", key))), "cyan"))
-        return rows + [(Text(f"\nSkills for all krabice: {short(tools.SKILLS)}", "dim"), None)]
+        return rows + [(Text(f"\nShared skills: {short(tools.SKILLS)}", "dim"), None)]
 
     def tab_software(self, row: dict) -> list:
         chosen = {key: self.contents_of(key) for key in self.values["software"]["bundles"]}
@@ -542,7 +542,7 @@ class One(Page):
         rows += [self.pair("+ Install a bundle", "", self.add_bundle, "cyan"), self.heading("Debian packages (apt)")]
         rows += [self.pair(package, "", lambda package=package: self.remove_software("apt", package)) for package in self.values["software"]["apt"]]
         rows += [self.pair("+ Install Debian packages", "", lambda: self.ask(
-            Write("Which Debian packages?", example="gnuplot", help="Put spaces between several. krabice shows their size and asks before installing."),
+            Write("Install Debian packages", example="gnuplot", help="Separate with spaces. The size is shown before installing."),
             lambda names: self.run_command("apt", "install", *names.split())), "cyan")]
         return rows + [(Text(f"\n{ALWAYS}", "dim"), None)]
 
@@ -558,12 +558,12 @@ class One(Page):
         try:
             return bundles.load(key).contents
         except KrabiceError:
-            return "its description is missing"
+            return "description missing"
 
     def add_bundle(self) -> None:
         found = [bundle for bundle in bundles.software() if bundle.key not in self.values["software"]["bundles"]]
-        self.ask(Choose("Which bundle?", with_contents(found), help=add_your_own("bundles")), lambda key: self.run_command("bundle", "install", key)) if found else \
-            self.app.say("All bundles are in this krabice already.")
+        self.ask(Choose("Install a bundle", with_contents(found), help=add_your_own("bundles")), lambda key: self.run_command("bundle", "install", key)) if found else \
+            self.app.say("All bundles already installed")
 
     def remove_software(self, kind: str, name: str) -> None:
         if kind == "bundle" and self.warns(name):
@@ -588,12 +588,12 @@ class One(Page):
             rows.append(self.heading(MAY_REACH))
             rows += [(Text("  ", no_wrap=True, overflow="ellipsis").append_text(text), lambda what=what, ticked=ticked: self.run_command(
                 "net", "allowed", "remove" if ticked else "add", what)) for text, what, ticked in site_rows(rules, needing)]
-        for kind, title, add in (("allowed", "Always allowed", "+ Allow a site or address"), ("blocked", "Always blocked, which wins over everything", "+ Block a site or address")):
+        for kind, title, add in (("allowed", "Always allowed", "+ Allow a site or address"), ("blocked", "Always blocked (overrides everything)", "+ Block a site or address")):
             rows.append(self.heading(title))
-            rows += [self.pair(site, "", lambda kind=kind, site=site: self.ask(yes_or_no(f"Remove {site} from this list?"), lambda yes: (
+            rows += [self.pair(site, "", lambda kind=kind, site=site: self.ask(yes_or_no(f"Remove {site} from “Always {kind}”?"), lambda yes: (
                 self.run_command("net", kind, "remove", site) if yes else None))) for site in (other_sites(rules, needing) if kind == "allowed" else rules[kind])]
             rows.append(self.pair(add, "", lambda kind=kind, add=add: self.ask(
-                Write(add[2:], example="github.com", help="A site covers its subdomains. IPv4 addresses and ranges work too."),
+                Write(add[2:], example="github.com", help="Site with its subdomains, IPv4 address or range"),
                 lambda site: self.run_command("net", kind, "add", site)), "cyan"))
         return rows
 
@@ -606,43 +606,43 @@ class One(Page):
             if entry["krabice"] in shared:
                 rows.append(self.pair("  in your network", Text(f"http://{network.address_in_network()}:{entry['computer']}", "yellow")))
         rows += [self.pair("+ Open a port", "", self.add_port, "cyan"), self.heading(f"Your computer → {self.krabice}")]
-        rows += [self.pair(port, f"localhost:{port} inside", lambda port=port: self.ask(yes_or_no(f"Stop “{self.krabice}” from using port {port} of your computer?"), lambda yes: (
+        rows += [self.pair(port, f"localhost:{port} inside", lambda port=port: self.ask(yes_or_no(f"Remove access to port {port} of your computer?"), lambda yes: (
             self.run_command("host-port", "remove", str(port)) if yes else None))) for port in self.values["network"]["host_ports"]]
         rows.append(self.pair("+ Give access to a port", "", lambda: self.ask(
-            Write("Which port of your computer?", example="5432", check=lambda typed: str(cli.number(typed)),
-                  help="For services that listen only on 127.0.0.1, as many databases do. Programs inside use localhost with the same number."),
+            Write("Port on your computer", example="5432", check=lambda typed: str(cli.number(typed)),
+                  help="For services that listen only on 127.0.0.1, such as databases. Inside: localhost with the same port."),
             lambda port: self.run_command("host-port", "add", port)), "cyan", width=26))
         return rows
 
     def tab_backups(self, row: dict) -> list:
         on = self.values["backup"]
         rows = [self.heading("Git backups"),
-                self.pair(f"[{'✓' if on else ' '}] Save all commits at every start", "", lambda: self.run_command("backup", "off" if on else "on"), width=36)]
+                self.pair(f"[{'✓' if on else ' '}] Back up commits at every start", "", lambda: self.run_command("backup", "off" if on else "on"), width=36)]
         if on:
             keep = str(self.values["backup_keep"])
-            rows.append(self.pair("Backups to keep for each project", keep, lambda: self.ask(
-                Write("How many backups should stay for each project?", keep, check=lambda typed: str(cli.backup_count(typed)),
-                      help=f"From 1 to {settings.MOST_BACKUPS}. Each one has all commits, so it is about as large as the project's Git data."),
+            rows.append(self.pair("Backups per project", keep, lambda: self.ask(
+                Write("Backups per project", keep, check=lambda typed: str(cli.backup_count(typed)),
+                      help=f"1 to {settings.MOST_BACKUPS}. Each is about as large as the project's Git data."),
                 lambda number: self.run_command("backup", "keep", number)), width=36))
         found = tools.backups(self.krabice, containers.state(self.krabice).get("backups", {}))
         for project in dict.fromkeys(one["project"] for one in found):
             rows.append(self.heading(project))
             rows += [self.pair(common.ago(one["time"]), common.size(one["size"]), looks(lambda one=one: self.show_backup(one))) for one in found if one["project"] == project]
         if saved := tools.t3_backups(self.krabice):
-            rows.append(self.heading("T3's conversations, saved before an update"))
+            rows.append(self.heading("T3 conversations, backed up before updates"))
             rows += [self.pair(common.ago(one["time"]), common.size(one["size"])) for one in saved]
         return rows
 
     def show_backup(self, one: dict) -> None:
         command = f"git clone {short(one['file'])} {Path(one['project']).name}-restored"
         self.offer_command(f"{one['project']}, {common.ago(one['time'])}", command,
-                           f"All branches and commits from that moment. This puts them into a new folder:\n\n{command}")
+                           f"All branches and commits from that time. Restore into a new folder:\n\n{command}")
 
     def offer_command(self, title: str, command: str, text: str) -> None:
         def use(answer):
             if answer == "copy":
                 self.app.copy_to_clipboard(command)
-                self.app.say(f"Copied, if your terminal allows it: {command}")
+                self.app.say(f"Copied, if your terminal supports it: {command}")
 
         self.ask(Choose(title, [("copy", "Copy the command"), ("close", "Close")], help=text), use)
 
@@ -650,29 +650,29 @@ class One(Page):
         def ask_computer(inside: str) -> None:
             self.ask_number(int(inside), containers.suggest_port(self.krabice, int(inside)))
 
-        self.ask(Write("Which port inside?", example="5173", check=lambda typed: str(cli.number(typed)),
-                       help="The number of a web server that runs in this krabice, such as a development server."), ask_computer)
+        self.ask(Write("Port inside the krabice", example="5173", check=lambda typed: str(cli.number(typed)),
+                       help="Port of a web server in this krabice"), ask_computer)
 
     def ask_number(self, inside: int, suggested: int) -> None:
-        self.ask(Write("Which number on your computer?", str(suggested), check=lambda typed: str(cli.number(typed)),
-                       help=f"Your browser then finds port {inside} at http://localhost:<number>. This one is free."),
+        self.ask(Write("Port on your computer", str(suggested), check=lambda typed: str(cli.number(typed)),
+                       help="Address in your browser: http://localhost:<port>. The suggested port is free."),
                  lambda typed: self.run_command("port", "add", str(inside), "--as", typed))
 
     def edit_port(self, entry: dict, running: bool, shared: list[int]) -> None:
         inside, computer = entry["krabice"], entry["computer"]
         link = f"http://localhost:{computer}"
         options = [("open", f"Open {link}")] if running else []
-        options.append(("number", "Change the number on your computer"))
+        options.append(("number", "Change the port on your computer"))
         if inside in shared:
-            options.append(("alone", "Close it for other devices", "Your computer can still open it"))
+            options.append(("alone", "Close for other devices", "Stays open on your computer"))
         elif running:
-            options.append(("network", "Also open it for devices in my network", "For example your phone. Everyone in that network can open it, until this krabice stops"))
+            options.append(("network", "Open for other devices", "Everyone in your network, until the krabice stops"))
         options.append(("remove", "Close this port"))
 
         def use(answer):
             if answer == "open":
                 if not cli.browse(link):
-                    self.app.say(f"Open this address in your browser: {link}")
+                    self.app.say(f"Open in your browser: {link}")
             elif answer == "number":
                 self.ask_number(inside, computer)
             elif answer == "remove":
@@ -686,20 +686,20 @@ class One(Page):
         t3 = self.values["t3"]
         return [
             self.heading("Settings"),
-            self.pair("Name", t3["name"], lambda: self.ask(Write("The krabice's name in T3", t3["name"]), lambda name: self.change("t3.name", name))),
+            self.pair("Name", t3["name"], lambda: self.ask(Write("Name in T3", t3["name"]), lambda name: self.change("t3.name", name))),
             self.pair("Theme", dict(THEMES).get(t3["theme"], t3["theme"]), lambda: self.ask(
-                Choose("T3's theme", THEMES, t3["theme"]), lambda theme: self.change("t3.theme", theme))),
+                Choose("Theme", THEMES, t3["theme"]), lambda theme: self.change("t3.theme", theme))),
             self.pair("Address", containers.address(self.krabice, t3["port"])),
             self.heading("Actions"),
-            self.pair("Sign in with another browser", Text("with a new link", "dim"), lambda: self.run_command("open", "--sign-in"), width=32),
+            self.pair("Sign in with another browser", Text("new link", "dim"), lambda: self.run_command("open", "--sign-in"), width=32),
         ]
 
     def tab_git(self, row: dict) -> list:
         name, email = containers.agent(self.krabice, self.values)
         return [
             self.heading("The agent's Git identity"),
-            self.pair("The agent's name", name, lambda: self.ask(Write("The agent's name in Git", name), lambda new: self.change("git.name", new))),
-            self.pair("The agent's email", email, lambda: self.ask(Write("The agent's email in Git", email), lambda new: self.change("git.email", new))),
+            self.pair("Name", name, lambda: self.ask(Write("Agent's Git name", name), lambda new: self.change("git.name", new))),
+            self.pair("Email", email, lambda: self.ask(Write("Agent's Git email", email), lambda new: self.change("git.email", new))),
         ]
 
 
@@ -712,12 +712,12 @@ class Log(Screen):
         with Vertical(id="frame") as frame:
             frame.border_title = "Command log"
             yield RichLog(wrap=True, min_width=20)
-        yield Static(Text("Looking at the status isn't listed, because it changes nothing.", "dim"), id="note")
+        yield Static(Text("Status checks aren't listed", "dim"), id="note")
         yield Keys("↑↓ scroll   Esc back")
 
     def on_mount(self) -> None:
         log = self.query_one(RichLog)
-        for line in self.app.log_lines or ["Nothing yet."]:
+        for line in self.app.log_lines or ["No commands yet"]:
             log.write(Text(line, f"color({common.shade(line)})"))
         log.focus()
 
@@ -743,7 +743,7 @@ class TooSmall(ModalScreen):
                 self.app.pop_screen()
             return
         now, least = "×".join(map(str, self.app.size)), "×".join(map(str, SMALLEST))
-        self.query_one("#small", Static).update(Text(f"Please enlarge this window\nIt is {now}, krabice needs {least}", justify="center"))
+        self.query_one("#small", Static).update(Text(f"Window too small\n{now}, minimum {least}", justify="center"))
 
 
 class KrabiceApp(App):
@@ -866,7 +866,7 @@ class KrabiceApp(App):
         except CancelledError:
             return  # the screen was closed
         except Exception as problem:
-            error = f"Something unexpected went wrong: {type(problem).__name__}: {problem}"
+            error = f"Unexpected error: {type(problem).__name__}: {problem}"
         self.call_from_thread(self.finished, error)
 
     def finished(self, error: str) -> None:
@@ -874,7 +874,7 @@ class KrabiceApp(App):
         self.result, self.result_style = "\n".join(self.said).strip(), ""
         if error:
             self.result = ""
-            self.push_screen(Message("That didn't work", "\n".join([*self.said, error])))
+            self.push_screen(Message("Error", "\n".join([*self.said, error])))
         elif "\n" in self.result or len(self.result) > self.size.width - 2:
             self.push_screen(Message("Done", self.result))
             self.result = self.result.splitlines()[0]
