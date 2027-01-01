@@ -794,7 +794,7 @@ def host_port(name: str, given: Input) -> None:
 def show_net(name: str, given: Input) -> None:
     values = settings.load_working(name)
     rules, needed = values["network"], tools.needed_sites(values)
-    rows(given, f"What “{name}” can reach", [(f"[{'x' if rules[tick] else ' '}] {tick}", network.addresses(tick)) for tick in network.TICKS])
+    rows(given, f"Reachable networks from “{name}”", [(f"[{'x' if rules[tick] else ' '}] {tick}", network.addresses(tick)) for tick in network.TICKS])
     rows(given, "Always allowed", [(site, f"for {needed[site]}" if site in needed else "") for site in rules["allowed"]])
     if ports := rules["host_ports"]:
         rows(given, "Ports of this computer that it can use", [(port, f"localhost:{port} inside") for port in ports])

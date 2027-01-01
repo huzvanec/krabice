@@ -496,7 +496,7 @@ class One(Page):
         width = widest([short(folder["path"]) for folder in self.values.folders])
         rows = [self.pair(short(folder["path"]), "read-only" if folder["readonly"] else "writable", lambda folder=folder: self.edit_folder(folder), width=width)
                 for folder in self.values.folders]
-        rows = [self.heading("Folders the agents see")] + rows + [self.pair("+ Add a folder", "", self.add_folder, "cyan"), self.heading("\nInternal folders", GRAY)]
+        rows = [self.heading("Mounted folders")] + rows + [self.pair("+ Add a folder", "", self.add_folder, "cyan"), self.heading("\nInternal folders", GRAY)]
         internal = containers.internal_folders(self.krabice, self.values, row.get("process"))
         for shown in cli.internal_rows(internal, self.size.width - 8):  # the cursor can go there, because the list only scrolls with it, but Enter does nothing
             rows.append((Text("  " + shown.replace("\n", "\n  "), GRAY), only_shown))
@@ -524,7 +524,7 @@ class One(Page):
 
     def tab_agents(self, row: dict) -> list:
         known = {agent.key: agent for agent in bundles.agents()}
-        rows = [self.heading("Agents it may use")]
+        rows = [self.heading("Agents")]
         for key in self.values["agents"]:
             state = "signed in" if key in known and known[key].secret.exists() else "not signed in"
             rows.append(self.pair(self.name_of(key), state, lambda key=key: self.ask(yes_or_no(f"Should “{self.krabice}” stop using {self.name_of(key)}?"), (
@@ -580,7 +580,7 @@ class One(Page):
 
     def tab_network(self, row: dict) -> list:
         rules = self.values["network"]
-        rows = [self.heading("What it can reach")]
+        rows = [self.heading("Reachable networks")]
         rows += [(wrapped(f"[{'✓' if rules[tick] else ' '}] {label}", network.addresses(tick), 18, self.size.width - 6),
                   lambda tick=tick: self.run_command("net", tick, "off" if rules[tick] else "on")) for tick, label in network.TICKS.items()]
         needing = [] if rules["internet"] else tools.with_sites(self.values)
@@ -697,7 +697,7 @@ class One(Page):
     def tab_git(self, row: dict) -> list:
         name, email = containers.agent(self.krabice, self.values)
         return [
-            self.heading("Who the agent is in Git"),
+            self.heading("The agent's Git identity"),
             self.pair("The agent's name", name, lambda: self.ask(Write("The agent's name in Git", name), lambda new: self.change("git.name", new))),
             self.pair("The agent's email", email, lambda: self.ask(Write("The agent's email in Git", email), lambda new: self.change("git.email", new))),
         ]

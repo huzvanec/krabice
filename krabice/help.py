@@ -92,7 +92,7 @@ ONE = {
         [("<name> apt install gnuplot figlet", "")]),
     "net": Command(
         ["<name> net", "<name> net internet|computer|local on|off", "<name> net allowed|blocked add|remove <site>..."],
-        "What it can reach. “blocked” always wins. Both lists take sites and IPv4 ranges. "
+        "What networks are reachable. “blocked” always wins. Both lists take sites and IPv4 ranges. "
         "With the internet off, agents and bundles work only if you allow them.",
         [("<name> net allowed add claude", "all sites that Claude Code needs"),
          ("<name> net allowed add 192.168.1.20", "only this device")]),
