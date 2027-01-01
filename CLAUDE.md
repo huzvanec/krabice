@@ -10,3 +10,7 @@
 - Only yes/no decisions are questions, with the consequences below: `Delete “website”?`
 - Leave out reassurance, but never what gets lost or less safe.
 - Reuse the wording of similar texts.
+
+# Instructions for agents inside a krabice
+
+- Tell the user about every change to `krabice/image/about.md` or to `about` of a built-in bundle or agent, also in reviews and merges. Show the old and new text.
