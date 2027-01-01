@@ -1,9 +1,9 @@
-krabice (0.3.1) UNRELEASED; urgency=medium
+krabice (0.3.1) trixie; urgency=medium
 
   * List internal folders and files by agent and bundle, with their full
     mount paths.
 
- -- Jeme Studios <studios@jeme.cz>  Thu, 31 Dec 2026 22:54:18 +0000
+ -- Jeme Studios <studios@jeme.cz>  Fri, 01 Jan 2027 13:37:15 +0000
 
 krabice (0.3.0) trixie; urgency=medium
 

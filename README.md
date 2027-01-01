@@ -18,7 +18,7 @@ If you like T3 Code, give it a star [on GitHub](https://github.com/pingdotgg/t3c
 You need Debian 13 on a 64-bit Intel or AMD processor, and about 4 GB of disk space.
 
 ```
-sudo apt install ./krabice_0.3.0_amd64.deb
+sudo apt install ./krabice_0.3.1_amd64.deb
 ```
 
 New versions install the same way. Never run `krabice` itself with `sudo`.
