@@ -1,3 +1,9 @@
+krabice (0.3.2) UNRELEASED; urgency=medium
+
+  *
+
+ -- Jeme Studios <studios@jeme.cz>  Fri, 01 Jan 2027 15:41:54 +0000
+
 krabice (0.3.1) trixie; urgency=medium
 
   * List internal folders and files by agent and bundle, with their full
