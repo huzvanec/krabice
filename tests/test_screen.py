@@ -82,16 +82,18 @@ def test_tabs_and_changes(app):
 
 
 @pytest.mark.parametrize("size", [(80, 24), (140, 40), screen.SMALLEST])
-def test_internal_folders_are_gray(app, size):
-    """The cursor scrolls through them, and Enter does nothing."""
-    from krabice.questions import GRAY
-
+def test_internal_folders_are_dim(app, size):
+    """Only their paths are dim, not the titles. The cursor scrolls through them, and Enter does nothing."""
     async def steps(press, pilot):
         await press("enter", "right")
         rows, menu = app.screen.rows, app.screen.query_one("OptionList")
         title = next(number for number, (label, _) in enumerate(rows) if "Internal folders" in str(label))
         assert title > next(number for number, (label, _) in enumerate(rows) if "+ Add a folder" in str(label))
-        assert len(rows) - title > 5 and all(label.style == GRAY and action in (None, screen.only_shown) for label, action in rows[title:])
+        assert len(rows) - title > 5 and all(action in (None, screen.only_shown) for _, action in rows[title:])
+        assert rows[title][0].style == "bold"
+        below = [label for label, _ in rows[title + 1:]]
+        assert {label.style for label in below} == {"", "dim"}
+        assert all((label.style == "") == label.plain.startswith(("  Agent ", "  Bundle ")) for label in below)
         for number in range(title + 1, len(rows)):
             menu.highlighted = number
             await press("enter")
