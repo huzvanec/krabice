@@ -39,7 +39,7 @@ If T3 doesn't start in the new container, the krabice goes back to the old one.
 
 `krabice update` gets the newest Debian packages, T3, Claude Code and other tools, and gives every krabice a new container. Running ones stop for a moment. If `krabice` can't work with the newest T3, your krabice keep the one they have.
 
-To update `krabice` itself, install the new package. Running krabice continue, and get a new container at their next start if they need one. If one no longer starts, install the previous version again.
+To update `krabice` itself, install the new package. `krabice --version` shows which one you have. Running krabice continue, and get a new container at their next start if they need one. If one no longer starts, install the previous version again.
 
 ## What it does on your computer
 

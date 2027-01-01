@@ -21,7 +21,7 @@ def words(typed: list[str]) -> list[str]:
 def _fitting(given: list[str], options: bool) -> list[str]:
     names = settings.names()
     if not given:
-        return ["--help"] if options else [*names, *filter(None, help.GENERAL)]
+        return ["--help", "--version"] if options else [*names, *filter(None, help.GENERAL)]
     first, *rest = given
     if first not in names:
         if options:
