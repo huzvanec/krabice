@@ -9,7 +9,7 @@ This is a container made by `krabice` for this project. You are an ordinary user
   - uv: `krabice NAME bundle install python`
   - Java: `krabice NAME bundle install java21` or `java25`
   - gcc, g++, make, cmake and pkg-config: `krabice NAME bundle install build-tools`. Libraries that have to be compiled need them.
-  - Tesseract (OCR), Pandoc, ImageMagick, Ghostscript, FFmpeg, rsvg-convert and Graphviz: `krabice NAME bundle install ocr`
+  - Pandoc, ImageMagick, Ghostscript, FFmpeg, rsvg-convert and Graphviz: `krabice NAME bundle install conversion`
   - Playwright CLI with Chromium: `krabice NAME bundle install playwright`
   - any Debian packages: `krabice NAME apt install PACKAGE1 PACKAGE2 ...`
 - If `playwright-cli` is here, you can use a browser with it. Read `/opt/krabice/playwright/skill/SKILL.md` first. It has only Chromium, and saves screenshots in `/tmp/playwright-cli`.
