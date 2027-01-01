@@ -6,6 +6,7 @@ krabice (0.3.2) UNRELEASED; urgency=medium
     can read images themselves. If you need it, run
     "krabice <name> apt install tesseract-ocr".
   * Shorter texts on the screen and in the terminal.
+  * Internal folders on the screen now have the same style as the rest.
   * "krabice --version" shows the version, and where the binary, config and
     data are.
 
